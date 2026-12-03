@@ -397,6 +397,26 @@ def run(items, config):
                 continue
             items[key][0].reset(backup_path=backup_path)
         print("已完成,加固操作文件还原。")
+    elif mode == "daemon-status":
+        # 查看最近一次 daemon 巡检状态(由状态文件提供)
+        import daemon_log
+        st = daemon_log.read_state()
+        print("daemon 最近一轮巡检状态")
+        print_line()
+        if st is None:
+            print("暂无状态, 守护模式执行单轮后自动生成。")
+            print("(状态文件: %s)" % daemon_log.STATE_FILE)
+        else:
+            from base_function import render_table
+            rows = [
+                ["巡检时间", st.get("ts", "-")],
+                ["检测项数", st.get("checked", 0)],
+                ["自动加固", st.get("fixed", 0)],
+                ["失败项数", st.get("failed", 0)],
+                ["维护清单", ",".join(str(i) for i in st.get("maintained_ids", []))],
+            ]
+            print(render_table(["指标", "值"], rows))
+        print_line()
     elif mode == "list":
         # 只读列出加固项(不执行 check), 可按 severity 过滤
         from base_function import render_table
@@ -610,7 +630,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/template-save/daemon-log/list/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/template-save/daemon-log/daemon-status/list/show"
             % mode,
             "red",
         )
@@ -626,7 +646,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "template-save", "daemon-log", "list", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "template-save", "daemon-log", "daemon-status", "list", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
