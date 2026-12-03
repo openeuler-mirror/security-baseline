@@ -129,11 +129,6 @@ class CHECK_UID_ZERO(BaseFix):  # 检测UID权限为0的账户,并删除
                     command = "userdel -f " + ZeroUser + " 2>/dev/null"
                     run_shell(command, False)
 
-    def reset(self, backup_path=Initial_dir):
-        if reset_file(backup_path, self.path):
-            pass
-        else:
-            self.recovery(backup_path=backup_path)
         UidZeroUser = split_file_by_line("/etc/passwd", ":", "0", 2, 0)
         if UidZeroUser != []:
             for ZeroUser in UidZeroUser:
@@ -191,12 +186,6 @@ class REBUILD_FILE(
             )
         else:
             append_line("PASS_WARN_AGE	7", self.path)
-
-    def reset(self, backup_path=Initial_dir):
-        if reset_file(backup_path, self.path):
-            pass
-        else:
-            self.recovery()
 
     def recovery(self, backup_path=Initial_dir):
         if grep_find("^PASS_MAX_DAYS", self.path) != []:
@@ -286,12 +275,6 @@ class SET_CRACK(
                 "password    requisite     pam_pwquality.so difok=3 dcredit=-1 lcredit=-1 ucredit=-1 ocredit=-1",
                 self.path,
             )
-
-    def reset(self, backup_path=Initial_dir):
-        if reset_file(backup_path, self.path):
-            pass
-        else:
-            self.recovery(backup_path=backup_path)
 
     def check(self):
         flag = True
