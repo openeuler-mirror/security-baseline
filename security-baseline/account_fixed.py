@@ -588,9 +588,25 @@ class RSYSLOG(BaseFix):  # 设置远程log的存放
         remove_line("@192.168.0.1", self.path)
         run_shell("systemctl restart rsyslog")
 
-    def check(self):  # 直接加固即可
-        self.run()
-        return True
+    def check(self):
+        # 修复严重 bug: 原实现 check() 直接调用 self.run(),
+        # 导致只读检测模式每次都在真实执行加固(改 rsyslog.conf
+        # 并重启 rsyslog), 且恒返回 True 让该项永远显示"满足"。
+        # 改为纯读检测: 存在生效的远程日志转发行即满足。
+        flags = grep_find(r"^\*\.\*", self.path)
+        for flag in flags:
+            if flag.startswith("#"):
+                continue
+            if "@" in flag:
+                return True
+        return False
+
+    def current_config(self):
+        flags = grep_find(r"^\*\.\*", self.path)
+        active = [f for f in flags if not f.startswith("#")]
+        if not active:
+            return "(未配置远程日志转发)"
+        return active[-1]
 
 
 class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
