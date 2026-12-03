@@ -74,6 +74,55 @@ def items_all_ids():
 VERSION = "0.1.1-8"
 
 
+def _is_pure_file(item):
+    """判断某个加固项的 check 是否纯文件读取(不调 run_shell)。"""
+    import inspect
+    try:
+        src = inspect.getsource(item.check)
+    except (OSError, TypeError):
+        return False
+    return "run_shell" not in src
+
+
+def _run_checks(items, keys):
+    """执行 check 并返回结果, 纯文件读取类并行加速, 含 shell 调用类串行。
+
+    check() 语义: True=满足加固要求。部分 check 会 print 明细(如密码策略值),
+    并行时输出会交错, 故统一用 StringIO 捕获, 由调用方按编号顺序回放。
+
+    返回 dict: {key: bool, (key, "output"): str}
+    """
+    import io
+    import contextlib
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _check_one(key):
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                ok = items[key][0].check()
+        except Exception:
+            ok = False
+        return key, bool(ok), buf.getvalue()
+
+    results = {}
+    file_keys = [k for k in keys if _is_pure_file(items[k][0])]
+    shell_keys = [k for k in keys if not _is_pure_file(items[k][0])]
+
+    # 纯文件类: 线程池并行(文件读取是 IO 密集, GIL 影响小)
+    if file_keys:
+        with ThreadPoolExecutor(max_workers=min(8, len(file_keys))) as pool:
+            for key, ok, out in pool.map(_check_one, file_keys):
+                results[key] = ok
+                results[(key, "output")] = out
+    # 含 shell 类: 串行(systemctl/rpm 等命令并行易互相干扰)
+    for key in shell_keys:
+        k, ok, out = _check_one(key)
+        results[k] = ok
+        results[(k, "output")] = out
+    return results
+
+
 def _run_daemon_once(items, should_skip):
     """daemon 模式的单轮检测/加固。
 
@@ -311,18 +360,19 @@ def run(items, config):
     elif mode == "check":
         print("执行加固状态检测")
         print_line()
-        check_results = {}
-        for key in items.keys():
-            if _should_skip(key):
-                continue
+        to_check = [k for k in items.keys() if not _should_skip(k)]
+        check_results = _run_checks(items, to_check)
+        for key in to_check:
             print_line()
             print("检测加固项,编号", key, ",名称：", items[key][0].description)
             print_line(False)
-            if items[key][0].check():
-                check_results[key] = True
+            # 回放 check 期间捕获的 print 输出(如密码策略明细)
+            detail = check_results.get((key, "output"), "")
+            if detail:
+                print(detail, end="")
+            if check_results[key]:
                 print("满足加固需求。")
             else:
-                check_results[key] = False
                 cprint("注意：该加固项检测未通过。", "red")
 
         # 报告导出: --report html/xlsx/json/csv --output <path>
