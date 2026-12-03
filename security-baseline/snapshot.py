@@ -169,6 +169,48 @@ def list_snapshots():
     return result
 
 
+def diff_snapshots(sid_a, sid_b):
+    """对比两个快照间同一原始路径的文件内容差异。
+
+    返回 list[dict]: 每个共同 path 一条, 含 path/diff行/是否一致。
+    sid_a/sid_b 可为快照 ID 或 "latest"。
+    """
+    meta_a = get_snapshot(sid_a)
+    meta_b = get_snapshot(sid_b)
+    if meta_a is None or meta_b is None:
+        return None
+    files_a = {f["path"]: f["snapshot_file"] for f in meta_a.get("files", [])}
+    files_b = {f["path"]: f["snapshot_file"] for f in meta_b.get("files", [])}
+
+    import difflib
+    result = []
+    for path in sorted(set(files_a) | set(files_b)):
+        entry = {"path": path, "status": "", "diff": []}
+        fa, fb = files_a.get(path), files_b.get(path)
+        if fa is None:
+            entry["status"] = "仅 %s 有" % sid_b
+        elif fb is None:
+            entry["status"] = "仅 %s 有" % sid_a
+        else:
+            ca = _read_text(fa)
+            cb = _read_text(fb)
+            if ca == cb:
+                entry["status"] = "一致"
+            else:
+                entry["status"] = "有差异"
+                entry["diff"] = list(difflib.unified_diff(
+                    ca, cb, fromfile=sid_a, tofile=sid_b, lineterm=""))
+        result.append(entry)
+    return result
+
+
+def _read_text(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, errors="replace") as f:
+        return f.readlines()
+
+
 def delete_snapshot(snapshot_id):
     """删除指定快照并清理其引用的孤儿共享文件。
 

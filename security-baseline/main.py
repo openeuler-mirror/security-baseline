@@ -511,6 +511,32 @@ def run(items, config):
                 sys.exit(2)
             return
 
+        # 两个快照间 diff: --mode snapshot --diff <id1> <id2>
+        diff_ids = getattr(config, "diff_snapshots", None)
+        if diff_ids:
+            from snapshot import diff_snapshots
+            sid_a, sid_b = diff_ids[0], diff_ids[1]
+            entries = diff_snapshots(sid_a, sid_b)
+            if entries is None:
+                cprint("错误: 快照 '%s' 或 '%s' 不存在" % (sid_a, sid_b), "red")
+                sys.exit(2)
+            print("快照对比: %s vs %s" % (sid_a, sid_b))
+            print_line()
+            diff_count = 0
+            for e in entries:
+                if e["status"] == "有差异":
+                    diff_count += 1
+                    cprint("--- %s: %s ---" % (e["path"], e["status"]), "yellow")
+                    for line in e["diff"]:
+                        print(line)
+                    print()
+                elif e["status"] != "一致":
+                    print("--- %s: %s ---" % (e["path"], e["status"]))
+            print_line()
+            print("对比完成: %d 个文件有差异, 共比对 %d 个路径" % (diff_count, len(entries)))
+            print_line()
+            return
+
         if detail_id:
             meta = get_snapshot(detail_id)
             if meta is None:
@@ -690,6 +716,14 @@ if __name__ == "__main__":
         type=str,
         metavar="SNAPSHOT_ID",
         help="删除指定快照并清理孤儿共享文件, 配合 --mode snapshot 使用; latest 表示最近一次",
+        default=None,
+    )
+    parser.add_argument(
+        "--diff",
+        dest="diff_snapshots",
+        nargs=2,
+        metavar=("ID_A", "ID_B"),
+        help="对比两个快照间同一文件的内容差异, 配合 --mode snapshot 使用",
         default=None,
     )
     parser.add_argument(
