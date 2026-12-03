@@ -648,6 +648,13 @@ if __name__ == "__main__":
         default=None,
     )
     parser.add_argument(
+        "--snapshot-max",
+        dest="snapshot_max",
+        type=int,
+        help="快照轮转保留数量, 超过后删除最旧快照; 默认 10",
+        default=10,
+    )
+    parser.add_argument(
         "--template",
         dest="template",
         type=str,
