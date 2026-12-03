@@ -169,6 +169,24 @@ def list_snapshots():
     return result
 
 
+def delete_snapshot(snapshot_id):
+    """删除指定快照并清理其引用的孤儿共享文件。
+
+    返回 (deleted, gc_removed): 是否删除了快照, 及清理掉的孤儿文件数。
+    snapshot_id 为 "latest" 时删除最近一次快照。
+    """
+    if snapshot_id == "latest":
+        snaps = list_snapshots()
+        if not snaps:
+            return False, 0
+        snapshot_id = snaps[0]["snapshot_id"]
+    sdir = _snapshot_dir(snapshot_id)
+    if not os.path.exists(sdir):
+        return False, 0
+    shutil.rmtree(sdir, ignore_errors=True)
+    return True, _gc_shared_files()
+
+
 def get_snapshot(snapshot_id):
     """获取指定快照的元数据; latest 表示最近一次。"""
     if snapshot_id == "latest":

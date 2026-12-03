@@ -426,15 +426,51 @@ def run(items, config):
         print("模板与 --opt 取并集, 危险项(22/23)永远不进模板")
         print_line()
     elif mode == "snapshot":
-        # 列出所有快照
-        from snapshot import list_snapshots
+        # 快照管理: 默认列表; --snapshot <id> 看详情; --delete <id> 删除
+        from snapshot import list_snapshots, get_snapshot, delete_snapshot
+        from base_function import render_table
+
+        del_id = getattr(config, "delete_snapshot", None)
+        detail_id = getattr(config, "snapshot", None)
+
+        if del_id:
+            deleted, gc_removed = delete_snapshot(del_id)
+            if deleted:
+                cprint(
+                    "快照 %s 已删除, 清理孤儿共享文件 %d 个" % (del_id, gc_removed),
+                    "yellow",
+                )
+            else:
+                cprint("错误: 快照 '%s' 不存在" % del_id, "red")
+                sys.exit(2)
+            return
+
+        if detail_id:
+            meta = get_snapshot(detail_id)
+            if meta is None:
+                cprint("错误: 快照 '%s' 不存在" % detail_id, "red")
+                sys.exit(2)
+            print("快照详情: %s" % meta["snapshot_id"])
+            print_line()
+            print("创建时间:", meta["created_at"])
+            print("主机:", meta["hostname"])
+            print("加固项:", ",".join(str(i) for i in meta["fix_ids"]))
+            print_line(False)
+            rows = [
+                [f["path"], "去重" if f.get("dedup") else "新备份"]
+                for f in meta.get("files", [])
+            ]
+            print("包含文件 (共 %d 个):" % len(rows))
+            print(render_table(["原始路径", "备份方式"], rows))
+            print_line()
+            return
+
         snaps = list_snapshots()
         print("快照列表 (共 %d 个)" % len(snaps))
         print_line()
         if not snaps:
             print("暂无快照, 执行 --mode fix 时会自动创建。")
         else:
-            from base_function import render_table
             rows = []
             for s in snaps:
                 rows.append([
@@ -447,8 +483,9 @@ def run(items, config):
             print(render_table(
                 ["快照ID", "创建时间", "主机", "加固项", "文件数"], rows))
             print()
-            print("还原指定快照: --mode restore --snapshot <快照ID>")
-            print("还原最近快照: --mode restore --snapshot latest")
+            print("查看详情: --mode snapshot --snapshot <快照ID>")
+            print("还原快照: --mode restore --snapshot <快照ID|latest>")
+            print("删除快照: --mode snapshot --delete <快照ID|latest>")
         print_line()
     elif mode == "restore":
         # 还原指定快照
@@ -564,7 +601,15 @@ if __name__ == "__main__":
         "--snapshot",
         dest="snapshot",
         type=str,
-        help="快照 ID, 配合 --mode restore 使用; latest 表示最近一次快照",
+        help="快照 ID: 配合 --mode restore 还原; 配合 --mode snapshot 查看详情; latest 表示最近一次",
+        default=None,
+    )
+    parser.add_argument(
+        "--delete",
+        dest="delete_snapshot",
+        type=str,
+        metavar="SNAPSHOT_ID",
+        help="删除指定快照并清理孤儿共享文件, 配合 --mode snapshot 使用; latest 表示最近一次",
         default=None,
     )
     parser.add_argument(
