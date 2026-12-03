@@ -8,9 +8,64 @@ Authors:
 """
 
 import argparse
+import sys
 from mapping import catch_items
 from base_function import print_config, print_desc, print_line, cprint
 import time
+
+
+# 危险加固项黑名单: 执行 run()/recovery() 会重启 sshd 或改动 SSH 接入配置,
+# 一旦误跑可能导致当前管理通道(SSH)中断、运维人员被锁在机器外。
+# 默认情况下这些项不允许通过 fix/recovery/daemon 执行,
+# 除非显式传入 --allow-dangerous 确认风险。
+DANGEROUS_ITEMS = {
+    22: "禁止root账户ssh登录 (会禁用root SSH,可能锁死当前会话)",
+    23: "openssh端口修改为非22号端口 (会改动sshd端口并重启服务)",
+}
+
+
+def filter_dangerous(requested_ids, config):
+    """根据模式和用户输入,筛掉危险加固项。
+
+    返回 (allowed_ids, blocked_ids):
+      - allowed_ids: 允许执行的加固项 id 列表, None 表示"按用户原始输入",
+        即 fix_things 为空(全量)时不做白名单裁剪, 由调用方继续走默认逻辑。
+      - blocked_ids: 被拦截的危险项 id 列表, 用于上层打印警告。
+
+    行为:
+      1. 用户 --opt 显式点名危险项 且未加 --allow-dangerous -> 直接拒绝并退出。
+      2. 用户未指定 --opt (全量执行) -> 自动跳过危险项, 打印警告。
+      3. 指定 --allow-dangerous -> 不拦截任何项。
+    """
+    if getattr(config, "allow_dangerous", False):
+        return None, []
+
+    fix_things = config.fixed_things or []
+    explicit = [i for i in fix_things if i in DANGEROUS_ITEMS]
+    if explicit:
+        cprint("错误: 以下加固项属于高危项, 可能导致SSH中断/锁死, 拒绝执行:", "red")
+        for i in explicit:
+            cprint("  [%d] %s" % (i, DANGEROUS_ITEMS[i]), "red")
+        cprint("如确认要在本机执行, 请显式添加 --allow-dangerous 参数。", "yellow")
+        sys.exit(2)
+
+    if fix_things == []:
+        # 全量模式: 把危险项从待执行集合里剔除
+        blocked = [i for i in DANGEROUS_ITEMS if i in items_all_ids()]
+        if blocked:
+            cprint("警告: 全量执行模式, 已自动跳过以下高危加固项:", "yellow")
+            for i in blocked:
+                cprint("  [%d] %s" % (i, DANGEROUS_ITEMS[i]), "yellow")
+        return None, blocked
+    return None, []
+
+
+# items_all_ids 在 run() 内被赋值, 供 filter_dangerous 在全量模式下查询
+_ITEMS_ALL_IDS = []
+
+
+def items_all_ids():
+    return _ITEMS_ALL_IDS
 
 
 def run(items, config):
@@ -23,49 +78,72 @@ def run(items, config):
     backup_path = config.backup_path
     daemon = config.daemon
     interval = config.interval
+
+    # 记录全部加固项 id, 供护栏在全量模式下识别危险项是否在库中
+    global _ITEMS_ALL_IDS
+    _ITEMS_ALL_IDS = list(items.keys())
+
+    # 危险项护栏: 仅对会真正改动系统配置的模式生效;
+    # check/backup 只读不写, 不需要拦截。
+    blocked_ids = []
+    if daemon or mode in ("fix", "recovery"):
+        _, blocked_ids = filter_dangerous(fix_things, config)
+
+    def _should_skip(key):
+        """统一判断某个加固项是否应该被执行。"""
+        if key in blocked_ids:
+            return True
+        if fix_things == []:
+            return False
+        return key not in fix_things
+
     if daemon:
         while True:
             print("开启系统加固守护模式")
             print_line()
             for key in items.keys():
-                if fix_things == [] or key in fix_things:
-                    print_line()
-                    print("检测加固项,编号", key, ",名称：", items[key][0].description)
-                    print_line(False)
-                    if items[key][0].check():
-                        print("加固项不满足，执行加固。")
-                        items[key][0].run()
-                    else:
-                        print("满足加固要求。")
+                if _should_skip(key):
+                    continue
+                print_line()
+                print("检测加固项,编号", key, ",名称：", items[key][0].description)
+                print_line(False)
+                if items[key][0].check():
+                    print("加固项不满足，执行加固。")
+                    items[key][0].run()
+                else:
+                    print("满足加固要求。")
                 time.sleep(5)
             time.sleep(interval)
     if mode == "fix":
         print("执行系统加固")
         print_line()
         for key in items.keys():
-            if fix_things == [] or key in fix_things:
-                items[key][0].backup(backup_path=backup_path, force=force, show=True)
-                print(
-                    "执行编号",
-                    items[key][0].id,
-                    "加固,内容为",
-                    items[key][0].description,
-                )
-                items[key][0].run()
-                print_line()
+            if _should_skip(key):
+                continue
+            items[key][0].backup(backup_path=backup_path, force=force, show=True)
+            print(
+                "执行编号",
+                items[key][0].id,
+                "加固,内容为",
+                items[key][0].description,
+            )
+            items[key][0].run()
+            print_line()
     elif mode == "backup":
         print("执行加固需操作文件备份")
         print_line()
         for key in items.keys():
-            if fix_things == [] or key in fix_things:
-                items[key][0].backup(backup_path=backup_path, force=force, show=True)
+            if _should_skip(key):
+                continue
+            items[key][0].backup(backup_path=backup_path, force=force, show=True)
     elif mode == "recovery":
         print("执行加固项数值修复")
         print_line()
         for key in items.keys():
-            if fix_things == [] or key in fix_things:
-                items[key][0].recovery(backup_path=backup_path)
-                print("修复编号为", items[key][0].id, "的加固项")
+            if _should_skip(key):
+                continue
+            items[key][0].recovery(backup_path=backup_path)
+            print("修复编号为", items[key][0].id, "的加固项")
         print_line()
     elif mode == "check":
         print("执行加固状态检测")
@@ -149,6 +227,13 @@ if __name__ == "__main__":
         type=int,
         help="守护进程检测加固时间间隔",
         default=3600,
+    )
+    parser.add_argument(
+        "--allow-dangerous",
+        dest="allow_dangerous",
+        action="store_true",
+        help="允许执行高危加固项(如22禁root SSH/23改SSH端口), 默认拒绝以保护管理通道",
+        default=False,
     )
 
     config = parser.parse_args()
