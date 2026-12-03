@@ -328,6 +328,19 @@ def run(items, config):
             else:
                 cprint("报告导出失败: %s" % msg, "red")
                 sys.exit(2)
+
+        # 退出码语义化: 有未通过项时 exit 1, 便于脚本/CI 集成判断;
+        # 全部通过 exit 0。--strict-exit off 可关闭此行为恢复旧式恒 0。
+        strict_exit = getattr(config, "strict_exit", True)
+        if strict_exit and any(v is False for v in check_results.values()):
+            failed_ids = [k for k, v in check_results.items() if v is False]
+            print_line()
+            cprint(
+                "检测完成: %d 项未通过 (%s), 退出码 1"
+                % (len(failed_ids), ",".join(str(i) for i in failed_ids)),
+                "yellow",
+            )
+            sys.exit(1)
     elif mode == "reset":
         dry_run = getattr(config, "dry_run", False)
         if dry_run:
@@ -566,6 +579,14 @@ if __name__ == "__main__":
         type=str,
         help="报告输出路径, 配合 --report 使用; 默认 security-baseline-report.<fmt>",
         default=None,
+    )
+    parser.add_argument(
+        "--strict-exit",
+        dest="strict_exit",
+        type=lambda x: x.lower() != "off",
+        metavar="on|off",
+        help="check 模式有未通过项时是否以退出码 1 结束(默认 on); off 恢复旧行为恒 0",
+        default=True,
     )
 
     config = parser.parse_args()
