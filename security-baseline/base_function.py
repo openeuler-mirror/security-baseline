@@ -254,9 +254,6 @@ def print_desc(fixed_items):
     print("加固项描述")
     print(render_table(["id", "item", "description"], rows))
     print_line()
-    print("加固项描述")
-    print(table)
-    print_line()
 
 
 def print_line(sym=True):
