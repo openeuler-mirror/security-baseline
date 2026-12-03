@@ -207,11 +207,45 @@ def render_xlsx(rows, path, title="安全基线扫描报告"):
     return True
 
 
+# ---------------- JSON 报告 ----------------
+
+def render_json(rows, title="安全基线扫描报告"):
+    """渲染 JSON 报告(零依赖), 便于脚本/CI 消费。"""
+    import json
+    s = _summary(rows)
+    doc = {
+        "title": title,
+        "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "hostname": socket.gethostname(),
+        "summary": s,
+        "items": rows,
+    }
+    return json.dumps(doc, ensure_ascii=False, indent=2)
+
+
+# ---------------- CSV 报告 ----------------
+
+def render_csv(rows):
+    """渲染 CSV 报告(零依赖, 标准库 csv), 便于 Excel/数仓导入。"""
+    import csv
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["编号", "加固项", "状态", "危害等级", "当前配置", "加固建议", "命令建议"])
+    for r in rows:
+        w.writerow([
+            r["id"], r["description"],
+            "满足" if r["satisfied"] else "未通过",
+            r["severity"], r["current_config"], r["suggestion"], r["command"],
+        ])
+    return buf.getvalue()
+
+
 def export_report(rows, fmt, path, title="安全基线扫描报告"):
     """导出报告。
 
     参数:
-      fmt  "html" 或 "xlsx"
+      fmt  "html" / "xlsx" / "json" / "csv"
       path 输出文件路径
     返回:
       (success, message)
@@ -221,9 +255,20 @@ def export_report(rows, fmt, path, title="安全基线扫描报告"):
         with open(path, "w", encoding="utf-8") as f:
             f.write(content)
         return True, path
+    if fmt == "json":
+        content = render_json(rows, title)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content)
+        return True, path
+    if fmt == "csv":
+        content = render_csv(rows)
+        # utf-8-sig 让 Excel 正确识别中文编码
+        with open(path, "w", encoding="utf-8-sig", newline="") as f:
+            f.write(content)
+        return True, path
     if fmt == "xlsx":
         ok = render_xlsx(rows, path, title)
         if not ok:
             return False, "xlsx 导出失败"
         return True, path
-    return False, "不支持的格式: %s (支持 html/xlsx)" % fmt
+    return False, "不支持的格式: %s (支持 html/xlsx/json/csv)" % fmt

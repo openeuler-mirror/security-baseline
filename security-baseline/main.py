@@ -79,12 +79,18 @@ def _run_daemon_once(items, should_skip):
 
     拆出来是为了让 while 循环只负责调度(间隔/退出), 便于后续
     加信号处理/单轮超时/指标采集。
+    每项自动加固结果写入 daemon 修改日志(daemon_log)。
     """
+    import daemon_log
     print("开启系统加固守护模式")
     print_line()
+    checked = 0
+    fixed = 0
+    failed = 0
     for key in items.keys():
         if should_skip(key):
             continue
+        checked += 1
         print_line()
         print("检测加固项,编号", key, ",名称：", items[key][0].description)
         print_line(False)
@@ -94,13 +100,35 @@ def _run_daemon_once(items, should_skip):
             print("满足加固要求。")
         else:
             print("加固项不满足，执行加固。")
-            items[key][0].run()
+            try:
+                items[key][0].run()
+                fixed += 1
+                daemon_log.log_fix(key, items[key][0].description, "success")
+                print("加固完成。")
+            except Exception as e:
+                failed += 1
+                daemon_log.log_fix(key, items[key][0].description, "failed", str(e))
+                cprint("加固失败: %s" % e, "red")
         # 每项检测/加固间隔 5s, 避免瞬时集中改动系统配置
         time.sleep(5)
+    daemon_log.log_round(checked, fixed, failed)
+    print_line()
+    print("本轮巡检完成: 检测 %d 项, 自动加固 %d 项, 失败 %d 项" % (checked, fixed, failed))
+    print("详细日志: --mode daemon-log 或 %s" % daemon_log.LOG_FILE)
 
 
-def _run_daemon_loop(items, should_skip, interval):
+def _run_daemon_loop(items, should_skip, interval, fix_things=None):
     """daemon 模式主循环: 单轮执行 + 间隔调度, 支持 Ctrl+C 优雅退出。"""
+    # 启动时打印本次维护的加固项清单
+    maintained = [k for k in items.keys() if not should_skip(k)]
+    print("守护模式启动, 维护加固项 %d 个: %s" % (
+        len(maintained),
+        ",".join(str(k) for k in maintained) if maintained else "(无)",
+    ))
+    if fix_things:
+        print("(由 --opt/--template 指定; 危险项 22/23 仍受护栏拦截)")
+    print("巡检间隔: %ds, 日志: --mode daemon-log" % interval)
+    print_line()
     try:
         while True:
             _run_daemon_once(items, should_skip)
@@ -152,10 +180,11 @@ def run(items, config):
         return key not in fix_things
 
     if daemon:
-        _run_daemon_loop(items, _should_skip, interval)
+        _run_daemon_loop(items, _should_skip, interval, fix_things)
         return
     if mode == "fix":
         dry_run = getattr(config, "dry_run", False)
+        sandbox_dir = getattr(config, "sandbox", None)
         if dry_run:
             cprint("[DRY-RUN] 只打印将执行的动作, 不会真正修改系统配置", "yellow")
         print("执行系统加固")
@@ -164,9 +193,22 @@ def run(items, config):
         # 收集本次将执行的加固项, 供快照与实际执行共用
         to_fix = [key for key in items.keys() if not _should_skip(key)]
 
-        # fix 前自动创建快照(非 dry-run 时): 备份所有将修改的文件,
+        # sandbox 模拟加固: 把目标文件复制到测试目录, 修改只发生在副本上
+        sb = None
+        if sandbox_dir and not dry_run:
+            from sandbox import Sandbox
+            sb = Sandbox(sandbox_dir)
+            prepared = sb.prepare_items(items, to_fix)
+            cprint(
+                "[SANDBOX] 模拟加固模式: %d 个加固项的文件已复制到 %s, 修改不影响真实系统"
+                % (len(prepared), sb.root),
+                "blue",
+            )
+            print_line()
+
+        # fix 前自动创建快照(非 dry-run 且非 sandbox 时): 备份所有将修改的文件,
         # 支持 --mode restore --snapshot <id> 精确还原到本次加固前状态
-        if not dry_run and to_fix:
+        if not dry_run and not sandbox_dir and to_fix:
             from snapshot import create_snapshot, rotate_snapshots
             snap_id, backed = create_snapshot(items, to_fix)
             dedup_count = sum(1 for b in backed if b.get("dedup"))
@@ -193,7 +235,10 @@ def run(items, config):
                     items[key][0].path or "(动态)",
                 )
                 continue
-            items[key][0].backup(backup_path=backup_path, force=force, show=True)
+            # sandbox 模式跳过 backup: 修改发生在副本上, 备份真实系统文件语义混乱;
+            # 且副本随时可重新从真实文件生成, 无需备份
+            if sb is None:
+                items[key][0].backup(backup_path=backup_path, force=force, show=True)
             print(
                 "执行编号",
                 items[key][0].id,
@@ -201,6 +246,24 @@ def run(items, config):
                 items[key][0].description,
             )
             items[key][0].run()
+            print_line()
+
+        # sandbox 模式执行后: 逐项打印 diff, 展示"如果真实执行会改什么"
+        if sb is not None:
+            print_line()
+            cprint("[SANDBOX] 模拟加固完成, 以下为各加固项的模拟改动对比:", "blue")
+            for key in to_fix:
+                item = items[key][0]
+                if item.path in sb.mapping:
+                    diff_lines = sb.diff(item.path)
+                    if diff_lines:
+                        print("--- 编号 %d %s ---" % (key, item.description))
+                        for line in diff_lines:
+                            print(line)
+                        print()
+                    else:
+                        print("--- 编号 %d %s: 无改动 ---" % (key, item.description))
+            cprint("[SANDBOX] 真实系统配置未被修改, 副本位于 %s" % sb.root, "blue")
             print_line()
     elif mode == "backup":
         print("执行加固需操作文件备份")
@@ -248,7 +311,7 @@ def run(items, config):
                 check_results[key] = False
                 cprint("注意：该加固项检测未通过。", "red")
 
-        # 报告导出: --report html/xlsx --output <path>
+        # 报告导出: --report html/xlsx/json/csv --output <path>
         report_fmt = getattr(config, "report", None)
         if report_fmt:
             from report import collect_report_data, export_report
@@ -265,6 +328,39 @@ def run(items, config):
             else:
                 cprint("报告导出失败: %s" % msg, "red")
                 sys.exit(2)
+
+        # 终端摘要: 统计 + 按 severity 分组展示未通过项
+        failed_ids = [k for k, v in check_results.items() if v is False]
+        passed_count = sum(1 for v in check_results.values() if v is True)
+        print_line()
+        print("检测摘要: 共 %d 项, 满足 %d 项, 未通过 %d 项" % (
+            len(check_results), passed_count, len(failed_ids)))
+        if failed_ids:
+            sev_groups = {"high": [], "medium": [], "low": []}
+            for fid in failed_ids:
+                sev = getattr(items[fid][0], "severity", "medium")
+                sev_groups.setdefault(sev, sev_groups.get(sev, []))
+                sev_groups[sev].append((fid, items[fid][0].description))
+            for sev in ("high", "medium", "low"):
+                group = sev_groups.get(sev) or []
+                if not group:
+                    continue
+                color = {"high": "red", "medium": "yellow", "low": "blue"}[sev]
+                cprint("  %s 级未通过 %d 项:" % (sev, len(group)), color)
+                for fid, desc in group:
+                    cprint("    [%d] %s" % (fid, desc), color)
+
+        # 退出码语义化: 有未通过项时 exit 1, 便于脚本/CI 集成判断;
+        # 全部通过 exit 0。--strict-exit off 可关闭此行为恢复旧式恒 0。
+        strict_exit = getattr(config, "strict_exit", True)
+        if strict_exit and failed_ids:
+            print_line()
+            cprint(
+                "检测完成: %d 项未通过 (%s), 退出码 1"
+                % (len(failed_ids), ",".join(str(i) for i in failed_ids)),
+                "yellow",
+            )
+            sys.exit(1)
     elif mode == "reset":
         dry_run = getattr(config, "dry_run", False)
         if dry_run:
@@ -287,6 +383,55 @@ def run(items, config):
                 continue
             items[key][0].reset(backup_path=backup_path)
         print("已完成,加固操作文件还原。")
+    elif mode == "list":
+        # 只读列出加固项(不执行 check), 可按 severity 过滤
+        from base_function import render_table
+        sev_filter = getattr(config, "severity", None)
+        rows = []
+        for fid in sorted(items.keys()):
+            item = items[fid][0]
+            sev = getattr(item, "severity", "medium")
+            if sev_filter and sev != sev_filter:
+                continue
+            rows.append([
+                fid,
+                items[fid][1],
+                item.description,
+                sev,
+                item.path or "(动态)",
+            ])
+        print("加固项列表 (共 %d 个%s)" % (
+            len(rows),
+            ", 仅 %s 级" % sev_filter if sev_filter else "",
+        ))
+        print_line()
+        print(render_table(["编号", "类名", "描述", "危害等级", "操作文件"], rows))
+        print_line()
+    elif mode == "daemon-log":
+        # 查看 daemon 模式修改日志
+        import daemon_log
+        from base_function import render_table
+        entries = daemon_log.read_log(limit=100)
+        print("daemon 修改日志 (最近 %d 条)" % len(entries))
+        print_line()
+        if not entries:
+            print("暂无日志, 守护模式执行后自动记录。")
+        else:
+            rows = []
+            for e in entries:
+                if e.get("type") == "auto_fix":
+                    rows.append([
+                        e["ts"], "自动加固", e["item_id"],
+                        e["description"], e["result"], e.get("detail", ""),
+                    ])
+                elif e.get("type") == "round_summary":
+                    rows.append([
+                        e["ts"], "巡检摘要", "-",
+                        "检测%d/加固%d/失败%d" % (e["checked"], e["fixed"], e["failed"]),
+                        "-", "",
+                    ])
+            print(render_table(["时间", "类型", "编号", "内容", "结果", "详情"], rows))
+        print_line()
     elif mode == "templates":
         # 列出所有加固模板
         from templates import list_templates
@@ -301,15 +446,51 @@ def run(items, config):
         print("模板与 --opt 取并集, 危险项(22/23)永远不进模板")
         print_line()
     elif mode == "snapshot":
-        # 列出所有快照
-        from snapshot import list_snapshots
+        # 快照管理: 默认列表; --snapshot <id> 看详情; --delete <id> 删除
+        from snapshot import list_snapshots, get_snapshot, delete_snapshot
+        from base_function import render_table
+
+        del_id = getattr(config, "delete_snapshot", None)
+        detail_id = getattr(config, "snapshot", None)
+
+        if del_id:
+            deleted, gc_removed = delete_snapshot(del_id)
+            if deleted:
+                cprint(
+                    "快照 %s 已删除, 清理孤儿共享文件 %d 个" % (del_id, gc_removed),
+                    "yellow",
+                )
+            else:
+                cprint("错误: 快照 '%s' 不存在" % del_id, "red")
+                sys.exit(2)
+            return
+
+        if detail_id:
+            meta = get_snapshot(detail_id)
+            if meta is None:
+                cprint("错误: 快照 '%s' 不存在" % detail_id, "red")
+                sys.exit(2)
+            print("快照详情: %s" % meta["snapshot_id"])
+            print_line()
+            print("创建时间:", meta["created_at"])
+            print("主机:", meta["hostname"])
+            print("加固项:", ",".join(str(i) for i in meta["fix_ids"]))
+            print_line(False)
+            rows = [
+                [f["path"], "去重" if f.get("dedup") else "新备份"]
+                for f in meta.get("files", [])
+            ]
+            print("包含文件 (共 %d 个):" % len(rows))
+            print(render_table(["原始路径", "备份方式"], rows))
+            print_line()
+            return
+
         snaps = list_snapshots()
         print("快照列表 (共 %d 个)" % len(snaps))
         print_line()
         if not snaps:
             print("暂无快照, 执行 --mode fix 时会自动创建。")
         else:
-            from base_function import render_table
             rows = []
             for s in snaps:
                 rows.append([
@@ -322,8 +503,9 @@ def run(items, config):
             print(render_table(
                 ["快照ID", "创建时间", "主机", "加固项", "文件数"], rows))
             print()
-            print("还原指定快照: --mode restore --snapshot <快照ID>")
-            print("还原最近快照: --mode restore --snapshot latest")
+            print("查看详情: --mode snapshot --snapshot <快照ID>")
+            print("还原快照: --mode restore --snapshot <快照ID|latest>")
+            print("删除快照: --mode snapshot --delete <快照ID|latest>")
         print_line()
     elif mode == "restore":
         # 还原指定快照
@@ -356,7 +538,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/daemon-log/list/show"
             % mode,
             "red",
         )
@@ -372,8 +554,8 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "show"],
-        help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),展示设置和内容(show)",
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "daemon-log", "list", "show"],
+        help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
     parser.add_argument(
@@ -439,7 +621,30 @@ if __name__ == "__main__":
         "--snapshot",
         dest="snapshot",
         type=str,
-        help="快照 ID, 配合 --mode restore 使用; latest 表示最近一次快照",
+        help="快照 ID: 配合 --mode restore 还原; 配合 --mode snapshot 查看详情; latest 表示最近一次",
+        default=None,
+    )
+    parser.add_argument(
+        "--delete",
+        dest="delete_snapshot",
+        type=str,
+        metavar="SNAPSHOT_ID",
+        help="删除指定快照并清理孤儿共享文件, 配合 --mode snapshot 使用; latest 表示最近一次",
+        default=None,
+    )
+    parser.add_argument(
+        "--snapshot-max",
+        dest="snapshot_max",
+        type=int,
+        help="快照轮转保留数量, 超过后删除最旧快照; 默认 10",
+        default=10,
+    )
+    parser.add_argument(
+        "--sandbox",
+        dest="sandbox",
+        type=str,
+        metavar="DIR",
+        help="模拟加固模式: 把加固项文件复制到 DIR, 修改只发生在副本上, 执行后打印与真实配置的 diff",
         default=None,
     )
     parser.add_argument(
@@ -460,8 +665,8 @@ if __name__ == "__main__":
         "--report",
         dest="report",
         type=str,
-        choices=["html", "xlsx"],
-        help="基线扫描报告格式, 配合 --mode check 使用; 生成 html/xlsx 报告",
+        choices=["html", "xlsx", "json", "csv"],
+        help="基线扫描报告格式, 配合 --mode check 使用; 生成 html/xlsx/json/csv 报告",
         default=None,
     )
     parser.add_argument(
@@ -469,6 +674,22 @@ if __name__ == "__main__":
         dest="output",
         type=str,
         help="报告输出路径, 配合 --report 使用; 默认 security-baseline-report.<fmt>",
+        default=None,
+    )
+    parser.add_argument(
+        "--strict-exit",
+        dest="strict_exit",
+        type=lambda x: x.lower() != "off",
+        metavar="on|off",
+        help="check 模式有未通过项时是否以退出码 1 结束(默认 on); off 恢复旧行为恒 0",
+        default=True,
+    )
+    parser.add_argument(
+        "--severity",
+        dest="severity",
+        type=str,
+        choices=["high", "medium", "low"],
+        help="按危害等级过滤, 配合 --mode list/--mode check 使用",
         default=None,
     )
 
