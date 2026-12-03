@@ -33,6 +33,7 @@ class CHECK_EMPTY_PASS(BaseFix):
         self.config = fixed_config()
         self.path = "/etc/shadow"
         self.description = "空口令账户检查"
+        self.severity = "high"
 
     def run(self):  # 空口令账户检查
         New_Pass = self.config.UserPass  #'"1230"'
@@ -62,6 +63,7 @@ class LOCKING_INVAILD_USER(BaseFix):  # 锁定无效账号
         self.id = 2
         self.config = fixed_config()
         self.description = "无效账户锁定"
+        self.severity = "medium"
 
     def run(self):
         Lock_users = self.config.Lock_users
@@ -119,6 +121,7 @@ class CHECK_UID_ZERO(BaseFix):  # 检测UID权限为0的账户,并删除
         self.id = 3
         self.path = "/etc/passwd"
         self.description = "UID权限为0的非root账户处置"
+        self.severity = "high"
 
     def run(self):
         UidZeroUser = split_file_by_line("/etc/passwd", ":", "0", 2, 0)
@@ -160,6 +163,7 @@ class REBUILD_FILE(
         self.id = 4
         self.path = "/etc/login.defs"
         self.description = "用户密码长度和有效期相关设定"
+        self.severity = "medium"
 
     def run(self):
         if grep_find("^PASS_MAX_DAYS", self.path) != []:
@@ -261,6 +265,7 @@ class SET_CRACK(
         self.id = 5
         self.path = "/etc/pam.d/system-auth"
         self.description = "用户密码组成相关设定"
+        self.severity = "medium"
 
     def run(self):
         flag = grep_find("^password    requisite     pam_pwquality.so", self.path)
@@ -298,6 +303,7 @@ class LOGIN_USER_FALSE(
         self.path = "/etc/pam.d/system-auth"
         self.line = "auth        required      pam_faillock.so preauth audit deny=3  unlock_time=180 even_deny_root root_unlock_time=300"
         self.description = "密码输入错误锁定账户的设定"
+        self.severity = "medium"
 
     def run(self):
         flag = grep_find("^auth        required      pam_faillock.so", self.path)
@@ -341,6 +347,7 @@ class REBUILD_UMASK(
         self.id = 7
         self.path = "/etc/profile"
         self.description = "umask设置用户文件权限"
+        self.severity = "low"
 
     def run(self):
         # 声明式助手: grep ^umask -> 有则替换/无则追加为 umask 027 -> source 生效
@@ -363,6 +370,7 @@ class CHECK_USER_FILE(BaseFix):  # 修改与账户信息相关的文件权限,�
         super().__init__()
         self.id = 8
         self.description = "重要用户信息文件权限"
+        self.severity = "medium"
 
     def run(self):
         commands = [
@@ -397,6 +405,7 @@ class CHECK_ROOTDIR(BaseFix):  # 检查rootdir相关权限
         super().__init__()
         self.id = 9
         self.description = "rootdir权限设定"
+        self.severity = "low"
 
     def run(self):
         commands = [
@@ -422,6 +431,7 @@ class LOGIN_TMOUT(BaseFix):  # 设置登录无操作中断会话时间
         self.id = 10
         self.path = "/etc/profile"
         self.description = "用户会话无操作时长中断设定"
+        self.severity = "low"
 
     def run(self):
         # 声明式助手: 先删旧 TMOUT 行(两种写法), 再追加 export TMOUT=300
@@ -451,6 +461,7 @@ class SYSLOG(BaseFix):  # 配置系统日志到路径
         self.id = 11
         self.path = "/etc/rsyslog.conf"
         self.description = "本地系统日志设定"
+        self.severity = "low"
 
     def run(self):
         # remove_line('^*.err;kern.debug;daemon.notice',path)
@@ -519,6 +530,7 @@ class RSYSLOG(BaseFix):  # 设置远程log的存放
         self.id = 12
         self.path = "/etc/rsyslog.conf"
         self.description = "远程日志设定"
+        self.severity = "low"
 
     def run(self):
         remove_line("@192.168.0.1", self.path)
@@ -541,6 +553,7 @@ class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
         self.path = "/etc/sudoers"
         self.config = fixed_config()
         self.description = "添加用于安全管理的账户"
+        self.severity = "high"
 
     def run(self):
         UserName = self.config.UserName
@@ -624,6 +637,7 @@ class SU_WHEEL(BaseFix):  # 限制部分用户不能使用su
         self.id = 14
         self.path = "/etc/pam.d/su"
         self.description = "su权限的设定"
+        self.severity = "medium"
 
     def run(self):
         if os.path.exists(self.path):
