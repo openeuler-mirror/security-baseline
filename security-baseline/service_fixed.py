@@ -12,7 +12,7 @@ from do_shell import run_shell
 from base_function import (
     split_file_by_line,
     grep_find,
-    sed_repalce,
+    sed_replace,
     append_line,
     remove_line,
 )
@@ -35,7 +35,7 @@ class TELENT(BaseFix):  # 关闭telent安装openssh
         if os.path.exists(self.path):
             flags = grep_find("^disable", self.path)
             for flag in flags:
-                sed_repalce(flag, "disable = yes", self.path)
+                sed_replace(flag, "disable = yes", self.path)
         run_shell("systemctl disable  telnet.socket &>/dev/null", False)
         run_shell("systemctl stop telnet.socket &>/dev/null", False)
 
@@ -52,7 +52,7 @@ class TELENT(BaseFix):  # 关闭telent安装openssh
     def recovery(self, backup_path=Initial_dir):
         reset_file(backup_path, self.path)
         if os.path.exists(self.path):
-            sed_repalce("yes", "disable", self.path)
+            sed_replace("yes", "disable", self.path)
         run_shell("systemctl enable  telnet.socket &>/dev/null", False)
         run_shell("systemctl start telnet.socket &>/dev/null", False)
 
@@ -83,7 +83,7 @@ class ROOT_LOGIN(BaseFix):  # 限制root用户使用ssh登录
         if flags != []:
             for flag in flags:
                 if "#" != flag[0]:
-                    sed_repalce(flag, "PermitRootLogin no", self.path)
+                    sed_replace(flag, "PermitRootLogin no", self.path)
         else:
             append_line("PermitRootLogin no", self.path)
         run_shell("systemctl restart sshd")
@@ -100,7 +100,7 @@ class ROOT_LOGIN(BaseFix):  # 限制root用户使用ssh登录
         if flags != []:
             for flag in flags:
                 if "#" != flag[0]:
-                    sed_repalce(flag, "PermitRootLogin yes", self.path)
+                    sed_replace(flag, "PermitRootLogin yes", self.path)
         else:
             append_line("PermitRootLogin yes", self.path)
         run_shell("systemctl restart sshd")
@@ -141,13 +141,13 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
         )
         if Old_Port_Num == 1:
             Old_Port = grep_find("^Port", self.path)
-            sed_repalce(Old_Port[0], New_port, self.path)
+            sed_replace(Old_Port[0], New_port, self.path)
         elif Old_Port_Num > 1:
             Old_Port = grep_find("^Port", self.path)
             flag = 0
             for Port in Old_Port:
                 if flag == 0:
-                    sed_repalce(Port, New_port, self.path)
+                    sed_replace(Port, New_port, self.path)
                     flag = 1
                 else:
                     remove_line(Port, self.path)
@@ -171,13 +171,13 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
         )
         if Old_Port_Num == 1:
             Old_Port = grep_find("^Port", self.path)
-            sed_repalce(Old_Port[0], Raw_port, self.path)
+            sed_replace(Old_Port[0], Raw_port, self.path)
         elif Old_Port_Num > 1:
             Old_Port = grep_find("^Port", self.path)
             flag = 0
             for Port in Old_Port:
                 if flag == 0:
-                    sed_repalce(Port, Raw_port, self.path)
+                    sed_replace(Port, Raw_port, self.path)
                     flag = 1
                 else:
                     remove_line(Port, self.path)
@@ -256,7 +256,7 @@ class CHECK_ICMP(BaseFix):  # 禁止响应ping,避免被扫描发现
 
             for ctl in Sysctl:
                 if flag == 0:
-                    sed_repalce(ctl, "net.ipv4.icmp_echo_ignore_all = 1", self.path)
+                    sed_replace(ctl, "net.ipv4.icmp_echo_ignore_all = 1", self.path)
                     flag = 1
                 else:
                     remove_line(ctl, self.path)

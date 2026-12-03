@@ -14,7 +14,7 @@ from do_shell import run_shell
 from base_function import (
     split_file_by_line,
     grep_find,
-    sed_repalce,
+    sed_replace,
     append_line,
     remove_line,
 )
@@ -71,7 +71,7 @@ class LOCKING_INVAILD_USER(BaseFix):  # 锁定无效账号
             if num == "1" or num == 1:
                 command = "passwd -l " + Lock_user + " &>/dev/null"
                 run_shell(command, False)
-        sed_repalce(
+        sed_replace(
             grep_find("^INACTIVE", "/etc/default/useradd")[0],
             "INACTIVE=0",
             "/etc/default/useradd",
@@ -85,7 +85,7 @@ class LOCKING_INVAILD_USER(BaseFix):  # 锁定无效账号
             if num == "1" or num == 1:
                 command = "passwd -u " + Lock_user + " &>/dev/null"
                 run_shell(command, False)
-        sed_repalce(
+        sed_replace(
             grep_find("^INACTIVE", "/etc/default/useradd")[0],
             "INACTIVE=-1",
             "/etc/default/useradd",
@@ -167,25 +167,25 @@ class REBUILD_FILE(
 
     def run(self):
         if grep_find("^PASS_MAX_DAYS", self.path) != []:
-            sed_repalce(
+            sed_replace(
                 grep_find("^PASS_MAX_DAYS", self.path)[0], "PASS_MAX_DAYS	90", self.path
             )
         else:
             append_line("PASS_MAX_DAYS	90", self.path)
         if grep_find("^PASS_MIN_LEN", self.path) != []:
-            sed_repalce(
+            sed_replace(
                 grep_find("^PASS_MIN_LEN", self.path)[0], "PASS_MIN_LEN	   8", self.path
             )
         else:
             append_line("PASS_MIN_LEN	   8", self.path)
         if grep_find("^PASS_MIN_DAYS", self.path) != []:
-            sed_repalce(
+            sed_replace(
                 grep_find("^PASS_MIN_DAYS", self.path)[0], "PASS_MIN_DAYS	1", self.path
             )
         else:
             append_line("PASS_MIN_DAYS	1", self.path)
         if grep_find("^PASS_WARN_AGE", self.path) != []:
-            sed_repalce(
+            sed_replace(
                 grep_find("^PASS_WARN_AGE", self.path)[0], "PASS_WARN_AGE	7", self.path
             )
         else:
@@ -199,7 +199,7 @@ class REBUILD_FILE(
 
     def recovery(self, backup_path=Initial_dir):
         if grep_find("^PASS_MAX_DAYS", self.path) != []:
-            sed_repalce(
+            sed_replace(
                 grep_find("^PASS_MAX_DAYS", self.path)[0],
                 "PASS_MAX_DAYS	99999",
                 self.path,
@@ -207,19 +207,19 @@ class REBUILD_FILE(
         else:
             append_line("PASS_MAX_DAYS	99999", self.path)
         if grep_find("^PASS_MIN_LEN", self.path) != []:
-            sed_repalce(
+            sed_replace(
                 grep_find("^PASS_MIN_LEN", self.path)[0], "PASS_MIN_LEN	   8", self.path
             )
         else:
             append_line("PASS_MIN_LEN	   8", self.path)
         if grep_find("^PASS_MIN_DAYS", self.path) != []:
-            sed_repalce(
+            sed_replace(
                 grep_find("^PASS_MIN_DAYS", self.path)[0], "PASS_MIN_DAYS	0", self.path
             )
         else:
             append_line("PASS_MIN_DAYS	0", self.path)
         if grep_find("^PASS_WARN_AGE", self.path) != []:
-            sed_repalce(
+            sed_replace(
                 grep_find("^PASS_WARN_AGE", self.path)[0], "PASS_WARN_AGE	7", self.path
             )
         else:
@@ -275,7 +275,7 @@ class SET_CRACK(
     def run(self):
         flag = grep_find("^password    requisite     pam_pwquality.so", self.path)
         if flag != []:  # 若检测到满足的行,直接替换后取值即可
-            sed_repalce(
+            sed_replace(
                 flag[0],
                 "password    requisite     pam_pwquality.so difok=3 dcredit=-1 lcredit=-1 ucredit=-1 ocredit=-1",
                 self.path,
@@ -318,14 +318,14 @@ class LOGIN_USER_FALSE(
     def run(self):
         flag = grep_find("^auth        required      pam_faillock.so", self.path)
         if flag != []:  # 若检测到满足的行,直接替换后取值即可
-            sed_repalce(flag[0], self.line, self.path)  # 核实credit
+            sed_replace(flag[0], self.line, self.path)  # 核实credit
         else:  # 若检测不到,则添加需求的行
             append_line(self.line, self.path)
 
     def recovery(self, backup_path=Initial_dir):
         flag = grep_find("^auth        required      pam_faillock.so", self.path)
         if flag != []:  # 若检测到满足的行,直接替换后取值即可
-            sed_repalce(
+            sed_replace(
                 flag[0],
                 "auth        required      pam_faillock.so preauth audit deny=6  unlock_time=180 even_deny_root root_unlock_time=300",
                 self.path,
@@ -362,7 +362,7 @@ class REBUILD_UMASK(
         flags = grep_find("^umask", self.path)
         if flags != []:
             for flag in flags:
-                sed_repalce(flag, "umask 027", self.path)
+                sed_replace(flag, "umask 027", self.path)
         else:
             append_line("umask 027", self.path)
         run_shell("source " + self.path)
@@ -371,7 +371,7 @@ class REBUILD_UMASK(
         flags = grep_find("^umask", self.path)
         if flags != []:
             for flag in flags:
-                sed_repalce(flag, "umask 022", self.path)
+                sed_replace(flag, "umask 022", self.path)
         else:
             append_line("umask 022", self.path)
         run_shell("source " + self.path)
@@ -487,7 +487,7 @@ class SYSLOG(BaseFix):  # 配置系统日志到路径
         # append_line('cron.*                                 /var/log/cron',path)
         # append_line('authpriv.*                             /var/log/secure',path)
         try:
-            sed_repalce(
+            sed_replace(
                 grep_find("^*.err;kern.debug;daemon.notice", self.path)[0],
                 "*.err;kern.debug;daemon.notice;        /var/log/messages",
                 self.path,
@@ -497,7 +497,7 @@ class SYSLOG(BaseFix):  # 配置系统日志到路径
                 "*.err;kern.debug;daemon.notice;        /var/log/messages", self.path
             )
         try:
-            sed_repalce(
+            sed_replace(
                 grep_find("^cron.*", self.path)[0],
                 "cron.*                                 /var/log/cron",
                 self.path,
@@ -507,7 +507,7 @@ class SYSLOG(BaseFix):  # 配置系统日志到路径
                 "cron.*                                 /var/log/cron", self.path
             )
         try:
-            sed_repalce(
+            sed_replace(
                 grep_find("^authpriv.*", self.path)[0],
                 "authpriv.*                             /var/log/secure",
                 self.path,
