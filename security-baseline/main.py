@@ -363,6 +363,30 @@ def run(items, config):
                 continue
             items[key][0].reset(backup_path=backup_path)
         print("已完成,加固操作文件还原。")
+    elif mode == "list":
+        # 只读列出加固项(不执行 check), 可按 severity 过滤
+        from base_function import render_table
+        sev_filter = getattr(config, "severity", None)
+        rows = []
+        for fid in sorted(items.keys()):
+            item = items[fid][0]
+            sev = getattr(item, "severity", "medium")
+            if sev_filter and sev != sev_filter:
+                continue
+            rows.append([
+                fid,
+                items[fid][1],
+                item.description,
+                sev,
+                item.path or "(动态)",
+            ])
+        print("加固项列表 (共 %d 个%s)" % (
+            len(rows),
+            ", 仅 %s 级" % sev_filter if sev_filter else "",
+        ))
+        print_line()
+        print(render_table(["编号", "类名", "描述", "危害等级", "操作文件"], rows))
+        print_line()
     elif mode == "daemon-log":
         # 查看 daemon 模式修改日志
         import daemon_log
@@ -457,7 +481,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/daemon-log/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/daemon-log/list/show"
             % mode,
             "red",
         )
@@ -473,8 +497,8 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "daemon-log", "show"],
-        help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),展示设置和内容(show)",
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "daemon-log", "list", "show"],
+        help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
     parser.add_argument(
@@ -587,6 +611,14 @@ if __name__ == "__main__":
         metavar="on|off",
         help="check 模式有未通过项时是否以退出码 1 结束(默认 on); off 恢复旧行为恒 0",
         default=True,
+    )
+    parser.add_argument(
+        "--severity",
+        dest="severity",
+        type=str,
+        choices=["high", "medium", "low"],
+        help="按危害等级过滤, 配合 --mode list/--mode check 使用",
+        default=None,
     )
 
     config = parser.parse_args()
