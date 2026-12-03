@@ -445,6 +445,29 @@ def run(items, config):
         print("使用模板: --mode fix --template <模板名>")
         print("模板与 --opt 取并集, 危险项(22/23)永远不进模板")
         print_line()
+    elif mode == "template-save":
+        # 把当前 --opt/--template 组合保存为自定义模板
+        from templates import save_template, template_items
+        save_name = getattr(config, "save_name", None)
+        if not save_name:
+            cprint("错误: --mode template-save 需要 --save-name <模板名>", "red")
+            sys.exit(2)
+        # 收集项: --opt 与 --template 的并集
+        ids = set(fix_things or [])
+        if template_name:
+            ids |= set(template_items(template_name) or [])
+        if not ids:
+            cprint("错误: 未指定任何加固项, 用 --opt/--template 指定后再保存", "red")
+            sys.exit(2)
+        ok, msg = save_template(
+            save_name, sorted(ids), description=getattr(config, "save_desc", "")
+        )
+        if ok:
+            cprint(msg, "green")
+            print("用 --mode fix --template %s 调用此模板" % save_name)
+        else:
+            cprint("保存失败: %s" % msg, "red")
+            sys.exit(2)
     elif mode == "snapshot":
         # 快照管理: 默认列表; --snapshot <id> 看详情; --delete <id> 删除
         from snapshot import list_snapshots, get_snapshot, delete_snapshot
@@ -538,7 +561,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/daemon-log/list/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/template-save/daemon-log/list/show"
             % mode,
             "red",
         )
@@ -554,7 +577,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "daemon-log", "list", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "template-save", "daemon-log", "list", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
@@ -684,6 +707,20 @@ if __name__ == "__main__":
         choices=["high", "medium", "low"],
         help="按危害等级过滤, 配合 --mode list/--mode check 使用",
         default=None,
+    )
+    parser.add_argument(
+        "--save-name",
+        dest="save_name",
+        type=str,
+        help="模板名称, 配合 --mode template-save 使用",
+        default=None,
+    )
+    parser.add_argument(
+        "--save-desc",
+        dest="save_desc",
+        type=str,
+        help="模板描述, 配合 --mode template-save 使用",
+        default="",
     )
 
     config = parser.parse_args()
