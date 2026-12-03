@@ -88,11 +88,13 @@ def _run_daemon_once(items, should_skip):
         print_line()
         print("检测加固项,编号", key, ",名称：", items[key][0].description)
         print_line(False)
+        # check() 语义: True=满足加固要求, False=不满足
+        # 原实现逻辑反转, 满足的项被反复加固, 不满足的反而跳过
         if items[key][0].check():
+            print("满足加固要求。")
+        else:
             print("加固项不满足，执行加固。")
             items[key][0].run()
-        else:
-            print("满足加固要求。")
         # 每项检测/加固间隔 5s, 避免瞬时集中改动系统配置
         time.sleep(5)
 
