@@ -90,7 +90,8 @@ class BaseFix:
         if self.path == "" or reset_file(backup_path, self.path):
             pass
         else:
-            self.recovery()
+            # 把 backup_path 继续传给 recovery, 保持传递链不断
+            self.recovery(backup_path=backup_path)
 
     def recovery(self, backup_path=Initial_dir):
         pass
