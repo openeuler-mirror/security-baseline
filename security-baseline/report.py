@@ -147,33 +147,51 @@ code{background:#f4f4f4;padding:1px 4px;border-radius:3px;font-size:12px}
 
 # ---------------- XLSX 报告 ----------------
 
+def _rows_to_sheet(rows, title):
+    """把报告数据行转为 xlsx 表格行(含表头与汇总行)。"""
+    s = _summary(rows)
+    sheet = [["编号", "加固项", "状态", "危害等级", "当前配置", "加固建议", "命令建议"]]
+    for r in rows:
+        sheet.append([
+            str(r["id"]), r["description"],
+            "满足" if r["satisfied"] else "未通过",
+            r["severity"], r["current_config"], r["suggestion"], r["command"],
+        ])
+    sheet.append([])
+    sheet.append(["总项数", str(s["total"]), "满足", str(s["passed"]),
+                  "未通过", str(s["failed"]), "高危未通过", str(s["high_risk"])])
+    return sheet
+
+
 def render_xlsx(rows, path, title="安全基线扫描报告"):
-    """渲染 XLSX 报告; 依赖 openpyxl, 未安装时返回 False。"""
+    """渲染 XLSX 报告。
+
+    优先用 openpyxl(样式更美观); 未安装时降级到内置零依赖写入器
+    (xlsx_writer, zipfile+手写 OOXML), 保证目标机无 pip 也能导出。
+    """
+    sheet = _rows_to_sheet(rows, title)
+    col_widths = [6, 28, 8, 10, 30, 36, 40]
+
     try:
         from openpyxl import Workbook
         from openpyxl.styles import Font, PatternFill, Alignment
     except ImportError:
-        return False
+        # 降级: 内置零依赖写入器
+        from xlsx_writer import write_xlsx
+        write_xlsx(path, sheet, col_widths)
+        return True
 
+    # openpyxl 路径: 样式更丰富(表头上色/状态徽章色/列宽)
     wb = Workbook()
     ws = wb.active
     ws.title = "基线扫描"
-    headers = ["编号", "加固项", "状态", "危害等级", "当前配置", "加固建议", "命令建议"]
-    ws.append(headers)
+    for r in sheet:
+        ws.append(r)
     header_fill = PatternFill("solid", fgColor="3498DB")
     for cell in ws[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = header_fill
         cell.alignment = Alignment(vertical="center", wrap_text=True)
-
-    s = _summary(rows)
-    for r in rows:
-        ws.append([
-            r["id"], r["description"],
-            "满足" if r["satisfied"] else "未通过",
-            r["severity"], r["current_config"], r["suggestion"], r["command"],
-        ])
-    # 状态/危害等级上色
     from openpyxl.styles import PatternFill as PF
     for i, r in enumerate(rows, start=2):
         status_cell = ws.cell(row=i, column=3)
@@ -183,13 +201,8 @@ def render_xlsx(rows, path, title="安全基线扫描报告"):
         sev_color = {"high": "C0392B", "medium": "E67E22", "low": "27AE60"}.get(r["severity"], "7F8C8D")
         sev_cell.fill = PF("solid", fgColor=sev_color)
         sev_cell.font = Font(color="FFFFFF")
-    # 列宽
-    widths = [6, 28, 8, 10, 30, 36, 40]
-    for i, w in enumerate(widths, start=1):
+    for i, w in enumerate(col_widths, start=1):
         ws.column_dimensions[chr(64 + i)].width = w
-    # 汇总行
-    ws.append([])
-    ws.append(["总项数", s["total"], "满足", s["passed"], "未通过", s["failed"], "高危未通过", s["high_risk"]])
     wb.save(path)
     return True
 
@@ -211,6 +224,6 @@ def export_report(rows, fmt, path, title="安全基线扫描报告"):
     if fmt == "xlsx":
         ok = render_xlsx(rows, path, title)
         if not ok:
-            return False, "未安装 openpyxl, 无法导出 xlsx; 请 pip3 install openpyxl 或改用 html"
+            return False, "xlsx 导出失败"
         return True, path
     return False, "不支持的格式: %s (支持 html/xlsx)" % fmt
