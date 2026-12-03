@@ -1,5 +1,7 @@
 Summary:        CtyunOS security-baseline
 Name:           security-baseline
+# 发布新版时 Version/Release 必须与 security-baseline/main.py 中的
+# VERSION 常量保持同步 (main.py 中是 "Version-Release" 拼接形式)。
 Version:        0.1.1
 Release:        8
 License:        MulanPSL v2

@@ -68,9 +68,47 @@ def items_all_ids():
     return _ITEMS_ALL_IDS
 
 
+# 版本号与 security-baseline.spec 的 Version/Release 保持同步;
+# 发布新版时两处必须同时改, spec 头部也有同样注释提醒。
+VERSION = "0.1.1-8"
+
+
+def _run_daemon_once(items, should_skip):
+    """daemon 模式的单轮检测/加固。
+
+    拆出来是为了让 while 循环只负责调度(间隔/退出), 便于后续
+    加信号处理/单轮超时/指标采集。
+    """
+    print("开启系统加固守护模式")
+    print_line()
+    for key in items.keys():
+        if should_skip(key):
+            continue
+        print_line()
+        print("检测加固项,编号", key, ",名称：", items[key][0].description)
+        print_line(False)
+        if items[key][0].check():
+            print("加固项不满足，执行加固。")
+            items[key][0].run()
+        else:
+            print("满足加固要求。")
+        # 每项检测/加固间隔 5s, 避免瞬时集中改动系统配置
+        time.sleep(5)
+
+
+def _run_daemon_loop(items, should_skip, interval):
+    """daemon 模式主循环: 单轮执行 + 间隔调度, 支持 Ctrl+C 优雅退出。"""
+    try:
+        while True:
+            _run_daemon_once(items, should_skip)
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        print("\n收到退出信号, 守护模式已停止。")
+
+
 def run(items, config):
     if config.need_version:
-        print("0.1.1-8\n")
+        print(VERSION + "\n")
         return
     mode = config.mode
     fix_things = config.fixed_things
@@ -98,23 +136,8 @@ def run(items, config):
         return key not in fix_things
 
     if daemon:
-        while True:
-            print("开启系统加固守护模式")
-            print_line()
-            for key in items.keys():
-                if _should_skip(key):
-                    continue
-                print_line()
-                print("检测加固项,编号", key, ",名称：", items[key][0].description)
-                print_line(False)
-                if items[key][0].check():
-                    print("加固项不满足，执行加固。")
-                    items[key][0].run()
-                else:
-                    print("满足加固要求。")
-                # 每项检测/加固间隔 5s, 避免瞬时集中改动系统配置
-                time.sleep(5)
-            time.sleep(interval)
+        _run_daemon_loop(items, _should_skip, interval)
+        return
     if mode == "fix":
         print("执行系统加固")
         print_line()
