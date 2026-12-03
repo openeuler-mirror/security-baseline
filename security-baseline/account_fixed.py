@@ -574,15 +574,11 @@ class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
         SecureNum = int(run_shell("id " + UserName + " 2>/dev/null|wc -l", False)[0])
         if SecureNum != 1:
             run_shell("useradd " + UserName)
-            command = (
-                "echo " + UserPass + " | passwd --stdin " + UserName + " &>/dev/null"
-            )
-            run_shell(command)
-        else:
-            command = (
-                "echo " + UserPass + " | passwd --stdin " + UserName + " &>/dev/null"
-            )
-            run_shell(command)
+        # 无论账户是否新建, 都统一重置密码确保符合基线预期
+        command = (
+            "echo " + UserPass + " | passwd --stdin " + UserName + " &>/dev/null"
+        )
+        run_shell(command)
         # 添加安全账户到sudoer组,基于安全账户sudo权限
         SD_Z = UserName + "    ALL=(ALL)    NOPASSWD: ALL"
         remove_line(SD_Z, self.path)
@@ -616,38 +612,12 @@ class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
                 + "/.ssh/authorized_keys"
             )
             run_shell(command, False)
-        if not os.path.exists("/home/" + UserName + "/.ssh/id_rsa") and os.path.exists(
-            "/root/.ssh/id_rsa"
-        ):
-            cp_file("/root/.ssh/id_rsa", "/home/" + UserName + "/.ssh/id_rsa", False)
-            command = (
-                "chmod 600 /home/"
-                + UserName
-                + "/.ssh/id_rsa && chown "
-                + UserName
-                + "."
-                + UserName
-                + " /home/"
-                + UserName
-                + "/.ssh/id_rsa"
-            )
-            run_shell(command, False)
-        if not os.path.exists("/home/" + UserName + "/.ssh/id_dsa") and os.path.exists(
-            "/root/.ssh/id_dsa"
-        ):
-            cp_file("/root/.ssh/id_dsa", "/home/" + UserName + "/.ssh/id_dsa", False)
-            command = (
-                "chmod 600 /home/"
-                + UserName
-                + "/.ssh/id_dsa && chown "
-                + UserName
-                + "."
-                + UserName
-                + " /home/"
-                + UserName
-                + "/.ssh/id_dsa"
-            )
-            run_shell(command, False)
+        # 安全基线不应把 root 的 SSH 私钥(id_rsa/id_dsa)复制给安全账户:
+        # 任何拿到该账户的人都能以 root 身份免密登录回本机甚至跳板到
+        # 其他信任了该密钥的主机, 等于把 root 身份凭证明文分发, 属于严重
+        # 横向移动隐患。只保留 authorized_keys(公钥)授权, 让已有管理员
+        # key 可以登录安全账户; 安全账户需要出站 SSH 时应使用独立密钥对。
+        # 历史版本曾在此复制 /root/.ssh/id_rsa 与 id_dsa, 已移除。
 
     def check(self):
         UserName = self.config.UserName

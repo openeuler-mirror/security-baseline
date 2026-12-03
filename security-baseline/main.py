@@ -20,7 +20,8 @@ import time
 # 除非显式传入 --allow-dangerous 确认风险。
 DANGEROUS_ITEMS = {
     22: "禁止root账户ssh登录 (会禁用root SSH,可能锁死当前会话)",
-    23: "openssh端口修改为非22号端口 (会改动sshd端口并重启服务)",
+    23: "openssh端口修改为非22号端口 (会改动sshd端口并重启服务, "
+        "且 run/recovery 会 setenforce 0 并禁用 SELINUX, 双重高危)",
 }
 
 
@@ -139,10 +140,23 @@ def run(items, config):
         _run_daemon_loop(items, _should_skip, interval)
         return
     if mode == "fix":
+        dry_run = getattr(config, "dry_run", False)
+        if dry_run:
+            cprint("[DRY-RUN] 只打印将执行的动作, 不会真正修改系统配置", "yellow")
         print("执行系统加固")
         print_line()
         for key in items.keys():
             if _should_skip(key):
+                continue
+            if dry_run:
+                print(
+                    "[DRY-RUN] 将执行编号",
+                    items[key][0].id,
+                    "加固,内容为",
+                    items[key][0].description,
+                    ", 涉及文件:",
+                    items[key][0].path or "(动态)",
+                )
                 continue
             items[key][0].backup(backup_path=backup_path, force=force, show=True)
             print(
@@ -259,6 +273,13 @@ if __name__ == "__main__":
         dest="allow_dangerous",
         action="store_true",
         help="允许执行高危加固项(如22禁root SSH/23改SSH端口), 默认拒绝以保护管理通道",
+        default=False,
+    )
+    parser.add_argument(
+        "--dry-run",
+        dest="dry_run",
+        action="store_true",
+        help="演练模式: fix 模式下只打印将执行的加固项和涉及文件, 不真正修改系统",
         default=False,
     )
 
