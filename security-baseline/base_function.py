@@ -342,6 +342,11 @@ def print_line(sym=True):
 
 
 def cprint(string, color):
+    """彩色输出; 设置 NO_COLOR 环境变量(任意值)时退化为纯文本,
+    便于重定向到文件/CI 日志不包含 ANSI 转义码。"""
+    if os.environ.get("NO_COLOR") is not None:
+        print(string)
+        return
     if color == "red":
         print("\033[31;1m" + string + "\033[0m")
     if color == "yellow":
