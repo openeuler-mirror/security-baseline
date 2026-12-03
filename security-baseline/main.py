@@ -311,7 +311,7 @@ def run(items, config):
                 check_results[key] = False
                 cprint("注意：该加固项检测未通过。", "red")
 
-        # 报告导出: --report html/xlsx --output <path>
+        # 报告导出: --report html/xlsx/json/csv --output <path>
         report_fmt = getattr(config, "report", None)
         if report_fmt:
             from report import collect_report_data, export_report
@@ -329,11 +329,31 @@ def run(items, config):
                 cprint("报告导出失败: %s" % msg, "red")
                 sys.exit(2)
 
+        # 终端摘要: 统计 + 按 severity 分组展示未通过项
+        failed_ids = [k for k, v in check_results.items() if v is False]
+        passed_count = sum(1 for v in check_results.values() if v is True)
+        print_line()
+        print("检测摘要: 共 %d 项, 满足 %d 项, 未通过 %d 项" % (
+            len(check_results), passed_count, len(failed_ids)))
+        if failed_ids:
+            sev_groups = {"high": [], "medium": [], "low": []}
+            for fid in failed_ids:
+                sev = getattr(items[fid][0], "severity", "medium")
+                sev_groups.setdefault(sev, sev_groups.get(sev, []))
+                sev_groups[sev].append((fid, items[fid][0].description))
+            for sev in ("high", "medium", "low"):
+                group = sev_groups.get(sev) or []
+                if not group:
+                    continue
+                color = {"high": "red", "medium": "yellow", "low": "blue"}[sev]
+                cprint("  %s 级未通过 %d 项:" % (sev, len(group)), color)
+                for fid, desc in group:
+                    cprint("    [%d] %s" % (fid, desc), color)
+
         # 退出码语义化: 有未通过项时 exit 1, 便于脚本/CI 集成判断;
         # 全部通过 exit 0。--strict-exit off 可关闭此行为恢复旧式恒 0。
         strict_exit = getattr(config, "strict_exit", True)
-        if strict_exit and any(v is False for v in check_results.values()):
-            failed_ids = [k for k, v in check_results.items() if v is False]
+        if strict_exit and failed_ids:
             print_line()
             cprint(
                 "检测完成: %d 项未通过 (%s), 退出码 1"
