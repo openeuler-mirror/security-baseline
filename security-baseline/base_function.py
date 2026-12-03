@@ -186,9 +186,34 @@ def sed_replace(raw, new, file):  # 用new替换掉raw行
     run_shell(command, False)
 
 
-def append_line(new_line, file):  # 向文件添加一行
+def append_line(new_line, file, dedup=True):  # 向文件添加一行
+    """向文件追加一行。
+
+    dedup=True(默认): 若文件中已存在与 new_line 完全相同的非注释行,
+    则跳过追加, 保证重复执行加固不产生重复配置(幂等核心)。
+    dedup=False: 保留旧行为, 无条件追加(调用方明确需要重复行时用)。
+
+    返回 True 表示实际追加了一行, False 表示已存在被跳过。
+    """
+    if dedup and os.path.exists(file):
+        existing = grep_find("^" + _grep_escape(new_line) + "$", file)
+        if existing:
+            return False
     command = 'echo "' + new_line + '" >>' + shlex.quote(file)
     run_shell(command)
+    return True
+
+
+def _grep_escape(text):
+    """转义 grep 基本正则中的特殊字符, 用于精确匹配整行。"""
+    special = "\\.^$[]*"
+    result = []
+    for ch in text:
+        if ch in special:
+            result.append("\\" + ch)
+        else:
+            result.append(ch)
+    return "".join(result)
 
 
 def remove_line(line, file):  # 删除文件中有特定内容中的行
