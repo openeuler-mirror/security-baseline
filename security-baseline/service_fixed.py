@@ -18,6 +18,7 @@ from base_function import (
 )
 from base_function import rm_file, cp_file, backup_file, reset_file, BaseFix
 from base_function import replace_line, comment_out_line, check_file_permission
+from base_function import cprint
 from config import fixed_config
 
 config = fixed_config()
@@ -124,11 +125,12 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
         self.description = "openssh端口修改为非22号端口"
 
     def run(self):
-        command = "setenforce 0 && sed -i 's#^SELINUX=enforcing#SELINUX=disabled#g' /etc/selinux/config"
-        run_shell(command)
-        command = "rpm -qa iptables*|wc -l"
+        # 不再全量禁用 SELINUX: 只为新 SSH 端口添加 SELINUX 放行规则,
+        # 保留系统整体强制访问控制; 若 semanage 不可用再降级提示。
         config = fixed_config()
         New_port = config.New_Port
+        self._selinux_allow_ssh_port(New_port.split(" ")[-1])
+        command = "rpm -qa iptables*|wc -l"
         if int(run_shell(command, False)[0]) > 0:
             command = (
                 "iptables -I INPUT  -p tcp -m state --state NEW -m tcp --dport "
@@ -163,8 +165,10 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
             self.recovery(backup_path=Initial_dir)
 
     def recovery(self, backup_path=Initial_dir):
-        command = "setenforce 0  >/dev/null 2>&1 && sed -i 's#^SELINUX=enforcing#SELINUX=disabled#g' /etc/selinux/config  >/dev/null 2>&1"
-        run_shell(command)
+        # recovery 恢复原 22 端口, 不需要再为新端口加 SELINUX 规则;
+        # 仅当此前 run() 误加过规则时才需要清理, 这里做幂等删除。
+        config = fixed_config()
+        self._selinux_remove_ssh_port(config.New_Port.split(" ")[-1])
         Raw_port = "Port 22"
         Old_Port_Num = int(
             run_shell("grep '^Port ' " + self.path + " 2>/dev/null|wc -l", False)[0]
@@ -191,6 +195,41 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
             return False
         else:
             return True
+
+    # ------- SELINUX 精准放行助手(T) -------
+    # 历史实现直接 setenforce 0 + 禁用 SELINUX, 副作用过大;
+    # 改为只对目标 SSH 端口添加/移除 SELINUX 端口类型规则,
+    # 保留系统整体强制访问控制。semanage 不可用时降级为警告,
+    # 不再静默全关 SELINUX。
+    @staticmethod
+    def _selinux_allow_ssh_port(port):
+        if int(run_shell("command -v semanage >/dev/null 2>&1; echo $?", False)[0]) != 0:
+            cprint(
+                "警告: 未找到 semanage, 无法为新 SSH 端口 %s 添加 SELINUX 放行规则; "
+                "请安装 policycoreutils-python-utils 或手动处理 SELINUX 策略。" % port,
+                "yellow",
+            )
+            return
+        # 幂等: 先查是否已有 ssh_port_t 该端口, 没有再 -a, 有则 -m
+        existing = run_shell(
+            "semanage port -l 2>/dev/null | grep '^ssh_port_t' | grep -w %s | wc -l" % port,
+            False,
+        )[0]
+        if existing == "0":
+            run_shell("semanage port -a -t ssh_port_t -p tcp %s" % port, False)
+        else:
+            run_shell("semanage port -m -t ssh_port_t -p tcp %s" % port, False)
+
+    @staticmethod
+    def _selinux_remove_ssh_port(port):
+        if int(run_shell("command -v semanage >/dev/null 2>&1; echo $?", False)[0]) != 0:
+            return
+        existing = run_shell(
+            "semanage port -l 2>/dev/null | grep '^ssh_port_t' | grep -w %s | wc -l" % port,
+            False,
+        )[0]
+        if existing != "0":
+            run_shell("semanage port -d -t ssh_port_t -p tcp %s" % port, False)
 
 
 class DEL_DANGER_FILE(BaseFix):  # 删除对系统安全构成威胁的文件
