@@ -226,6 +226,7 @@ def run(items, config):
     elif mode == "check":
         print("执行加固状态检测")
         print_line()
+        check_results = {}
         for key in items.keys():
             if _should_skip(key):
                 continue
@@ -233,9 +234,29 @@ def run(items, config):
             print("检测加固项,编号", key, ",名称：", items[key][0].description)
             print_line(False)
             if items[key][0].check():
+                check_results[key] = True
                 print("满足加固需求。")
             else:
+                check_results[key] = False
                 cprint("注意：该加固项检测未通过。", "red")
+
+        # 报告导出: --report html/xlsx --output <path>
+        report_fmt = getattr(config, "report", None)
+        if report_fmt:
+            from report import collect_report_data, export_report
+            output = getattr(config, "output", None)
+            if not output:
+                output = "security-baseline-report." + report_fmt
+            rows = collect_report_data(
+                {k: v for k, v in items.items() if k in check_results},
+                check_results,
+            )
+            ok, msg = export_report(rows, report_fmt, output)
+            if ok:
+                cprint("报告已导出: %s" % msg, "green")
+            else:
+                cprint("报告导出失败: %s" % msg, "red")
+                sys.exit(2)
     elif mode == "reset":
         dry_run = getattr(config, "dry_run", False)
         if dry_run:
@@ -418,6 +439,21 @@ if __name__ == "__main__":
         dest="template",
         type=str,
         help="加固模板名, 配合 fix/check 等模式使用; 用 --mode templates 查看可用模板",
+        default=None,
+    )
+    parser.add_argument(
+        "--report",
+        dest="report",
+        type=str,
+        choices=["html", "xlsx"],
+        help="基线扫描报告格式, 配合 --mode check 使用; 生成 html/xlsx 报告",
+        default=None,
+    )
+    parser.add_argument(
+        "--output",
+        dest="output",
+        type=str,
+        help="报告输出路径, 配合 --report 使用; 默认 security-baseline-report.<fmt>",
         default=None,
     )
 
