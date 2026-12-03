@@ -157,7 +157,7 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
             run_shell("systemctl restart sshd")
             pass
         else:
-            self.recovery(backup_path=Initial_dir)
+            self.recovery(backup_path=backup_path)
 
     def recovery(self, backup_path=Initial_dir):
         # recovery 恢复原 22 端口, 不需要再为新端口加 SELINUX 规则;
@@ -299,7 +299,7 @@ class CHECK_ICMP(BaseFix):  # 禁止响应ping,避免被扫描发现
             run_shell("sysctl -p >/dev/null 2>&1", False)
             pass
         else:
-            self.recovery(backup_path=Initial_dir)
+            self.recovery(backup_path=backup_path)
 
     def recovery(self, backup_path=Initial_dir):
         remove_line("^net.ipv4.icmp_echo_ignore_all", self.path)
@@ -375,7 +375,7 @@ class del_banner(
             else:
                 flag += 1
         if flag > 1:
-            self.recovery()
+            self.recovery(backup_path=backup_path)
 
     def recovery(self, backup_path=Initial_dir):
         for p in self.path:
@@ -431,7 +431,7 @@ class disable_ftp_anonymous_user(BaseFix):  # 禁止匿名账户登录ftp
             if "vsftpd.conf" in self.path:
                 replace_line(self.path, "anonymous_enabl", "anonymous_enable=YES")
         if flag > 1:
-            self.recovery(backup_path=Initial_dir)
+            self.recovery(backup_path=backup_path)
         os.system("systemctl restart vsftpd >/dev/null 2>&1")
 
     def recovery(self, backup_path=Initial_dir):

@@ -615,7 +615,7 @@ class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
         return flag
 
     def reset(self, backup_path=Initial_dir):
-        self.recovery()
+        self.recovery(backup_path=backup_path)
 
     def recovery(self, backup_path=Initial_dir):
         UserName = self.config.UserName
