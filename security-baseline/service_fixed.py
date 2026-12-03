@@ -127,12 +127,16 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
         self._selinux_allow_ssh_port(New_port.split(" ")[-1])
         command = "rpm -qa iptables*|wc -l"
         if int(run_shell(command, False)[0]) > 0:
-            command = (
-                "iptables -I INPUT  -p tcp -m state --state NEW -m tcp --dport "
-                + New_port.split(" ")[-1]
-                + " -j ACCEPT && service iptables save  >/dev/null 2>&1"
+            port = New_port.split(" ")[-1]
+            # 幂等: 先用 iptables -C 检查规则是否已存在, 避免重复执行
+            # 反复 -I 插入同一条 ACCEPT 规则导致规则表膨胀
+            rule_spec = (
+                "INPUT -p tcp -m state --state NEW -m tcp --dport " + port + " -j ACCEPT"
             )
-            run_shell(command)
+            self.run_shell_idempotent(
+                "iptables -C " + rule_spec,
+                "iptables -I " + rule_spec + " && service iptables save >/dev/null 2>&1",
+            )
         Old_Port_Num = int(
             run_shell("grep '^Port ' " + self.path + " 2>/dev/null|wc -l", False)[0]
         )
