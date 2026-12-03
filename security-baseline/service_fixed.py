@@ -115,6 +115,12 @@ class ROOT_LOGIN(BaseFix):  # 限制root用户使用ssh登录
             else:
                 return True
 
+    def current_config(self):
+        flags = grep_find("^PermitRootLogin", self.path)
+        if flags == []:
+            return "(未配置, 默认 PermitRootLogin yes)"
+        return flags[-1]
+
 
 class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
     def __init__(self):
@@ -329,6 +335,12 @@ class CHECK_ICMP(BaseFix):  # 禁止响应ping,避免被扫描发现
                 return True
             else:
                 return False
+
+    def current_config(self):
+        Sysctl = grep_find("^net.ipv4.icmp_echo_ignore_all", self.path)
+        if Sysctl == []:
+            return "(未配置, 默认响应 ping)"
+        return Sysctl[-1]
 
 
 class DELETE_KEYWORD(BaseFix):  # 删除带有特定记录的log,防止因log泄漏被恶意利用
