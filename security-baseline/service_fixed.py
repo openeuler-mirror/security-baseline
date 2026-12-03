@@ -31,6 +31,7 @@ class TELENT(BaseFix):  # 关闭telent安装openssh
         self.id = 21
         self.path = "/etc/xinetd.d/telnet"
         self.description = "关闭telent,使用openssh"
+        self.severity = "high"
 
     def run(self):
         if os.path.exists(self.path):
@@ -78,6 +79,7 @@ class ROOT_LOGIN(BaseFix):  # 限制root用户使用ssh登录
         self.id = 22
         self.path = "/etc/ssh/sshd_config"
         self.description = "禁止root账户ssh登录"
+        self.severity = "high"
 
     def run(self):
         flags = grep_find("PermitRootLogin", self.path)
@@ -118,6 +120,7 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
         self.id = 23
         self.path = "/etc/ssh/sshd_config"
         self.description = "openssh端口修改为非22号端口"
+        self.severity = "high"
 
     def run(self):
         # 不再全量禁用 SELINUX: 只为新 SSH 端口添加 SELINUX 放行规则,
@@ -236,6 +239,7 @@ class DEL_DANGER_FILE(BaseFix):  # 删除对系统安全构成威胁的文件
         super().__init__()
         self.id = 24
         self.description = "删除对.netrc,.rhosts的文件"
+        self.severity = "high"
 
     def run(self):
         run_shell('find / -type f -name ".netrc"  2>/dev/null | xargs rm -f')
@@ -273,6 +277,7 @@ class CHECK_ICMP(BaseFix):  # 禁止响应ping,避免被扫描发现
         self.id = 25
         self.path = "/etc/sysctl.conf"
         self.description = "禁止响应ping,避免被扫描发现"
+        self.severity = "medium"
 
     def run(self):
 
@@ -327,6 +332,7 @@ class DELETE_KEYWORD(BaseFix):  # 删除带有特定记录的log,防止因log泄
         self.id = 26
         self.path = "/var/log/messages"
         self.description = "删除带有特定记录的log"
+        self.severity = "medium"
 
     def run(self):
         remove_line("virtio", self.path)
@@ -357,6 +363,7 @@ class del_banner(
         self.id = 27
         self.path = ["/etc/issue", "/etc/issue.net", "/etc/motd"]
         self.description = "会话界面的提醒字符段备份并删除"
+        self.severity = "low"
 
     def run(self):
         for p in self.path:
@@ -404,6 +411,7 @@ class disable_ftp_anonymous_user(BaseFix):  # 禁止匿名账户登录ftp
             "/etc/ftpusers",
         ]
         self.description = "禁止匿名账户登录ftp"
+        self.severity = "high"
 
     def run(self):
         for path in self.path:
