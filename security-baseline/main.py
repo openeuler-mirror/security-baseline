@@ -638,8 +638,8 @@ if __name__ == "__main__":
         "--report",
         dest="report",
         type=str,
-        choices=["html", "xlsx"],
-        help="基线扫描报告格式, 配合 --mode check 使用; 生成 html/xlsx 报告",
+        choices=["html", "xlsx", "json"],
+        help="基线扫描报告格式, 配合 --mode check 使用; 生成 html/xlsx/json 报告",
         default=None,
     )
     parser.add_argument(

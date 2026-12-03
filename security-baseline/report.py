@@ -207,11 +207,27 @@ def render_xlsx(rows, path, title="安全基线扫描报告"):
     return True
 
 
+# ---------------- JSON 报告 ----------------
+
+def render_json(rows, title="安全基线扫描报告"):
+    """渲染 JSON 报告(零依赖), 便于脚本/CI 消费。"""
+    import json
+    s = _summary(rows)
+    doc = {
+        "title": title,
+        "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "hostname": socket.gethostname(),
+        "summary": s,
+        "items": rows,
+    }
+    return json.dumps(doc, ensure_ascii=False, indent=2)
+
+
 def export_report(rows, fmt, path, title="安全基线扫描报告"):
     """导出报告。
 
     参数:
-      fmt  "html" 或 "xlsx"
+      fmt  "html" / "xlsx" / "json"
       path 输出文件路径
     返回:
       (success, message)
@@ -221,9 +237,14 @@ def export_report(rows, fmt, path, title="安全基线扫描报告"):
         with open(path, "w", encoding="utf-8") as f:
             f.write(content)
         return True, path
+    if fmt == "json":
+        content = render_json(rows, title)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content)
+        return True, path
     if fmt == "xlsx":
         ok = render_xlsx(rows, path, title)
         if not ok:
             return False, "xlsx 导出失败"
         return True, path
-    return False, "不支持的格式: %s (支持 html/xlsx)" % fmt
+    return False, "不支持的格式: %s (支持 html/xlsx/json)" % fmt
