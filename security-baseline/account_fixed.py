@@ -34,6 +34,7 @@ class CHECK_EMPTY_PASS(BaseFix):
         self.path = "/etc/shadow"
         self.description = "空口令账户检查"
         self.severity = "high"
+        self.suggestion = "为空口令账户设置强密码或禁用该账户; 排查是否有人利用空口令登录"
 
     def run(self):  # 空口令账户检查
         New_Pass = self.config.UserPass  #'"1230"'
@@ -64,6 +65,7 @@ class LOCKING_INVAILD_USER(BaseFix):  # 锁定无效账号
         self.config = fixed_config()
         self.description = "无效账户锁定"
         self.severity = "medium"
+        self.suggestion = "锁定 listen/gdm/webservd/nobody 等无效账户, 防止被用作后门"
 
     def run(self):
         Lock_users = self.config.Lock_users
@@ -122,6 +124,7 @@ class CHECK_UID_ZERO(BaseFix):  # 检测UID权限为0的账户,并删除
         self.path = "/etc/passwd"
         self.description = "UID权限为0的非root账户处置"
         self.severity = "high"
+        self.suggestion = "删除或降权 UID=0 的非 root 账户, 该账户拥有与 root 等同权限, 属严重后门"
 
     def run(self):
         UidZeroUser = split_file_by_line("/etc/passwd", ":", "0", 2, 0)
@@ -164,6 +167,7 @@ class REBUILD_FILE(
         self.path = "/etc/login.defs"
         self.description = "用户密码长度和有效期相关设定"
         self.severity = "medium"
+        self.suggestion = "设置密码有效期 90 天/最小长度 8/最短修改间隔 1 天/提前 7 天提醒"
 
     def run(self):
         if grep_find("^PASS_MAX_DAYS", self.path) != []:
@@ -266,6 +270,7 @@ class SET_CRACK(
         self.path = "/etc/pam.d/system-auth"
         self.description = "用户密码组成相关设定"
         self.severity = "medium"
+        self.suggestion = "启用密码复杂度: 至少包含大小写字母/数字/特殊字符中的三类"
 
     def run(self):
         flag = grep_find("^password    requisite     pam_pwquality.so", self.path)
@@ -304,6 +309,7 @@ class LOGIN_USER_FALSE(
         self.line = "auth        required      pam_faillock.so preauth audit deny=3  unlock_time=180 even_deny_root root_unlock_time=300"
         self.description = "密码输入错误锁定账户的设定"
         self.severity = "medium"
+        self.suggestion = "启用失败锁定: 连续输错 5 次锁定账户 10 分钟, 防暴力破解"
 
     def run(self):
         flag = grep_find("^auth        required      pam_faillock.so", self.path)
@@ -348,6 +354,7 @@ class REBUILD_UMASK(
         self.path = "/etc/profile"
         self.description = "umask设置用户文件权限"
         self.severity = "low"
+        self.suggestion = "设置 umask 027, 新文件默认权限 750, 防止敏感文件被其他用户读取"
 
     def run(self):
         # 声明式助手: grep ^umask -> 有则替换/无则追加为 umask 027 -> source 生效
@@ -371,6 +378,7 @@ class CHECK_USER_FILE(BaseFix):  # 修改与账户信息相关的文件权限,�
         self.id = 8
         self.description = "重要用户信息文件权限"
         self.severity = "medium"
+        self.suggestion = "收紧 /etc/passwd /etc/shadow /etc/group 权限, 防止被恶意复制篡改"
 
     def run(self):
         commands = [
@@ -406,6 +414,7 @@ class CHECK_ROOTDIR(BaseFix):  # 检查rootdir相关权限
         self.id = 9
         self.description = "rootdir权限设定"
         self.severity = "low"
+        self.suggestion = "收紧 root 家目录权限为 700, 防止其他用户窥探 root 文件"
 
     def run(self):
         commands = [
@@ -432,6 +441,7 @@ class LOGIN_TMOUT(BaseFix):  # 设置登录无操作中断会话时间
         self.path = "/etc/profile"
         self.description = "用户会话无操作时长中断设定"
         self.severity = "low"
+        self.suggestion = "设置会话 300s 无操作自动断开, 防止无人值守终端被滥用"
 
     def run(self):
         # 声明式助手: 先删旧 TMOUT 行(两种写法), 再追加 export TMOUT=300
@@ -462,6 +472,7 @@ class SYSLOG(BaseFix):  # 配置系统日志到路径
         self.path = "/etc/rsyslog.conf"
         self.description = "本地系统日志设定"
         self.severity = "low"
+        self.suggestion = "配置本地日志分级存储(messages/cron/secure), 便于审计与追溯"
 
     def run(self):
         # remove_line('^*.err;kern.debug;daemon.notice',path)
@@ -531,6 +542,7 @@ class RSYSLOG(BaseFix):  # 设置远程log的存放
         self.path = "/etc/rsyslog.conf"
         self.description = "远程日志设定"
         self.severity = "low"
+        self.suggestion = "配置远程日志服务器, 防止本地日志被攻击者删除掩盖痕迹"
 
     def run(self):
         remove_line("@192.168.0.1", self.path)
@@ -554,6 +566,7 @@ class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
         self.config = fixed_config()
         self.description = "添加用于安全管理的账户"
         self.severity = "high"
+        self.suggestion = "创建独立安全管理账户并授权 sudo, 避免日常直接用 root 操作"
 
     def run(self):
         UserName = self.config.UserName
@@ -638,6 +651,7 @@ class SU_WHEEL(BaseFix):  # 限制部分用户不能使用su
         self.path = "/etc/pam.d/su"
         self.description = "su权限的设定"
         self.severity = "medium"
+        self.suggestion = "限制 su 仅 wheel 组可用, 防止普通账户提权切换到高权限账户"
 
     def run(self):
         if os.path.exists(self.path):

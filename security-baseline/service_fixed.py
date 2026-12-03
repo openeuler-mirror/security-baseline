@@ -32,6 +32,7 @@ class TELENT(BaseFix):  # 关闭telent安装openssh
         self.path = "/etc/xinetd.d/telnet"
         self.description = "关闭telent,使用openssh"
         self.severity = "high"
+        self.suggestion = "关闭明文传输的 telnet, 统一使用加密的 openssh"
 
     def run(self):
         if os.path.exists(self.path):
@@ -80,6 +81,7 @@ class ROOT_LOGIN(BaseFix):  # 限制root用户使用ssh登录
         self.path = "/etc/ssh/sshd_config"
         self.description = "禁止root账户ssh登录"
         self.severity = "high"
+        self.suggestion = "禁止 root 直接 SSH 登录, 改用普通账户登录后 su/sudo 提权(执行前请确认已有备用管理员通道!)"
 
     def run(self):
         flags = grep_find("PermitRootLogin", self.path)
@@ -121,6 +123,7 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
         self.path = "/etc/ssh/sshd_config"
         self.description = "openssh端口修改为非22号端口"
         self.severity = "high"
+        self.suggestion = "SSH 端口改为非 22 降低被扫描概率(执行前确认防火墙/SELINUX 已放行新端口!)"
 
     def run(self):
         # 不再全量禁用 SELINUX: 只为新 SSH 端口添加 SELINUX 放行规则,
@@ -240,6 +243,7 @@ class DEL_DANGER_FILE(BaseFix):  # 删除对系统安全构成威胁的文件
         self.id = 24
         self.description = "删除对.netrc,.rhosts的文件"
         self.severity = "high"
+        self.suggestion = "删除 ~/.netrc ~/.rhosts, 这些文件含明文凭据可被直接利用"
 
     def run(self):
         run_shell('find / -type f -name ".netrc"  2>/dev/null | xargs rm -f')
@@ -278,6 +282,7 @@ class CHECK_ICMP(BaseFix):  # 禁止响应ping,避免被扫描发现
         self.path = "/etc/sysctl.conf"
         self.description = "禁止响应ping,避免被扫描发现"
         self.severity = "medium"
+        self.suggestion = "禁止响应 ping 请求, 降低主机被网络扫描发现的概率"
 
     def run(self):
 
@@ -333,6 +338,7 @@ class DELETE_KEYWORD(BaseFix):  # 删除带有特定记录的log,防止因log泄
         self.path = "/var/log/messages"
         self.description = "删除带有特定记录的log"
         self.severity = "medium"
+        self.suggestion = "清理日志中的敏感记录(如密码/密钥片段), 防止日志泄漏被利用"
 
     def run(self):
         remove_line("virtio", self.path)
@@ -364,6 +370,7 @@ class del_banner(
         self.path = ["/etc/issue", "/etc/issue.net", "/etc/motd"]
         self.description = "会话界面的提醒字符段备份并删除"
         self.severity = "low"
+        self.suggestion = "删除登录 banner 中的系统版本等信息, 防止攻击者针对性利用已知漏洞"
 
     def run(self):
         for p in self.path:
@@ -412,6 +419,7 @@ class disable_ftp_anonymous_user(BaseFix):  # 禁止匿名账户登录ftp
         ]
         self.description = "禁止匿名账户登录ftp"
         self.severity = "high"
+        self.suggestion = "禁止 anonymous 匿名 FTP 登录, 防止未授权文件上传下载"
 
     def run(self):
         for path in self.path:
