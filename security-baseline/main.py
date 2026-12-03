@@ -112,6 +112,7 @@ def run(items, config):
                     items[key][0].run()
                 else:
                     print("满足加固要求。")
+                # 每项检测/加固间隔 5s, 避免瞬时集中改动系统配置
                 time.sleep(5)
             time.sleep(interval)
     if mode == "fix":
@@ -168,7 +169,9 @@ def run(items, config):
     else:
         print("展示加固相关设置和内容")
         print_config(config)
-        print_desc(fixed_items)
+        # 修复: 原代码引用 __main__ 局部变量 fixed_items, 函数被 import
+        # 调用时会 NameError; 应使用形参 items。
+        print_desc(items)
     # 只显示加固项内容
 
 
