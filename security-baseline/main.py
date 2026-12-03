@@ -448,6 +448,32 @@ def run(items, config):
             ]
             print(render_table(["指标", "值"], rows))
         print_line()
+    elif mode == "diff":
+        # 当前配置 vs 基线要求差异视图: 复用报告数据收集,
+        # 终端表格展示未通过项差在哪(当前值/严重级/建议)
+        from report import collect_report_data
+        from base_function import render_table
+        to_check = [k for k in items.keys() if not _should_skip(k)]
+        check_results = _run_checks(items, to_check)
+        bool_results = {k: v for k, v in check_results.items() if isinstance(k, int)}
+        rows_data = collect_report_data(
+            {k: v for k, v in items.items() if k in bool_results},
+            bool_results,
+        )
+        failed_rows = [r for r in rows_data if not r["satisfied"]]
+        print("基线差异视图 (未通过 %d 项 / 共检测 %d 项)" % (len(failed_rows), len(rows_data)))
+        print_line()
+        if not failed_rows:
+            cprint("所有检测项均满足基线要求。", "green")
+        else:
+            table_rows = [
+                [r["id"], r["severity"], r["current_config"], r["suggestion"]]
+                for r in failed_rows
+            ]
+            print(render_table(["编号", "危害", "当前配置", "加固建议"], table_rows))
+            print()
+            print("满足项 %d 个未列出; 导出完整报告: --mode check --report html" % (len(rows_data) - len(failed_rows)))
+        print_line()
     elif mode == "list":
         # 只读列出加固项(不执行 check), 可按 severity 过滤
         from base_function import render_table
@@ -691,7 +717,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/template-save/daemon-log/daemon-status/list/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/template-save/daemon-log/daemon-status/list/diff/show"
             % mode,
             "red",
         )
@@ -707,7 +733,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "template-save", "daemon-log", "daemon-status", "list", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
