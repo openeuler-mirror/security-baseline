@@ -380,6 +380,7 @@ def run(items, config):
         if dry_run:
             cprint("[DRY-RUN] 只打印将还原的加固项, 不会真正修改系统配置", "yellow")
         print("执行加固操作文件还原")
+        cprint("提示: --mode restore --source backup 提供等价的统一还原入口", "blue")
         print_line()
 
         for key in items.keys():
@@ -600,12 +601,42 @@ def run(items, config):
             print("删除快照: --mode snapshot --delete <快照ID|latest>")
         print_line()
     elif mode == "restore":
-        # 还原指定快照
-        from snapshot import restore_snapshot
+        # 统一还愿入口: --source snapshot(默认, 快照还原) 或 backup(老滚动备份)
         dry_run = getattr(config, "dry_run", False)
+        source = getattr(config, "restore_source", "snapshot")
+
+        if source == "backup":
+            # 老滚动备份还原: 走 reset 链路(Initial_dir/_initialbak + CAS 回退)
+            if dry_run:
+                cprint("[DRY-RUN] 只打印将还原的加固项, 不会真正修改系统配置", "yellow")
+            print("执行滚动备份还原(backup 体系)")
+            print_line()
+            restored_count = 0
+            for key in items.keys():
+                if _should_skip(key):
+                    continue
+                if dry_run:
+                    print(
+                        "[DRY-RUN] 将还原编号为",
+                        items[key][0].id,
+                        "的加固项, 内容为",
+                        items[key][0].description,
+                    )
+                    continue
+                items[key][0].reset(backup_path=backup_path)
+                restored_count += 1
+            if dry_run:
+                print("[DRY-RUN] 将还原 %d 个加固项" % len([k for k in items if not _should_skip(k)]))
+            else:
+                print("已还原 %d 个加固项(滚动备份/CAS 回退)。" % restored_count)
+            print_line()
+            return
+
+        # 默认: 快照还原
+        from snapshot import restore_snapshot
         snap_id = getattr(config, "snapshot", None)
         if not snap_id:
-            cprint("错误: --mode restore 需要配合 --snapshot <快照ID> 或 latest", "red")
+            cprint("错误: --mode restore 需要配合 --snapshot <快照ID> 或 latest; 或用 --source backup 走滚动备份还原", "red")
             sys.exit(2)
         if dry_run:
             cprint("[DRY-RUN] 只打印将还原的文件, 不真正复制", "yellow")
@@ -745,6 +776,14 @@ if __name__ == "__main__":
         metavar=("ID_A", "ID_B"),
         help="对比两个快照间同一文件的内容差异, 配合 --mode snapshot 使用",
         default=None,
+    )
+    parser.add_argument(
+        "--source",
+        dest="restore_source",
+        type=str,
+        choices=["snapshot", "backup"],
+        help="还原来源: snapshot(默认,快照) 或 backup(老滚动备份), 配合 --mode restore 使用",
+        default="snapshot",
     )
     parser.add_argument(
         "--snapshot-max",
