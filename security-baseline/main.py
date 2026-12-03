@@ -79,12 +79,18 @@ def _run_daemon_once(items, should_skip):
 
     拆出来是为了让 while 循环只负责调度(间隔/退出), 便于后续
     加信号处理/单轮超时/指标采集。
+    每项自动加固结果写入 daemon 修改日志(daemon_log)。
     """
+    import daemon_log
     print("开启系统加固守护模式")
     print_line()
+    checked = 0
+    fixed = 0
+    failed = 0
     for key in items.keys():
         if should_skip(key):
             continue
+        checked += 1
         print_line()
         print("检测加固项,编号", key, ",名称：", items[key][0].description)
         print_line(False)
@@ -94,13 +100,35 @@ def _run_daemon_once(items, should_skip):
             print("满足加固要求。")
         else:
             print("加固项不满足，执行加固。")
-            items[key][0].run()
+            try:
+                items[key][0].run()
+                fixed += 1
+                daemon_log.log_fix(key, items[key][0].description, "success")
+                print("加固完成。")
+            except Exception as e:
+                failed += 1
+                daemon_log.log_fix(key, items[key][0].description, "failed", str(e))
+                cprint("加固失败: %s" % e, "red")
         # 每项检测/加固间隔 5s, 避免瞬时集中改动系统配置
         time.sleep(5)
+    daemon_log.log_round(checked, fixed, failed)
+    print_line()
+    print("本轮巡检完成: 检测 %d 项, 自动加固 %d 项, 失败 %d 项" % (checked, fixed, failed))
+    print("详细日志: --mode daemon-log 或 %s" % daemon_log.LOG_FILE)
 
 
-def _run_daemon_loop(items, should_skip, interval):
+def _run_daemon_loop(items, should_skip, interval, fix_things=None):
     """daemon 模式主循环: 单轮执行 + 间隔调度, 支持 Ctrl+C 优雅退出。"""
+    # 启动时打印本次维护的加固项清单
+    maintained = [k for k in items.keys() if not should_skip(k)]
+    print("守护模式启动, 维护加固项 %d 个: %s" % (
+        len(maintained),
+        ",".join(str(k) for k in maintained) if maintained else "(无)",
+    ))
+    if fix_things:
+        print("(由 --opt/--template 指定; 危险项 22/23 仍受护栏拦截)")
+    print("巡检间隔: %ds, 日志: --mode daemon-log" % interval)
+    print_line()
     try:
         while True:
             _run_daemon_once(items, should_skip)
@@ -152,7 +180,7 @@ def run(items, config):
         return key not in fix_things
 
     if daemon:
-        _run_daemon_loop(items, _should_skip, interval)
+        _run_daemon_loop(items, _should_skip, interval, fix_things)
         return
     if mode == "fix":
         dry_run = getattr(config, "dry_run", False)
@@ -322,6 +350,31 @@ def run(items, config):
                 continue
             items[key][0].reset(backup_path=backup_path)
         print("已完成,加固操作文件还原。")
+    elif mode == "daemon-log":
+        # 查看 daemon 模式修改日志
+        import daemon_log
+        from base_function import render_table
+        entries = daemon_log.read_log(limit=100)
+        print("daemon 修改日志 (最近 %d 条)" % len(entries))
+        print_line()
+        if not entries:
+            print("暂无日志, 守护模式执行后自动记录。")
+        else:
+            rows = []
+            for e in entries:
+                if e.get("type") == "auto_fix":
+                    rows.append([
+                        e["ts"], "自动加固", e["item_id"],
+                        e["description"], e["result"], e.get("detail", ""),
+                    ])
+                elif e.get("type") == "round_summary":
+                    rows.append([
+                        e["ts"], "巡检摘要", "-",
+                        "检测%d/加固%d/失败%d" % (e["checked"], e["fixed"], e["failed"]),
+                        "-", "",
+                    ])
+            print(render_table(["时间", "类型", "编号", "内容", "结果", "详情"], rows))
+        print_line()
     elif mode == "templates":
         # 列出所有加固模板
         from templates import list_templates
@@ -391,7 +444,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/daemon-log/show"
             % mode,
             "red",
         )
@@ -407,8 +460,8 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "show"],
-        help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),展示设置和内容(show)",
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "daemon-log", "show"],
+        help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),展示设置和内容(show)",
         default="check",
     )
     parser.add_argument(
