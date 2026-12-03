@@ -277,6 +277,12 @@ def backup_file(Initial_dir, file, force=True):
       - force=True 但内容未变化: 不重复滚动, 避免序号被相同
         内容占满。
 
+    存储融合(commit 6):
+      备份同时同步注册到快照系统的 CAS 共享区
+      (/var/lib/security-baseline/snapshots/_shared/<md5>_<name>),
+      相同内容只存一份; reset_file 在老位置找不到备份时
+      可回退到 CAS 共享区恢复, 两个备份体系在存储层打通。
+
     原实现问题:
       - for i in range(10) 魔法数字; md5num 只在个别分支里收集,
         去重判断与实际收集逻辑不匹配, 相同内容可能重复占序号。
@@ -294,6 +300,7 @@ def backup_file(Initial_dir, file, force=True):
     # 首次备份
     if not os.path.exists(main_bak):
         cp_file(file, main_bak)
+        _register_to_cas(file)
         return
 
     if not force:
@@ -316,12 +323,57 @@ def backup_file(Initial_dir, file, force=True):
     # 旧主备份滚入序号位, 新文件成为主备份
     cp_file(main_bak, slot)
     cp_file(file, main_bak)
+    _register_to_cas(file)
+
+
+def _register_to_cas(file):
+    """把文件按内容 md5 注册到快照 CAS 共享区(已存在则跳过)。
+
+    返回共享区路径; 任何异常(权限/目录不可写等)静默返回 None,
+    CAS 注册失败不应影响老备份流程。
+    """
+    try:
+        import snapshot as _ss
+        shared_dir = _ss._shared_dir()
+        os.makedirs(shared_dir, exist_ok=True)
+        dest = _ss._shared_path(file)
+        if not os.path.exists(dest):
+            shutil.copy2(file, dest)
+        return dest
+    except Exception:
+        return None
 
 
 def reset_file(Initial_dir, file):
-    if os.path.exists(os.path.join(Initial_dir, file.split("/")[-1] + "_initialbak")):
-        cp_file(os.path.join(Initial_dir, file.split("/")[-1] + "_initialbak"), file)
+    """从备份恢复 file。
+
+    优先用 Initial_dir 下的老滚动备份; 找不到时回退到快照 CAS 共享区:
+    按 basename 匹配共享区中该文件的任一内容版本, 取 mtime 最新的恢复。
+    (不能按当前内容 md5 找——reset 时文件已被改, 当前内容的 md5
+    与备份时不同, 按它找必然找不到。)
+    返回 True 表示成功恢复, False 表示无任何可用备份。
+    """
+    main_bak = os.path.join(Initial_dir, file.split("/")[-1] + "_initialbak")
+    if os.path.exists(main_bak):
+        cp_file(main_bak, file)
         return True
+    # CAS 回退: 共享区按 _<basename> 后缀匹配, 取最新一份
+    try:
+        import snapshot as _ss
+        shared_dir = _ss._shared_dir()
+        if os.path.exists(shared_dir):
+            suffix = "_" + os.path.basename(file)
+            candidates = [
+                os.path.join(shared_dir, name)
+                for name in os.listdir(shared_dir)
+                if name.endswith(suffix)
+            ]
+            if candidates:
+                newest = max(candidates, key=os.path.getmtime)
+                cp_file(newest, file)
+                return True
+    except Exception:
+        pass
     return False
 
 
