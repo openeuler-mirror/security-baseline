@@ -13,10 +13,37 @@ import time
 
 LOG_DIR = "/var/log/security-baseline"
 LOG_FILE = os.path.join(LOG_DIR, "daemon.log")
+STATE_FILE = os.path.join(LOG_DIR, "last_run.json")
 
 
 def _ensure_dir():
     os.makedirs(LOG_DIR, exist_ok=True)
+
+
+def write_state(checked, fixed, failed, maintained_ids):
+    """每轮巡检结束后写状态文件, 供外部(监控/脚本)查询最近一轮结果。"""
+    _ensure_dir()
+    state = {
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "checked": checked,
+        "fixed": fixed,
+        "failed": failed,
+        "maintained_ids": maintained_ids,
+    }
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+    return state
+
+
+def read_state():
+    """读取最近一轮巡检状态; 不存在返回 None。"""
+    if not os.path.exists(STATE_FILE):
+        return None
+    try:
+        with open(STATE_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (json.JSONDecodeError, IOError, OSError):
+        return None
 
 
 def log_fix(item_id, description, result, detail=""):

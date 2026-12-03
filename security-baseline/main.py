@@ -112,6 +112,9 @@ def _run_daemon_once(items, should_skip):
         # 每项检测/加固间隔 5s, 避免瞬时集中改动系统配置
         time.sleep(5)
     daemon_log.log_round(checked, fixed, failed)
+    # 写状态文件供外部(监控/脚本)查询最近一轮结果
+    maintained = [k for k in items.keys() if not should_skip(k)]
+    daemon_log.write_state(checked, fixed, failed, maintained)
     print_line()
     print("本轮巡检完成: 检测 %d 项, 自动加固 %d 项, 失败 %d 项" % (checked, fixed, failed))
     print("详细日志: --mode daemon-log 或 %s" % daemon_log.LOG_FILE)
