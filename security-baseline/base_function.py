@@ -85,7 +85,9 @@ class BaseFix:
                 print("加固项", self.id, "无需备份(无操作文件或设置文件不存在)！")
 
     def reset(self, backup_path=Initial_dir):
-        if self.path == "" or reset_file(Initial_dir, self.path):
+        # 修复: 原实现忽略传入的 backup_path, 直接用全局 Initial_dir,
+        # 导致调用方指定自定义备份目录时 reset 找不到备份文件。
+        if self.path == "" or reset_file(backup_path, self.path):
             pass
         else:
             self.recovery()

@@ -89,11 +89,6 @@ class ROOT_LOGIN(BaseFix):  # 限制root用户使用ssh登录
             append_line("PermitRootLogin no", self.path)
         run_shell("systemctl restart sshd")
 
-    def reset(self, backup_path=Initial_dir):
-        if reset_file(backup_path, self.path):
-            pass
-        else:
-            self.recovery(backup_path=Initial_dir)
         run_shell("systemctl restart sshd")
 
     def recovery(self, backup_path=Initial_dir):
@@ -241,12 +236,6 @@ class DEL_DANGER_FILE(BaseFix):  # 删除对系统安全构成威胁的文件
     def run(self):
         run_shell('find / -type f -name ".netrc"  2>/dev/null | xargs rm -f')
         run_shell('find / -type f -name ".rhosts" 2>/dev/null | xargs rm -f')
-
-    def reset(self, backup_path=Initial_dir):
-        if reset_file(backup_path, self.path):
-            pass
-        else:
-            self.recovery(backup_path=Initial_dir)
 
     def recovery(self, backup_path=Initial_dir):
         pass

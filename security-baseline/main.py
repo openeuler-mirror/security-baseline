@@ -200,21 +200,23 @@ def run(items, config):
         print("执行加固状态检测")
         print_line()
         for key in items.keys():
-            if fix_things == [] or key in fix_things:
-                print_line()
-                print("检测加固项,编号", key, ",名称：", items[key][0].description)
-                print_line(False)
-                if items[key][0].check():
-                    print("满足加固需求。")
-                else:
-                    cprint("注意：该加固项检测未通过。", "red")
+            if _should_skip(key):
+                continue
+            print_line()
+            print("检测加固项,编号", key, ",名称：", items[key][0].description)
+            print_line(False)
+            if items[key][0].check():
+                print("满足加固需求。")
+            else:
+                cprint("注意：该加固项检测未通过。", "red")
     elif mode == "reset":
         print("执行加固操作文件还原")
         print_line()
 
         for key in items.keys():
-            if fix_things == [] or key in fix_things:
-                items[key][0].reset(backup_path=backup_path)
+            if _should_skip(key):
+                continue
+            items[key][0].reset(backup_path=backup_path)
         print("已完成,加固操作文件还原。")
     elif mode == "show":
         print("展示加固相关设置和内容")
