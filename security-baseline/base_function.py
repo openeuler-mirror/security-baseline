@@ -70,7 +70,7 @@ def grep_find(para, file):  # 寻找指定的行
     return run_shell(command, False)
 
 
-def sed_repalce(raw, new, file):  # 用new替换掉raw行
+def sed_replace(raw, new, file):  # 用new替换掉raw行
     command = 'sed -i "s#' + raw + "#" + new + '#g" ' + file
     run_shell(command, False)
 
