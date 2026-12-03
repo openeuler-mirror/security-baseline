@@ -74,52 +74,32 @@ def items_all_ids():
 VERSION = "0.1.1-8"
 
 
-def _is_pure_file(item):
-    """判断某个加固项的 check 是否纯文件读取(不调 run_shell)。"""
-    import inspect
-    try:
-        src = inspect.getsource(item.check)
-    except (OSError, TypeError):
-        return False
-    return "run_shell" not in src
-
-
 def _run_checks(items, keys):
-    """执行 check 并返回结果, 纯文件读取类并行加速, 含 shell 调用类串行。
+    """串行执行 check 并返回结果, 输出捕获后由调用方按编号顺序回放。
 
     check() 语义: True=满足加固要求。部分 check 会 print 明细(如密码策略值),
-    并行时输出会交错, 故统一用 StringIO 捕获, 由调用方按编号顺序回放。
+    统一用 StringIO 捕获, 避免与状态输出交错。
+
+    设计说明: 初版曾按"源码是否含 run_shell"分类做并行加速,
+    但源码静态分析无法覆盖嵌套调用(如 check 内调 run(), RSYSLOG 曾踩此坑),
+    误判后果是 check 模式动真实系统——并行几秒的收益不值得这个风险,
+    故固定串行执行, 仅保留输出捕获回放。
 
     返回 dict: {key: bool, (key, "output"): str}
     """
     import io
     import contextlib
-    from concurrent.futures import ThreadPoolExecutor
 
-    def _check_one(key):
+    results = {}
+    for key in keys:
         buf = io.StringIO()
         try:
             with contextlib.redirect_stdout(buf):
                 ok = items[key][0].check()
         except Exception:
             ok = False
-        return key, bool(ok), buf.getvalue()
-
-    results = {}
-    file_keys = [k for k in keys if _is_pure_file(items[k][0])]
-    shell_keys = [k for k in keys if not _is_pure_file(items[k][0])]
-
-    # 纯文件类: 线程池并行(文件读取是 IO 密集, GIL 影响小)
-    if file_keys:
-        with ThreadPoolExecutor(max_workers=min(8, len(file_keys))) as pool:
-            for key, ok, out in pool.map(_check_one, file_keys):
-                results[key] = ok
-                results[(key, "output")] = out
-    # 含 shell 类: 串行(systemctl/rpm 等命令并行易互相干扰)
-    for key in shell_keys:
-        k, ok, out = _check_one(key)
-        results[k] = ok
-        results[(k, "output")] = out
+        results[key] = bool(ok)
+        results[(key, "output")] = buf.getvalue()
     return results
 
 
