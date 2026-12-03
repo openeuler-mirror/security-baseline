@@ -1,0 +1,23 @@
+[Unit]
+Description=CTyunOS Security Baseline Hardening Daemon
+# 在 sshd 之后启动: 加固项可能重启 sshd, 避免启动顺序竞争
+After=network.target sshd.service
+# 文档指向仓库, 便于运维查加固项含义
+Documentation=https://gitlab.ctyun.cn/org-ctyunos/security-baseline
+
+[Service]
+Type=simple
+# 以守护模式运行, 默认每 3600s 全量巡检一次;
+# --allow-dangerous 不默认开启, 高危项(22/23)由护栏拦截
+ExecStart=/usr/bin/security-baseline --daemon --interval 3600
+# 加固工具需要改系统配置, 必须 root; 不做 User= 降权
+Restart=on-failure
+RestartSec=30
+# 单实例保护: 与 main.py 的 lock_file_path 对齐
+PIDFile=/var/log/security-baseline/security-baseline.pid
+# 加固工具要改 /etc /etc/ssh 等, 不能开 ProtectSystem=strict;
+# 仅做最低限度沙箱: 不创建临时私有命名空间(避免备份路径不可见)
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target
