@@ -410,7 +410,8 @@ class disable_ftp_anonymous_user(BaseFix):  # 禁止匿名账户登录ftp
                     replace_line(path, "anonymous_enabl", "anonymous_enable=NO")
                 if path == "/etc/ftpusers":
                     replace_line(path, "root", "root")  # 确保root可使用不能使用
-            os.system("systemctl restart vsftpd >/dev/null 2>&1")
+            # 统一走 run_shell 而非 os.system, 保持调用链一致(输出可控)
+            run_shell("systemctl restart vsftpd >/dev/null 2>&1", False)
 
     def backup(
         self, show=False, force=True, backup_path=Initial_dir
@@ -432,7 +433,7 @@ class disable_ftp_anonymous_user(BaseFix):  # 禁止匿名账户登录ftp
                 replace_line(self.path, "anonymous_enabl", "anonymous_enable=YES")
         if flag > 1:
             self.recovery(backup_path=backup_path)
-        os.system("systemctl restart vsftpd >/dev/null 2>&1")
+        run_shell("systemctl restart vsftpd >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):
         for p in self.path:
@@ -443,7 +444,7 @@ class disable_ftp_anonymous_user(BaseFix):  # 禁止匿名账户登录ftp
             else:
                 if "vsftpd.conf" in self.path:
                     replace_line(self.path, "anonymous_enabl", "anonymous_enable=YES")
-        os.system("systemctl restart vsftpd >/dev/null 2>&1")
+        run_shell("systemctl restart vsftpd >/dev/null 2>&1", False)
 
     def check(self):  # 暂时不检
         if run_shell("systemctl | grep vsftpd |wc -l", show_state=False)[0] == "0":

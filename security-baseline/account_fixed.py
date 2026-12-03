@@ -221,23 +221,23 @@ class REBUILD_FILE(
             PASS_MAX_DAYS = int(
                 grep_find("^PASS_MAX_DAYS", self.path)[0].split("\t")[1]
             )
-        except:
+        except (IndexError, ValueError):
             PASS_MAX_DAYS = 99999
         try:
             PASS_MIN_LEN = int(grep_find("^PASS_MIN_LEN", self.path)[0].split("\t")[1])
-        except:
+        except (IndexError, ValueError):
             PASS_MIN_LEN = 1
         try:
             PASS_MIN_DAYS = int(
                 grep_find("^PASS_MIN_DAYS", self.path)[0].split("\t")[1]
             )
-        except:
+        except (IndexError, ValueError):
             PASS_MIN_DAYS = 0
         try:
             PASS_WARN_AGE = int(
                 grep_find("^PASS_WARN_AGE", self.path)[0].split("\t")[1]
             )
-        except:
+        except (IndexError, ValueError):
             PASS_WARN_AGE = 7
         print("密码有效期：", PASS_MAX_DAYS)
         print("密码最短长度：", PASS_MIN_LEN)
@@ -476,7 +476,7 @@ class SYSLOG(BaseFix):  # 配置系统日志到路径
                 "*.err;kern.debug;daemon.notice;        /var/log/messages",
                 self.path,
             )
-        except:
+        except (IndexError, ValueError):
             append_line(
                 "*.err;kern.debug;daemon.notice;        /var/log/messages", self.path
             )
@@ -486,7 +486,7 @@ class SYSLOG(BaseFix):  # 配置系统日志到路径
                 "cron.*                                 /var/log/cron",
                 self.path,
             )
-        except:
+        except (IndexError, ValueError):
             append_line(
                 "cron.*                                 /var/log/cron", self.path
             )
@@ -496,7 +496,7 @@ class SYSLOG(BaseFix):  # 配置系统日志到路径
                 "authpriv.*                             /var/log/secure",
                 self.path,
             )
-        except:
+        except (IndexError, ValueError):
             append_line(
                 "authpriv.*                             /var/log/secure", self.path
             )
