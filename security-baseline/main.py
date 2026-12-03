@@ -210,11 +210,24 @@ def run(items, config):
             else:
                 cprint("注意：该加固项检测未通过。", "red")
     elif mode == "reset":
+        dry_run = getattr(config, "dry_run", False)
+        if dry_run:
+            cprint("[DRY-RUN] 只打印将还原的加固项, 不会真正修改系统配置", "yellow")
         print("执行加固操作文件还原")
         print_line()
 
         for key in items.keys():
             if _should_skip(key):
+                continue
+            if dry_run:
+                print(
+                    "[DRY-RUN] 将还原编号为",
+                    items[key][0].id,
+                    "的加固项, 内容为",
+                    items[key][0].description,
+                    ", 涉及文件:",
+                    items[key][0].path or "(动态)",
+                )
                 continue
             items[key][0].reset(backup_path=backup_path)
         print("已完成,加固操作文件还原。")
@@ -304,7 +317,7 @@ if __name__ == "__main__":
         "--dry-run",
         dest="dry_run",
         action="store_true",
-        help="演练模式: fix/recovery 模式下只打印将执行的动作, 不真正修改系统",
+        help="演练模式: fix/recovery/reset 模式下只打印将执行的动作, 不真正修改系统",
         default=False,
     )
 
