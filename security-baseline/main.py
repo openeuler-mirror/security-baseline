@@ -122,6 +122,19 @@ def run(items, config):
     global _ITEMS_ALL_IDS
     _ITEMS_ALL_IDS = list(items.keys())
 
+    # 模板展开: --template <name> 会把模板定义的加固项 ID 合并进 fix_things,
+    # 与 --opt 指定的项取并集; 模板项仍受危险项护栏约束。
+    template_name = getattr(config, "template", None)
+    if template_name:
+        from templates import template_items, get_template
+        tpl_ids = template_items(template_name)
+        if tpl_ids is None:
+            cprint("错误: 模板 '%s' 不存在, 用 --mode templates 查看可用模板" % template_name, "red")
+            sys.exit(2)
+        cprint("使用模板 '%s': %s" % (template_name, get_template(template_name)["description"]), "blue")
+        fix_things = sorted(set(fix_things or []) | set(tpl_ids))
+        config.fixed_things = fix_things
+
     # 危险项护栏: 仅对会真正改动系统配置的模式生效;
     # check/backup 只读不写, 不需要拦截。
     blocked_ids = []
@@ -245,6 +258,19 @@ def run(items, config):
                 continue
             items[key][0].reset(backup_path=backup_path)
         print("已完成,加固操作文件还原。")
+    elif mode == "templates":
+        # 列出所有加固模板
+        from templates import list_templates
+        from base_function import render_table
+        tpls = list_templates()
+        print("加固模板列表 (共 %d 个)" % len(tpls))
+        print_line()
+        rows = [[name, desc, count, ",".join(str(i) for i in ids)] for name, desc, count, ids in tpls]
+        print(render_table(["模板名", "描述", "项数", "加固项ID"], rows))
+        print()
+        print("使用模板: --mode fix --template <模板名>")
+        print("模板与 --opt 取并集, 危险项(22/23)永远不进模板")
+        print_line()
     elif mode == "snapshot":
         # 列出所有快照
         from snapshot import list_snapshots
@@ -301,7 +327,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/show"
             % mode,
             "red",
         )
@@ -317,8 +343,8 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "show"],
-        help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),展示设置和内容(show)",
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "show"],
+        help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),展示设置和内容(show)",
         default="check",
     )
     parser.add_argument(
@@ -385,6 +411,13 @@ if __name__ == "__main__":
         dest="snapshot",
         type=str,
         help="快照 ID, 配合 --mode restore 使用; latest 表示最近一次快照",
+        default=None,
+    )
+    parser.add_argument(
+        "--template",
+        dest="template",
+        type=str,
+        help="加固模板名, 配合 fix/check 等模式使用; 用 --mode templates 查看可用模板",
         default=None,
     )
 
