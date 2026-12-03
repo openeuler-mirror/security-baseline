@@ -242,6 +242,7 @@ def print_config(config):
         "interval": "守护进程检测加固时间间隔",
         "allow_dangerous": "允许执行高危加固项",
         "dry_run": "演练模式,不真正修改系统",
+        "snapshot": "快照 ID,配合 --mode restore 使用",
     }
     # 按"mode 取值"给出的描述, 与 main.py 实际 mode 值对齐
     # (原字典 key 写的是 repair, 而 main.py 用 recovery, 永远命中不到)
@@ -251,6 +252,8 @@ def print_config(config):
         "recovery": "还原加固内容",
         "backup": "备份加固操作文件",
         "reset": "还原加固操作文件",
+        "snapshot": "列出加固快照",
+        "restore": "还原指定快照",
         "show": "展示加固相关设置和内容",
     }
     rows = []

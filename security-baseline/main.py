@@ -145,9 +145,23 @@ def run(items, config):
             cprint("[DRY-RUN] 只打印将执行的动作, 不会真正修改系统配置", "yellow")
         print("执行系统加固")
         print_line()
-        for key in items.keys():
-            if _should_skip(key):
-                continue
+
+        # 收集本次将执行的加固项, 供快照与实际执行共用
+        to_fix = [key for key in items.keys() if not _should_skip(key)]
+
+        # fix 前自动创建快照(非 dry-run 时): 备份所有将修改的文件,
+        # 支持 --mode restore --snapshot <id> 精确还原到本次加固前状态
+        if not dry_run and to_fix:
+            from snapshot import create_snapshot
+            snap_id, backed = create_snapshot(items, to_fix)
+            cprint(
+                "已创建快照 %s (备份 %d 个文件), 可用 --mode restore --snapshot %s 还原"
+                % (snap_id, len(backed), snap_id),
+                "green",
+            )
+            print_line()
+
+        for key in to_fix:
             if dry_run:
                 print(
                     "[DRY-RUN] 将执行编号",
@@ -231,6 +245,52 @@ def run(items, config):
                 continue
             items[key][0].reset(backup_path=backup_path)
         print("已完成,加固操作文件还原。")
+    elif mode == "snapshot":
+        # 列出所有快照
+        from snapshot import list_snapshots
+        snaps = list_snapshots()
+        print("快照列表 (共 %d 个)" % len(snaps))
+        print_line()
+        if not snaps:
+            print("暂无快照, 执行 --mode fix 时会自动创建。")
+        else:
+            from base_function import render_table
+            rows = []
+            for s in snaps:
+                rows.append([
+                    s["snapshot_id"],
+                    s["created_at"],
+                    s["hostname"],
+                    ",".join(str(i) for i in s["fix_ids"]),
+                    len(s["files"]),
+                ])
+            print(render_table(
+                ["快照ID", "创建时间", "主机", "加固项", "文件数"], rows))
+            print()
+            print("还原指定快照: --mode restore --snapshot <快照ID>")
+            print("还原最近快照: --mode restore --snapshot latest")
+        print_line()
+    elif mode == "restore":
+        # 还原指定快照
+        from snapshot import restore_snapshot
+        dry_run = getattr(config, "dry_run", False)
+        snap_id = getattr(config, "snapshot", None)
+        if not snap_id:
+            cprint("错误: --mode restore 需要配合 --snapshot <快照ID> 或 latest", "red")
+            sys.exit(2)
+        if dry_run:
+            cprint("[DRY-RUN] 只打印将还原的文件, 不真正复制", "yellow")
+        restored, skipped, meta = restore_snapshot(snap_id, dry_run=dry_run)
+        if meta is None:
+            cprint("错误: 快照 '%s' 不存在, 用 --mode snapshot 查看可用快照" % snap_id, "red")
+            sys.exit(2)
+        print("还原快照 %s (创建于 %s)" % (meta["snapshot_id"], meta["created_at"]))
+        print_line()
+        if dry_run:
+            print("[DRY-RUN] 将还原 %d 个文件, 跳过 %d 个" % (restored, skipped))
+        else:
+            print("已还原 %d 个文件, 跳过 %d 个" % (restored, skipped))
+        print_line()
     elif mode == "show":
         print("展示加固相关设置和内容")
         print_config(config)
@@ -241,7 +301,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/show"
             % mode,
             "red",
         )
@@ -257,8 +317,8 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "show"],
-        help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),展示设置和内容(show)",
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "show"],
+        help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),展示设置和内容(show)",
         default="check",
     )
     parser.add_argument(
@@ -317,8 +377,15 @@ if __name__ == "__main__":
         "--dry-run",
         dest="dry_run",
         action="store_true",
-        help="演练模式: fix/recovery/reset 模式下只打印将执行的动作, 不真正修改系统",
+        help="演练模式: fix/recovery/reset/restore 模式下只打印将执行的动作, 不真正修改系统",
         default=False,
+    )
+    parser.add_argument(
+        "--snapshot",
+        dest="snapshot",
+        type=str,
+        help="快照 ID, 配合 --mode restore 使用; latest 表示最近一次快照",
+        default=None,
     )
 
     config = parser.parse_args()
