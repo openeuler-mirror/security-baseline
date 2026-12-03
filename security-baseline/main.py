@@ -767,6 +767,11 @@ if __name__ == "__main__":
         default="",
     )
 
+    # 配置文件(/etc/security-baseline.conf 与 ~/.security-baseline.conf)
+    # 提供 argparse 默认值, 命令行显式参数始终优先(argparse 原生语义)
+    from conf_loader import apply_to_parser
+    apply_to_parser(parser)
+
     config = parser.parse_args()
     fixed_items = catch_items()
     run(fixed_items, config)
