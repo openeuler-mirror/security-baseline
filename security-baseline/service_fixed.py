@@ -57,9 +57,13 @@ class TELENT(BaseFix):  # 关闭telent安装openssh
         run_shell("systemctl start telnet.socket &>/dev/null", False)
 
     def check(self):
+        # systemctl status 在 unit 不存在时会向 stderr 打印
+        # "Unit xxx could not be found.", run_shell 基于 os.popen 只捕获
+        # stdout, stderr 会污染主输出, 这里显式重定向丢弃。
         if (
             run_shell(
-                "systemctl status telnet.socket | grep ' active (*' | wc -l", False
+                "systemctl status telnet.socket 2>/dev/null | grep ' active (*' | wc -l",
+                False,
             )[0]
             == "1"
         ):
