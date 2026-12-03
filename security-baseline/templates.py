@@ -78,6 +78,46 @@ def _load_custom_templates():
     return merged
 
 
+def save_template(name, items, description="", path=None):
+    """把一组加固项 ID 保存为自定义模板。
+
+    参数:
+      name        模板名
+      items       加固项 ID 列表(自动剔除危险项)
+      description 模板说明
+      path        自定义模板文件路径, 默认 CUSTOM_TEMPLATE_PATHS[0]
+
+    返回:
+      (success, message)
+    """
+    if path is None:
+        path = CUSTOM_TEMPLATE_PATHS[0]
+    safe_ids = [i for i in items if i not in DANGEROUS_IDS]
+    removed = len(items) - len(safe_ids)
+
+    data = {}
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                data = {}
+        except (json.JSONDecodeError, IOError, OSError):
+            data = {}
+    data[name] = {
+        "description": description or "自定义模板(由 template-save 保存)",
+        "items": safe_ids,
+    }
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    msg = "模板 '%s' 已保存到 %s (共 %d 项" % (name, path, len(safe_ids))
+    if removed:
+        msg += ", 剔除危险项 %d 个" % removed
+    msg += ")"
+    return True, msg
+
+
 def all_templates():
     """获取合并后的全部模板(内置+自定义)。"""
     return _load_custom_templates()
