@@ -57,6 +57,12 @@ class CHECK_EMPTY_PASS(BaseFix):
                 print("存在密码为空账户: ", Empty_User)
         return flag
 
+    def current_config(self):
+        Empty_Users = split_file_by_line(self.path, ":", "", 1, 0)
+        if Empty_Users == []:
+            return "无空口令账户"
+        return "存在空口令账户: " + ",".join(Empty_Users)
+
 
 class LOCKING_INVAILD_USER(BaseFix):  # 锁定无效账号
     def __init__(self):
@@ -260,6 +266,22 @@ class REBUILD_FILE(
             flag = False
         return flag
 
+    def current_config(self):
+        def _get(key, default):
+            try:
+                return grep_find("^" + key, self.path)[0].split()[-1]
+            except (IndexError, ValueError):
+                return str(default)
+        return (
+            "PASS_MAX_DAYS=%s, PASS_MIN_LEN=%s, PASS_MIN_DAYS=%s, PASS_WARN_AGE=%s"
+            % (
+                _get("PASS_MAX_DAYS", 99999),
+                _get("PASS_MIN_LEN", 1),
+                _get("PASS_MIN_DAYS", 0),
+                _get("PASS_WARN_AGE", 7),
+            )
+        )
+
 
 class SET_CRACK(
     BaseFix
@@ -371,6 +393,12 @@ class REBUILD_UMASK(
             flag = True
         return flag
 
+    def current_config(self):
+        umasks = grep_find("^umask", self.path)
+        if umasks == []:
+            return "(未配置 umask)"
+        return umasks[-1]
+
 
 class CHECK_USER_FILE(BaseFix):  # 修改与账户信息相关的文件权限,防止被恶意复制篡改
     def __init__(self):
@@ -463,6 +491,13 @@ class LOGIN_TMOUT(BaseFix):  # 设置登录无操作中断会话时间
             if "300" in tmout and "3000" not in tmout:
                 flag = True
         return flag
+
+    def current_config(self):
+        tmouts = grep_find("^export TMOUT|^TMOUT", self.path)
+        active = [t for t in tmouts if not t.startswith("#")]
+        if not active:
+            return "(未配置会话超时)"
+        return active[-1]
 
 
 class SYSLOG(BaseFix):  # 配置系统日志到路径
