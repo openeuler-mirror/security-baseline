@@ -220,26 +220,38 @@ def reset_file(Initial_dir, file):
 
 
 def print_config(config):
-    descriptions = {
+    # 按"属性名"给出的固定描述
+    attr_descriptions = {
+        "mode": "运行模式",
+        "fixed_things": "操作内容,空表示所有",
+        "backup_path": "备份目录",
+        "force_backup": "强制备份设置项",
+        "need_version": "查询版本号",
+        "daemon": "守护进程模式",
+        "interval": "守护进程检测加固时间间隔",
+        "allow_dangerous": "允许执行高危加固项",
+        "dry_run": "演练模式,不真正修改系统",
+    }
+    # 按"mode 取值"给出的描述, 与 main.py 实际 mode 值对齐
+    # (原字典 key 写的是 repair, 而 main.py 用 recovery, 永远命中不到)
+    mode_descriptions = {
         "fix": "执行加固",
         "check": "加固检测",
-        "repair": " 还原加固内容 ",
-        "backup_path": "备份目录",
+        "recovery": "还原加固内容",
+        "backup": "备份加固操作文件",
+        "reset": "还原加固操作文件",
+        "show": "展示加固相关设置和内容",
     }
     rows = []
     for c in vars(config):
         value = getattr(config, c)
-        if type(value) == type([]):
-            description = "操作内容,空表示所有"
-            rows.append([c, value, description])
+        if c == "mode":
+            description = mode_descriptions.get(value, "")
+        elif isinstance(value, list):
+            description = attr_descriptions.get(c, "操作内容,空表示所有")
         else:
-            if c in descriptions.keys():
-                rows.append([c, value, descriptions[c]])
-            else:
-                try:
-                    rows.append([c, value, descriptions[value]])
-                except:
-                    rows.append([c, value, ""])
+            description = attr_descriptions.get(c, "")
+        rows.append([c, value, description])
     print_line()
     print("设置项描述")
     print(render_table(["config", "set", "description"], rows))

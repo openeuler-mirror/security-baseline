@@ -216,12 +216,21 @@ def run(items, config):
             if fix_things == [] or key in fix_things:
                 items[key][0].reset(backup_path=backup_path)
         print("已完成,加固操作文件还原。")
-    else:
+    elif mode == "show":
         print("展示加固相关设置和内容")
         print_config(config)
         # 修复: 原代码引用 __main__ 局部变量 fixed_items, 函数被 import
         # 调用时会 NameError; 应使用形参 items。
         print_desc(items)
+    else:
+        # 不再用 else 兑底 show: 非法 mode 直接报错退出,
+        # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
+        cprint(
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/show"
+            % mode,
+            "red",
+        )
+        sys.exit(2)
     # 只显示加固项内容
 
 
@@ -233,7 +242,8 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery)和加固文件备份(backup)",
+        choices=["fix", "check", "recovery", "backup", "reset", "show"],
+        help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),展示设置和内容(show)",
         default="check",
     )
     parser.add_argument(
@@ -298,7 +308,6 @@ if __name__ == "__main__":
 
     config = parser.parse_args()
     fixed_items = catch_items()
-    fixed_ids = list(fixed_items.keys())
     run(fixed_items, config)
 
     # if config.mode=='fix':

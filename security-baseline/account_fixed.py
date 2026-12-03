@@ -102,12 +102,13 @@ class LOCKING_INVAILD_USER(BaseFix):  # 锁定无效账号
                 num = num[0].split(" ")[1]
                 if num != "LK":
                     return False
-        flags = grep_find("^INACTIVE", "/etc/default/useradd")[0]
+        # 原实现 grep_find(...)[0] 对空列表直接 IndexError,
+        # 后面的 if flags == [] 成为永远走不到的死代码。
+        flags = grep_find("^INACTIVE", "/etc/default/useradd")
         if flags == []:
-            pass
-        else:
-            flags = flags.split("=")[-1]
-        if flags != "0":
+            # useradd 未配置 INACTIVE, 视为不满足基线(默认不过期锁定)
+            return False
+        if flags[0].split("=")[-1] != "0":
             return False
         return flag
 
