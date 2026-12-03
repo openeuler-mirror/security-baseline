@@ -343,22 +343,12 @@ class REBUILD_UMASK(
         self.description = "umask设置用户文件权限"
 
     def run(self):
-        flags = grep_find("^umask", self.path)
-        if flags != []:
-            for flag in flags:
-                sed_replace(flag, "umask 027", self.path)
-        else:
-            append_line("umask 027", self.path)
-        run_shell("source " + self.path)
+        # 声明式助手: grep ^umask -> 有则替换/无则追加为 umask 027 -> source 生效
+        self.apply_line_setting("^umask", "umask 027", restart="source " + self.path)
 
     def recovery(self, backup_path=Initial_dir):
-        flags = grep_find("^umask", self.path)
-        if flags != []:
-            for flag in flags:
-                sed_replace(flag, "umask 022", self.path)
-        else:
-            append_line("umask 022", self.path)
-        run_shell("source " + self.path)
+        # 恢复为默认 umask 022, 与 run() 镜像, 仅目标值不同
+        self.apply_line_setting("^umask", "umask 022", restart="source " + self.path)
 
     def check(self):
         umasks = grep_find("^umask", self.path)
@@ -434,15 +424,15 @@ class LOGIN_TMOUT(BaseFix):  # 设置登录无操作中断会话时间
         self.description = "用户会话无操作时长中断设定"
 
     def run(self):
-        remove_line("^TMOUT", self.path)  # 删除TMOUT开头的行
-        remove_line("^export TMOUT", self.path)  # 删除export TMOUT开头的行
-        append_line("export TMOUT=300", self.path)  # 在尾部追加行
-        run_shell("source " + self.path)  # 使修改生效
+        # 声明式助手: 先删旧 TMOUT 行(两种写法), 再追加 export TMOUT=300
+        self.remove_line_setting(["^TMOUT", "^export TMOUT"])
+        self.apply_line_setting("^export TMOUT", "export TMOUT=300",
+                                restart="source " + self.path)
 
     def recovery(self, backup_path=Initial_dir):
-        remove_line("^TMOUT", self.path)  # 删除TMOUT开头的行
-        remove_line("^export TMOUT", self.path)  # 删除export TMOUT开头的行
-        run_shell("source " + self.path)  # 生效修改
+        # 恢复: 只删 TMOUT 行不追加, 回到系统默认(无超时)
+        self.remove_line_setting(["^TMOUT", "^export TMOUT"],
+                                 restart="source " + self.path)
 
     def check(self, backup_path=Initial_dir):
         tmouts = grep_find("TMOUT=", self.path)

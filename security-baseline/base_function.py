@@ -99,6 +99,58 @@ class BaseFix:
     def check(self):
         pass
 
+    # ------- 声明式共性助手(功能增强4/4) -------
+    # 把最高频的 "grep 找行 -> 有则替换/无则追加 -> 重启服务" 流程
+    # 统一成一行调用, 消除各加固项里重复的样板代码块。
+    # 调用方只需声明: 找什么(pattern)、设成什么(new_line)、重启什么(restart)。
+    def apply_line_setting(self, pattern, new_line, restart=None,
+                           skip_commented=False):
+        """把 self.path 中匹配 pattern 的行统一设为 new_line。
+
+        行为:
+          - 有匹配行: 逐行 sed_replace 为 new_line
+            (skip_commented=True 时跳过 # 开头的注释行, 只改生效行)
+          - 无匹配行: append_line 追加 new_line
+          - restart 非空: 执行该重启命令使配置生效
+
+        返回:
+          int 实际修改的行数(追加算 1 行)
+
+        示例(REBUILD_UMASK):
+          self.apply_line_setting("^umask", "umask 027", restart="source " + self.path)
+        """
+        changed = 0
+        flags = grep_find(pattern, self.path)
+        if flags != []:
+            for flag in flags:
+                if skip_commented and flag.startswith("#"):
+                    continue
+                sed_replace(flag, new_line, self.path)
+                changed += 1
+        else:
+            append_line(new_line, self.path)
+            changed = 1
+        if restart:
+            run_shell(restart)
+        return changed
+
+    def remove_line_setting(self, patterns, restart=None):
+        """删除 self.path 中匹配各 pattern 的行, 可选重启服务。
+
+        参数:
+          patterns  str 或 list[str], 要删除的行模式
+          restart   非空时删除后执行该重启命令
+        返回:
+          int 删除的 pattern 个数(每模式调一次 remove_line)
+        """
+        if isinstance(patterns, str):
+            patterns = [patterns]
+        for p in patterns:
+            remove_line(p, self.path)
+        if restart:
+            run_shell(restart)
+        return len(patterns)
+
 
 def split_file_by_line(
     file, sym, condi, condi_order, out_order
