@@ -151,6 +151,24 @@ class BaseFix:
             run_shell(restart)
         return len(patterns)
 
+    def run_shell_idempotent(self, check_cmd, apply_cmd, show=False):
+        """幂等执行有状态命令: 先 check_cmd 探测目标状态, 已满足则跳过。
+
+        用于 iptables 规则/semanage 端口/用户创建等重复执行会叠加
+        或报错的有状态操作。check_cmd 退出码为 0(找到)视为已满足。
+
+        参数:
+          check_cmd  探测命令, 退出码 0 = 目标状态已存在
+          apply_cmd  实际执行命令
+        返回:
+          True 实际执行了 apply_cmd, False 已满足被跳过
+        """
+        result = run_shell(check_cmd + " >/dev/null 2>&1; echo $?", False)
+        if result and result[0] == "0":
+            return False
+        run_shell(apply_cmd, show)
+        return True
+
 
 def split_file_by_line(
     file, sym, condi, condi_order, out_order
