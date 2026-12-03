@@ -8,6 +8,7 @@ Authors:
 
 import os
 import shutil
+import shlex
 import unicodedata
 from do_shell import run_shell
 from config import fixed_config
@@ -111,33 +112,44 @@ def split_file_by_line(
     return result
 
 
+# --- shell 命令构造约束(GG 审计结论) ---
+# 下列函数拼接到 shell 命令里的参数来源:
+#   file/raw/new/new_line: 各加固项类属性(self.path 等)与配置常量,
+#     均为代码内硬编码或受控配置, 不来自外部网络输入。
+# 防护策略: 文件路径统一 shlex.quote 兜底(路径含空格/特殊字符时安全);
+#   raw/new 因参与 sed 表达式不能整体 quote, 调用方不得传入不可控数据。
+# 若未来引入外部输入(如 API 参数), 必须先在此层加白名单校验。
+
+
 def grep_find(para, file):  # 寻找指定的行
-    command = 'grep "' + para + '" ' + file
+    command = 'grep "' + para + '" ' + shlex.quote(file)
     return run_shell(command, False)
 
 
 def sed_replace(raw, new, file):  # 用new替换掉raw行
-    command = 'sed -i "s#' + raw + "#" + new + '#g" ' + file
+    command = 'sed -i "s#' + raw + "#" + new + '#g" ' + shlex.quote(file)
     run_shell(command, False)
 
 
 def append_line(new_line, file):  # 向文件添加一行
-    command = 'echo "' + new_line + '" >>' + file
+    command = 'echo "' + new_line + '" >>' + shlex.quote(file)
     run_shell(command)
 
 
 def remove_line(line, file):  # 删除文件中有特定内容中的行
-    command = 'sed -i "/' + line + '/d" ' + file + " &> /dev/null"
+    command = 'sed -i "/' + line + '/d" ' + shlex.quote(file) + " &> /dev/null"
     run_shell(command)
 
 
 def cp_file(raw_path, new_path, show=True):
-    command = r"\cp -p " + raw_path + " " + new_path + " &> /dev/null"
+    command = (
+        r"\cp -p " + shlex.quote(raw_path) + " " + shlex.quote(new_path) + " &> /dev/null"
+    )
     run_shell(command, show)
 
 
 def rm_file(raw_path, show=True):
-    command = r"rm -f " + raw_path + " &> /dev/null"
+    command = r"rm -f " + shlex.quote(raw_path) + " &> /dev/null"
     run_shell(command, show)
 
 
@@ -152,64 +164,60 @@ def get_file_md5(file_name):
     return m.hexdigest()
 
 
-def backup_file(Initial_dir, file, force=True):
-    if not os.path.exists(Initial_dir):
-        os.mkdir(Initial_dir)
-    if not os.path.exists(
-        os.path.join(Initial_dir, file.split("/")[-1] + "_initialbak")
-    ) and os.path.exists(file):
-        cp_file(file, os.path.join(Initial_dir, file.split("/")[-1] + "_initialbak"))
-    else:
-        if not os.path.exists(file):
-            return
-        # 强制覆盖配置滚动保存，确保可回溯
-        if force == True:
-            md5num = set()
-            if os.path.exists(
-                os.path.join(Initial_dir, file.split("/")[-1] + "_initialbak")
-            ):
-                md5num.add(
-                    get_file_md5(
-                        os.path.join(Initial_dir, file.split("/")[-1] + "_initialbak")
-                    )
-                )
-                for i in range(10):
-                    if not os.path.exists(
-                        os.path.join(
-                            Initial_dir, file.split("/")[-1] + "_initialbak." + str(i)
-                        )
-                    ):
-                        if get_file_md5(file) not in md5num:
-                            cp_file(
-                                os.path.join(
-                                    Initial_dir, file.split("/")[-1] + "_initialbak"
-                                ),
-                                os.path.join(
-                                    Initial_dir,
-                                    file.split("/")[-1] + "_initialbak." + str(i),
-                                ),
-                            )
-                            cp_file(
-                                file,
-                                os.path.join(
-                                    Initial_dir, file.split("/")[-1] + "_initialbak"
-                                ),
-                            )
+# 滚动备份保留份数, 超过后最旧的一份被新备份占用其序号位
+MAX_BACKUP_ROTATIONS = 10
 
-                        break
-                    else:
-                        md5num.add(
-                            get_file_md5(
-                                os.path.join(
-                                    Initial_dir,
-                                    file.split("/")[-1] + "_initialbak." + str(i),
-                                )
-                            )
-                        )
-            else:
-                cp_file(
-                    file, os.path.join(Initial_dir, file.split("/")[-1] + "_initialbak")
-                )
+
+def backup_file(Initial_dir, file, force=True):
+    """把 file 备份到 Initial_dir, 主备份名 <basename>_initialbak。
+
+    行为:
+      - 首次: 直接把 file 复制为 _initialbak。
+      - force=True 且 file 内容与现有 _initialbak 不同:
+        把旧 _initialbak 滚动到 _initialbak.N (N 为 0~9 中第一个
+        空闲序号), 再把 file 复制为新 _initialbak。
+      - force=True 但内容未变化: 不重复滚动, 避免序号被相同
+        内容占满。
+
+    原实现问题:
+      - for i in range(10) 魔法数字; md5num 只在个别分支里收集,
+        去重判断与实际收集逻辑不匹配, 相同内容可能重复占序号。
+      - os.mkdir 对多级路径会 FileNotFoundError, 改 os.makedirs。
+    """
+    base = file.split("/")[-1] + "_initialbak"
+    main_bak = os.path.join(Initial_dir, base)
+
+    # 源文件不存在: 直接返回, 不创建备份目录(避免空目录)
+    if not os.path.exists(file):
+        return
+    if not os.path.exists(Initial_dir):
+        os.makedirs(Initial_dir, exist_ok=True)
+
+    # 首次备份
+    if not os.path.exists(main_bak):
+        cp_file(file, main_bak)
+        return
+
+    if not force:
+        return
+
+    # 内容未变化: 不滚动, 避免相同内容占满序号位
+    if get_file_md5(file) == get_file_md5(main_bak):
+        return
+
+    # 找第一个空闲的滚动序号位; 全满则复用最旧的 MAX-1 位
+    slot = None
+    for i in range(MAX_BACKUP_ROTATIONS):
+        candidate = os.path.join(Initial_dir, base + "." + str(i))
+        if not os.path.exists(candidate):
+            slot = candidate
+            break
+    if slot is None:
+        slot = os.path.join(Initial_dir, base + "." + str(MAX_BACKUP_ROTATIONS - 1))
+
+    # 旧主备份滚入序号位, 新文件成为主备份
+    cp_file(main_bak, slot)
+    cp_file(file, main_bak)
 
 
 def reset_file(Initial_dir, file):

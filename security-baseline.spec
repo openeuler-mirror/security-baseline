@@ -9,8 +9,12 @@ URL:            https://gitlab.ctyun.cn/org-ctyunos/security-baseline
 
 Provides:       security-baseline
 BuildRequires:	 python3
+# %systemd_post/%systemd_preun/%systemd_postun_with_restart 宏由该包提供
+BuildRequires:  systemd-rpm-macros
 Requires:       wget git util-linux bash
 Requires:       coreutils python3 python3-pip
+# daemon 模式由 systemd 托管, 运行时需要 systemd
+Requires:       systemd
 Source1:        %{name}-%{version}.tar.gz
 
 %description
@@ -31,9 +35,10 @@ cd %{_builddir}/%{name}
 #install -d -m 755 $RPM_BUILD_ROOT/usr/share/security-baseline/scripts
 install -d -m 755 $RPM_BUILD_ROOT/usr/share/security-baseline/bin
 install -d -m 755 $RPM_BUILD_ROOT/usr/bin/
+install -d -m 755 $RPM_BUILD_ROOT%{_unitdir}
 ls  %{_sourcedir}
 pip3 install pyinstaller
-pip3 install prettytable
+# prettytable 已摘除(自实现中文对齐表格), 不再安装
 pyinstaller  -F   %{_builddir}/%{name}/main.py
 mv dist/main security-baseline
 rm  -rf dist
@@ -41,21 +46,28 @@ rm -rf build
 ls
 #install -m 755 %{_builddir}/%{name}/* $RPM_BUILD_ROOT/usr/share/security-baseline/scripts/
 install -m 755 %{_builddir}/%{name}/security-baseline $RPM_BUILD_ROOT/usr/bin/security-baseline
+install -m 644 %{_builddir}/%{name}/security-baseline.service $RPM_BUILD_ROOT%{_unitdir}/security-baseline.service
 
 %files
 #/usr/share/security-baseline/*
 /usr/bin/security-baseline
+%{_unitdir}/security-baseline.service
 
+
+%post
+# 安装/升级后让 systemd 识别 unit 文件
+%systemd_post security-baseline.service
+
+%preun
+# 卸载前停止并禁用服务
+%systemd_preun security-baseline.service
 
 %postun
 if [ $1 == 0 ]; then             
         rm -f /usr/bin/security-baseline
         rm -rf /usr/share/security-baseline/
 fi
-
-
-
-%post
+%systemd_postun_with_restart security-baseline.service
 
 %changelog
 * Thu Mar 06 2025 wuksh <wuksh@chinatelecom.com> - 0.1.1-9
