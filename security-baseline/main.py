@@ -117,8 +117,10 @@ def _run_daemon_once(items, should_skip):
     print("详细日志: --mode daemon-log 或 %s" % daemon_log.LOG_FILE)
 
 
-def _run_daemon_loop(items, should_skip, interval, fix_things=None):
-    """daemon 模式主循环: 单轮执行 + 间隔调度, 支持 Ctrl+C 优雅退出。"""
+def _run_daemon_loop(items, should_skip, interval, fix_things=None, once=False):
+    """daemon 模式主循环: 单轮执行 + 间隔调度, 支持 Ctrl+C 优雅退出。
+
+    once=True 时只执行单轮巡检即返回, 便于 cron/脚本集成与手动触发。"""
     # 启动时打印本次维护的加固项清单
     maintained = [k for k in items.keys() if not should_skip(k)]
     print("守护模式启动, 维护加固项 %d 个: %s" % (
@@ -127,8 +129,14 @@ def _run_daemon_loop(items, should_skip, interval, fix_things=None):
     ))
     if fix_things:
         print("(由 --opt/--template 指定; 危险项 22/23 仍受护栏拦截)")
-    print("巡检间隔: %ds, 日志: --mode daemon-log" % interval)
+    if once:
+        print("单轮巡检模式(--once): 执行一轮后退出")
+    else:
+        print("巡检间隔: %ds, 日志: --mode daemon-log" % interval)
     print_line()
+    if once:
+        _run_daemon_once(items, should_skip)
+        return
     try:
         while True:
             _run_daemon_once(items, should_skip)
@@ -180,7 +188,10 @@ def run(items, config):
         return key not in fix_things
 
     if daemon:
-        _run_daemon_loop(items, _should_skip, interval, fix_things)
+        _run_daemon_loop(
+            items, _should_skip, interval, fix_things,
+            once=getattr(config, "daemon_once", False),
+        )
         return
     if mode == "fix":
         dry_run = getattr(config, "dry_run", False)
@@ -625,6 +636,13 @@ if __name__ == "__main__":
         type=int,
         help="守护进程检测加固时间间隔",
         default=3600,
+    )
+    parser.add_argument(
+        "--once",
+        dest="daemon_once",
+        action="store_true",
+        help="守护模式只执行单轮巡检即退出, 便于 cron/脚本集成与手动触发",
+        default=False,
     )
     parser.add_argument(
         "--allow-dangerous",
