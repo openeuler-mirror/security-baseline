@@ -7,6 +7,8 @@ Authors:
 """
 
 # 快照系统: fix 前自动备份所有将修改的文件, 支持按快照精确还原
+# 支持轮转(超过 max_snapshots 删除最旧)与内容去重(相同 hash 文件不重复复制)
+import hashlib
 import json
 import os
 import shutil
@@ -14,6 +16,16 @@ import time
 import socket
 
 SNAPSHOT_ROOT = "/var/lib/security-baseline/snapshots"
+# 默认保留最近 10 个快照, 超过后删除最旧的
+DEFAULT_MAX_SNAPSHOTS = 10
+
+
+def _file_md5(path):
+    m = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(8192), b""):
+            m.update(chunk)
+    return m.hexdigest()
 
 
 def _snapshot_dir(snapshot_id):
@@ -26,6 +38,20 @@ def _meta_path(snapshot_id):
 
 def _files_dir(snapshot_id):
     return os.path.join(_snapshot_dir(snapshot_id), "files")
+
+
+def _shared_dir():
+    """内容寻址共享存储区: 所有备份文件按内容 md5 存放于此,
+    快照目录只存 meta.json。去重天然实现(同内容同路径),
+    轮转删除快照目录不会误伤被其他快照引用的文件。"""
+    return os.path.join(SNAPSHOT_ROOT, "_shared")
+
+
+def _shared_path(path):
+    """计算文件在共享区的路径: <md5内容>_<basename>。"""
+    return os.path.join(
+        _shared_dir(), _file_md5(path) + "_" + os.path.basename(path)
+    )
 
 
 def new_snapshot_id():
@@ -42,13 +68,18 @@ def create_snapshot(items, fix_ids, snapshot_id=None):
       snapshot_id 指定快照 ID, 默认按当前时间生成
 
     返回:
-      (snapshot_id, backed_files): 快照 ID 与实际备份的文件路径列表;
+      (snapshot_id, backed_files): 快照 ID 与备份文件信息列表;
       若没有需要备份的文件则 backed_files 为空列表(快照仍创建, 仅含元数据)。
+
+    去重逻辑(内容寻址):
+      备份文件统一存入 _shared/<内容md5>_<basename>, 相同内容的文件
+      只保存一份物理副本; 快照 meta 记录引用路径。dedup=True 表示
+      该文件内容已在共享区存在, 本次未重复写入。
     """
     if snapshot_id is None:
         snapshot_id = new_snapshot_id()
-    files_dir = _files_dir(snapshot_id)
-    os.makedirs(files_dir, exist_ok=True)
+    os.makedirs(_snapshot_dir(snapshot_id), exist_ok=True)
+    os.makedirs(_shared_dir(), exist_ok=True)
 
     backed_files = []
     for fid in fix_ids:
@@ -57,12 +88,13 @@ def create_snapshot(items, fix_ids, snapshot_id=None):
         path = items[fid][0].path
         if not path or not os.path.exists(path):
             continue
-        # 用文件路径的 md5 做子目录名, 避免不同加固项同名文件冲突
-        import hashlib
-        path_key = hashlib.md5(path.encode()).hexdigest()[:12]
-        dest = os.path.join(files_dir, path_key + "_" + os.path.basename(path))
+        dest = _shared_path(path)
+        if os.path.exists(dest):
+            # 同内容文件已在共享区, 去重不复制
+            backed_files.append({"path": path, "snapshot_file": dest, "dedup": True})
+            continue
         shutil.copy2(path, dest)
-        backed_files.append({"path": path, "snapshot_file": dest})
+        backed_files.append({"path": path, "snapshot_file": dest, "dedup": False})
 
     meta = {
         "snapshot_id": snapshot_id,
@@ -74,6 +106,51 @@ def create_snapshot(items, fix_ids, snapshot_id=None):
     with open(_meta_path(snapshot_id), "w") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
     return snapshot_id, backed_files
+
+
+def rotate_snapshots(max_keep=DEFAULT_MAX_SNAPSHOTS):
+    """快照轮转: 保留最近 max_keep 个快照, 删除更旧的;
+    并清理共享区中不再被任何快照引用的文件。
+
+    返回删除的快照 ID 列表。快照目录只含 meta.json, 物理文件
+    全部在共享区, 删除快照目录不影响其他快照。
+    """
+    if not os.path.exists(SNAPSHOT_ROOT):
+        return []
+    all_ids = [
+        d for d in sorted(os.listdir(SNAPSHOT_ROOT))
+        if d != "_shared" and os.path.exists(_meta_path(d))
+    ]
+    deleted = []
+    if len(all_ids) > max_keep:
+        to_delete = all_ids[: len(all_ids) - max_keep]
+        for sid in to_delete:
+            shutil.rmtree(_snapshot_dir(sid), ignore_errors=True)
+            deleted.append(sid)
+
+    # 清理共享区孤儿文件: 收集剩余快照的全部引用后比对
+    _gc_shared_files()
+    return deleted
+
+
+def _gc_shared_files():
+    """删除共享区中不再被任何快照引用的文件, 返回删除数。"""
+    shared = _shared_dir()
+    if not os.path.exists(shared):
+        return 0
+    referenced = set()
+    for meta in list_snapshots():
+        for entry in meta.get("files", []):
+            sf = entry.get("snapshot_file")
+            if sf:
+                referenced.add(os.path.abspath(sf))
+    removed = 0
+    for name in os.listdir(shared):
+        fp = os.path.join(shared, name)
+        if os.path.abspath(fp) not in referenced and os.path.isfile(fp):
+            os.remove(fp)
+            removed += 1
+    return removed
 
 
 def list_snapshots():

@@ -167,13 +167,19 @@ def run(items, config):
         # fix 前自动创建快照(非 dry-run 时): 备份所有将修改的文件,
         # 支持 --mode restore --snapshot <id> 精确还原到本次加固前状态
         if not dry_run and to_fix:
-            from snapshot import create_snapshot
+            from snapshot import create_snapshot, rotate_snapshots
             snap_id, backed = create_snapshot(items, to_fix)
+            dedup_count = sum(1 for b in backed if b.get("dedup"))
             cprint(
-                "已创建快照 %s (备份 %d 个文件), 可用 --mode restore --snapshot %s 还原"
-                % (snap_id, len(backed), snap_id),
+                "已创建快照 %s (备份 %d 个文件, 去重 %d 个), 可用 --mode restore --snapshot %s 还原"
+                % (snap_id, len(backed), dedup_count, snap_id),
                 "green",
             )
+            # 快照轮转: 保留最近 N 个, 删除更旧的
+            max_snaps = getattr(config, "snapshot_max", 10)
+            deleted = rotate_snapshots(max_keep=max_snaps)
+            if deleted:
+                cprint("快照轮转: 删除 %d 个最旧快照 (保留最近 %d 个)" % (len(deleted), max_snaps), "yellow")
             print_line()
 
         for key in to_fix:
@@ -435,6 +441,13 @@ if __name__ == "__main__":
         type=str,
         help="快照 ID, 配合 --mode restore 使用; latest 表示最近一次快照",
         default=None,
+    )
+    parser.add_argument(
+        "--snapshot-max",
+        dest="snapshot_max",
+        type=int,
+        help="快照轮转保留数量, 超过后删除最旧快照; 默认 10",
+        default=10,
     )
     parser.add_argument(
         "--template",
