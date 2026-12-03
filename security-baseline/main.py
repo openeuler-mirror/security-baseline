@@ -156,6 +156,7 @@ def run(items, config):
         return
     if mode == "fix":
         dry_run = getattr(config, "dry_run", False)
+        sandbox_dir = getattr(config, "sandbox", None)
         if dry_run:
             cprint("[DRY-RUN] 只打印将执行的动作, 不会真正修改系统配置", "yellow")
         print("执行系统加固")
@@ -164,9 +165,22 @@ def run(items, config):
         # 收集本次将执行的加固项, 供快照与实际执行共用
         to_fix = [key for key in items.keys() if not _should_skip(key)]
 
-        # fix 前自动创建快照(非 dry-run 时): 备份所有将修改的文件,
+        # sandbox 模拟加固: 把目标文件复制到测试目录, 修改只发生在副本上
+        sb = None
+        if sandbox_dir and not dry_run:
+            from sandbox import Sandbox
+            sb = Sandbox(sandbox_dir)
+            prepared = sb.prepare_items(items, to_fix)
+            cprint(
+                "[SANDBOX] 模拟加固模式: %d 个加固项的文件已复制到 %s, 修改不影响真实系统"
+                % (len(prepared), sb.root),
+                "blue",
+            )
+            print_line()
+
+        # fix 前自动创建快照(非 dry-run 且非 sandbox 时): 备份所有将修改的文件,
         # 支持 --mode restore --snapshot <id> 精确还原到本次加固前状态
-        if not dry_run and to_fix:
+        if not dry_run and not sandbox_dir and to_fix:
             from snapshot import create_snapshot, rotate_snapshots
             snap_id, backed = create_snapshot(items, to_fix)
             dedup_count = sum(1 for b in backed if b.get("dedup"))
@@ -193,7 +207,10 @@ def run(items, config):
                     items[key][0].path or "(动态)",
                 )
                 continue
-            items[key][0].backup(backup_path=backup_path, force=force, show=True)
+            # sandbox 模式跳过 backup: 修改发生在副本上, 备份真实系统文件语义混乱;
+            # 且副本随时可重新从真实文件生成, 无需备份
+            if sb is None:
+                items[key][0].backup(backup_path=backup_path, force=force, show=True)
             print(
                 "执行编号",
                 items[key][0].id,
@@ -201,6 +218,24 @@ def run(items, config):
                 items[key][0].description,
             )
             items[key][0].run()
+            print_line()
+
+        # sandbox 模式执行后: 逐项打印 diff, 展示"如果真实执行会改什么"
+        if sb is not None:
+            print_line()
+            cprint("[SANDBOX] 模拟加固完成, 以下为各加固项的模拟改动对比:", "blue")
+            for key in to_fix:
+                item = items[key][0]
+                if item.path in sb.mapping:
+                    diff_lines = sb.diff(item.path)
+                    if diff_lines:
+                        print("--- 编号 %d %s ---" % (key, item.description))
+                        for line in diff_lines:
+                            print(line)
+                        print()
+                    else:
+                        print("--- 编号 %d %s: 无改动 ---" % (key, item.description))
+            cprint("[SANDBOX] 真实系统配置未被修改, 副本位于 %s" % sb.root, "blue")
             print_line()
     elif mode == "backup":
         print("执行加固需操作文件备份")
@@ -448,6 +483,14 @@ if __name__ == "__main__":
         type=int,
         help="快照轮转保留数量, 超过后删除最旧快照; 默认 10",
         default=10,
+    )
+    parser.add_argument(
+        "--sandbox",
+        dest="sandbox",
+        type=str,
+        metavar="DIR",
+        help="模拟加固模式: 把加固项文件复制到 DIR, 修改只发生在副本上, 执行后打印与真实配置的 diff",
+        default=None,
     )
     parser.add_argument(
         "--template",
