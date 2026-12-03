@@ -8,9 +8,55 @@ Authors:
 
 import os
 import shutil
+import unicodedata
 from do_shell import run_shell
 from config import fixed_config
-from prettytable import PrettyTable
+
+
+def _display_width(text):
+    """计算字符串在终端的显示宽度(中文/全角按 2 列计)。"""
+    width = 0
+    for ch in str(text):
+        if unicodedata.east_asian_width(ch) in ("F", "W", "A"):
+            width += 2
+        else:
+            width += 1
+    return width
+
+
+def _pad_to_width(text, width):
+    """把字符串右侧补空格到指定显示宽度。"""
+    text = str(text)
+    padding = width - _display_width(text)
+    return text + " " * max(padding, 0)
+
+
+def render_table(headers, rows):
+    """渲染一个简单的 ASCII 表格, 正确处理中文列宽。
+
+    替换原 prettytable.PrettyTable 的两处使用, 顺带摘除对
+    prettytable 第三方包的依赖(目标机安装该包曾踩坑)。
+    """
+    headers = [str(h) for h in headers]
+    rows = [[str(cell) for cell in row] for row in rows]
+    col_count = len(headers)
+    widths = [0] * col_count
+    for i, h in enumerate(headers):
+        widths[i] = max(widths[i], _display_width(h))
+    for row in rows:
+        for i in range(min(col_count, len(row))):
+            widths[i] = max(widths[i], _display_width(row[i]))
+
+    def _fmt(row):
+        cells = [_pad_to_width(row[i], widths[i]) for i in range(col_count)]
+        return "| " + " | ".join(cells) + " |"
+
+    border = "+" + "+".join("-" * (w + 2) for w in widths) + "+"
+    lines = [border, _fmt(headers), border]
+    for row in rows:
+        lines.append(_fmt(row))
+    lines.append(border)
+    return "\n".join(lines)
 import hashlib
 
 config = fixed_config()
@@ -180,29 +226,33 @@ def print_config(config):
         "repair": " 还原加固内容 ",
         "backup_path": "备份目录",
     }
-    table = PrettyTable(["config", "set", "description"])
+    rows = []
     for c in vars(config):
         value = getattr(config, c)
         if type(value) == type([]):
             description = "操作内容,空表示所有"
-            table.add_row([c, value, description])
+            rows.append([c, value, description])
         else:
             if c in descriptions.keys():
-                table.add_row([c, value, descriptions[c]])
+                rows.append([c, value, descriptions[c]])
             else:
                 try:
-                    table.add_row([c, value, descriptions[value]])
+                    rows.append([c, value, descriptions[value]])
                 except:
-                    table.add_row([c, value, ""])
+                    rows.append([c, value, ""])
     print_line()
     print("设置项描述")
-    print(table)
+    print(render_table(["config", "set", "description"], rows))
 
 
 def print_desc(fixed_items):
-    table = PrettyTable(["id", "item", "description"])
-    for id in fixed_items.keys():
-        table.add_row([id, fixed_items[id][1], fixed_items[id][0].description])
+    rows = [
+        [i, fixed_items[i][1], fixed_items[i][0].description]
+        for i in fixed_items.keys()
+    ]
+    print_line()
+    print("加固项描述")
+    print(render_table(["id", "item", "description"], rows))
     print_line()
     print("加固项描述")
     print(table)

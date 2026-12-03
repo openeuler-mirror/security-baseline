@@ -175,10 +175,23 @@ def run(items, config):
                 continue
             items[key][0].backup(backup_path=backup_path, force=force, show=True)
     elif mode == "recovery":
+        dry_run = getattr(config, "dry_run", False)
+        if dry_run:
+            cprint("[DRY-RUN] 只打印将修复的加固项, 不会真正修改系统配置", "yellow")
         print("执行加固项数值修复")
         print_line()
         for key in items.keys():
             if _should_skip(key):
+                continue
+            if dry_run:
+                print(
+                    "[DRY-RUN] 将修复编号为",
+                    items[key][0].id,
+                    "的加固项, 内容为",
+                    items[key][0].description,
+                    ", 涉及文件:",
+                    items[key][0].path or "(动态)",
+                )
                 continue
             items[key][0].recovery(backup_path=backup_path)
             print("修复编号为", items[key][0].id, "的加固项")
@@ -279,7 +292,7 @@ if __name__ == "__main__":
         "--dry-run",
         dest="dry_run",
         action="store_true",
-        help="演练模式: fix 模式下只打印将执行的加固项和涉及文件, 不真正修改系统",
+        help="演练模式: fix/recovery 模式下只打印将执行的动作, 不真正修改系统",
         default=False,
     )
 
