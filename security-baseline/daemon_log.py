@@ -55,6 +55,14 @@ def log_round(checked, fixed, failed):
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
+def clear_log():
+    """清空 daemon 修改日志, 返回是否清过(文件是否存在)。"""
+    if not os.path.exists(LOG_FILE):
+        return False
+    os.remove(LOG_FILE)
+    return True
+
+
 def read_log(limit=50):
     """读取最近 limit 条日志(倒序)。"""
     if not os.path.exists(LOG_FILE):

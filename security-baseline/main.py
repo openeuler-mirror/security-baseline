@@ -419,8 +419,15 @@ def run(items, config):
         print(render_table(["编号", "类名", "描述", "危害等级", "操作文件"], rows))
         print_line()
     elif mode == "daemon-log":
-        # 查看 daemon 模式修改日志
+        # 查看 daemon 模式修改日志; --clear 清空日志
         import daemon_log
+        if getattr(config, "clear_log", False):
+            cleared = daemon_log.clear_log()
+            if cleared:
+                cprint("daemon 修改日志已清空", "yellow")
+            else:
+                print("日志文件不存在, 无需清理。")
+            return
         from base_function import render_table
         entries = daemon_log.read_log(limit=100)
         print("daemon 修改日志 (最近 %d 条)" % len(entries))
@@ -442,6 +449,8 @@ def run(items, config):
                         "-", "",
                     ])
             print(render_table(["时间", "类型", "编号", "内容", "结果", "详情"], rows))
+            print()
+            print("清空日志: --mode daemon-log --clear")
         print_line()
     elif mode == "templates":
         # 列出所有加固模板
@@ -642,6 +651,13 @@ if __name__ == "__main__":
         dest="daemon_once",
         action="store_true",
         help="守护模式只执行单轮巡检即退出, 便于 cron/脚本集成与手动触发",
+        default=False,
+    )
+    parser.add_argument(
+        "--clear",
+        dest="clear_log",
+        action="store_true",
+        help="清空 daemon 修改日志, 配合 --mode daemon-log 使用",
         default=False,
     )
     parser.add_argument(
