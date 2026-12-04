@@ -36,26 +36,46 @@ def _execute_cancel(job, items, dry_run=False):
 def _execute_restore(job, items, dry_run=False):
     """执行 restore(恢复加固): 重新执行目标加固项的 fix。
 
+    智能过滤: 当前已满足(check=True)的项跳过不执行, 只恢复
+    真正不满足的项, 避免重复加固和无效操作。
     返回 (success, message)。
     """
     item_ids = job.get("item_ids") or []
     targets = item_ids if item_ids else sorted(items.keys())
-    if dry_run:
-        return True, "[DRY-RUN] 将重新加固 %d 项" % len(targets)
-    done = 0
-    errors = []
+    # 先 check 过滤出真正不满足的项
+    real_targets = []
+    skipped_satisfied = 0
     for fid in targets:
         if fid not in items:
-            errors.append("编号 %s 不存在" % fid)
             continue
+        try:
+            if items[fid][0].check():
+                skipped_satisfied += 1
+            else:
+                real_targets.append(fid)
+        except Exception:
+            real_targets.append(fid)  # check 异常视为不满足, 尝试恢复
+
+    if dry_run:
+        msg = "[DRY-RUN] 将重新加固 %d 项" % len(real_targets)
+        if skipped_satisfied:
+            msg += ", 跳过已满足 %d 项" % skipped_satisfied
+        return True, msg
+
+    done = 0
+    errors = []
+    for fid in real_targets:
         try:
             items[fid][0].run()
             done += 1
         except Exception as e:
             errors.append("编号 %s: %s" % (fid, e))
+    msg = "已重新加固 %d 项(恢复加固)" % done
+    if skipped_satisfied:
+        msg += ", 跳过已满足 %d 项" % skipped_satisfied
     if errors:
-        return False, "加固 %d 项, 失败 %d 项: %s" % (done, len(errors), "; ".join(errors))
-    return True, "已重新加固 %d 项(恢复加固)" % done
+        return False, msg + ", 失败 %d 项: %s" % (len(errors), "; ".join(errors))
+    return True, msg
 
 
 def run_due_jobs(items, now=None, dry_run=False):
