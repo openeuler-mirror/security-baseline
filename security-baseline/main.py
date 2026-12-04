@@ -1006,6 +1006,48 @@ def run(items, config):
             print("跳过 %d 个(声明式项或无静态计划的内置项)" % skipped)
         print("导入方式: 复制到 /etc/security-baseline/items.d/ 即可作为声明式项加载")
         print_line()
+    elif mode == "import-items":
+        # 从声明式模板批量导入加固项到 items.d(跨环境复用)
+        from item_template import load_templates, TEMPLATE_DIRS
+        from template_schema import validate_all
+        import shutil as _shutil
+        import os
+        src_dir = getattr(config, "ext_file", None) or getattr(config, "output", None)
+        if not src_dir:
+            cprint("错误: --mode import-items 需要 --file <模板目录> 或 --output <模板目录>", "red")
+            sys.exit(2)
+        if not os.path.isdir(src_dir):
+            cprint("错误: 模板目录不存在: %s" % src_dir, "red")
+            sys.exit(2)
+        # 收集源目录下的 .json 模板文件
+        tpl_files = [os.path.join(src_dir, f) for f in os.listdir(src_dir) if f.endswith('.json')]
+        if not tpl_files:
+            cprint("错误: 目录 %s 下无 .json 模板文件" % src_dir, "red")
+            sys.exit(2)
+        # 校验模板合法性
+        templates, load_errors = load_templates(tpl_files)
+        valid, schema_errors = validate_all(templates)
+        for err in load_errors + schema_errors:
+            cprint("  [错误] %s" % err, "red")
+        if not valid:
+            cprint("错误: 无合法模板可导入", "red")
+            sys.exit(2)
+        # 导入到 items.d(系统级目录)
+        dest_dir = TEMPLATE_DIRS[0]
+        os.makedirs(dest_dir, exist_ok=True)
+        imported = 0
+        for tpl in valid:
+            dest_file = os.path.join(dest_dir, os.path.basename(tpl["path"]))
+            if os.path.exists(dest_file):
+                cprint("  跳过(已存在): %s" % dest_file, "yellow")
+                continue
+            _shutil.copy2(tpl["path"], dest_file)
+            imported += 1
+            print("  已导入: %s -> %s" % (tpl["name"], dest_file))
+        print_line()
+        print("导入完成: %d 个模板已导入到 %s" % (imported, dest_dir))
+        print("用 --mode item-templates 查看, 用 --mode check/fix --opt <id> 执行")
+        print_line()
     elif mode == "verify-rollback":
         # 回滚完整性验证: 对每个加固项执行 fix -> check -> recovery -> check,
         # 验证 recovery 后 check 是否真的回到不满足状态(回滚真的还原了配置)
@@ -2069,7 +2111,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/web/groups/schedule/fix-state/verify-rollback/export-items/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/web/groups/schedule/fix-state/verify-rollback/export-items/import-items/show"
             % mode,
             "red",
         )
@@ -2085,7 +2127,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "groups", "schedule", "fix-state", "verify-rollback", "export-items", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "groups", "schedule", "fix-state", "verify-rollback", "export-items", "import-items", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
