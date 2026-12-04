@@ -330,6 +330,23 @@ def run(items, config):
         # 收集本次将执行的加固项, 供快照与实际执行共用
         to_fix = [key for key in items.keys() if not _should_skip(key)]
 
+        # 按依赖关系拓扑排序: 依赖项先执行, 循环依赖按原顺序追加并警告
+        try:
+            import item_deps
+            deps = item_deps.get_deps(items)
+            if deps:
+                sorted_ids, cycles = item_deps.topo_sort(to_fix, deps)
+                if cycles:
+                    cprint(
+                        "警告: 检测到循环依赖 %s, 按原顺序执行" % cycles,
+                        "yellow",
+                    )
+                if sorted_ids != to_fix:
+                    print("按依赖关系调整执行顺序: %s" % ",".join(str(i) for i in sorted_ids))
+                to_fix = sorted_ids + cycles
+        except Exception:
+            pass  # 依赖排序失败不影响主流程
+
         # sandbox 模拟加固: 把目标文件复制到测试目录, 修改只发生在副本上
         sb = None
         if sandbox_dir and not dry_run:
@@ -763,6 +780,31 @@ def run(items, config):
                         print("    %d. %s(%s)" % (i + 1, a.get("type"), params))
                     print()
             print("实际执行: --mode fix --opt %s" % " ".join(str(k) for k in to_preview))
+        print_line()
+    elif mode == "deps":
+        # 展示加固项依赖关系与拓扑执行顺序
+        import item_deps
+        from base_function import render_table
+        deps = item_deps.get_deps(items)
+        print("加固项依赖关系")
+        print_line()
+        if not deps:
+            print("无依赖关系定义。")
+        else:
+            rows = []
+            for fid in sorted(deps.keys()):
+                desc = items[fid][0].description if fid in items else "(未知)"
+                for dep in deps[fid]:
+                    dep_desc = items[dep][0].description if dep in items else "(未知)"
+                    rows.append([fid, desc[:20], "依赖", dep, dep_desc[:20]])
+            print(render_table(["编号", "加固项", "", "依赖项", "被依赖"], rows))
+            print()
+            # 拓扑执行顺序
+            all_ids = sorted(items.keys())
+            sorted_ids, cycles = item_deps.topo_sort(all_ids, deps)
+            print("推荐执行顺序(拓扑序): %s" % ",".join(str(i) for i in sorted_ids + cycles))
+            if cycles:
+                cprint("警告: 存在循环依赖 %s" % cycles, "yellow")
         print_line()
     elif mode == "item-run":
         # 声明式模板单项试运行: 加载指定模板文件并执行 check/run/recovery,
@@ -1260,7 +1302,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/preview/audit/schedule/fix-state/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/preview/audit/deps/schedule/fix-state/show"
             % mode,
             "red",
         )
@@ -1276,7 +1318,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "preview", "audit", "schedule", "fix-state", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "preview", "audit", "deps", "schedule", "fix-state", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
