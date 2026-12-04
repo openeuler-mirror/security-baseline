@@ -232,6 +232,9 @@ def _run_daemon_once(items, should_skip):
     加信号处理/单轮超时/指标采集。
     每项自动加固结果写入 daemon 修改日志(daemon_log)。
     程序运行日志(异常/关键节点)走统一 logging(log_setup)。
+
+    并行优化: 先串行检测收集不满足项, 再用 parallel_fix 并行加固
+    (依赖分组调度), 比逐项串行加固显著提速(项数多时)。
     """
     import daemon_log
     from log_setup import get_logger
@@ -239,8 +242,8 @@ def _run_daemon_once(items, should_skip):
     print("开启系统加固守护模式")
     print_line()
     checked = 0
-    fixed = 0
-    failed = 0
+    # 第一步: 串行检测, 收集不满足项
+    unsatisfied = []
     for key in items.keys():
         if should_skip(key):
             continue
@@ -249,11 +252,48 @@ def _run_daemon_once(items, should_skip):
         print("检测加固项,编号", key, ",名称：", items[key][0].description)
         print_line(False)
         # check() 语义: True=满足加固要求, False=不满足
-        # 原实现逻辑反转, 满足的项被反复加固, 不满足的反而跳过
         if items[key][0].check():
             print("满足加固要求。")
         else:
-            print("加固项不满足，执行加固。")
+            unsatisfied.append(key)
+            cprint("不满足, 待加固。", "yellow")
+        # 每项检测间隔 5s, 避免瞬时集中改动系统配置
+        time.sleep(5)
+
+    # 第二步: 并行加固不满足项(多于 1 项时用并行执行器)
+    fixed = 0
+    failed = 0
+    if unsatisfied:
+        print_line()
+        print("发现 %d 个不满足项, 开始并行加固..." % len(unsatisfied))
+        if len(unsatisfied) > 1:
+            try:
+                from parallel_fix import parallel_fix
+                pf_result = parallel_fix(items, unsatisfied, max_workers=4)
+                for fid, elapsed in pf_result.done:
+                    fixed += 1
+                    daemon_log.log_fix(fid, items[fid][0].description, "success")
+                    logger.info("daemon 自动加固成功: 编号 %d %s", fid, items[fid][0].description)
+                    print("  [%3d] %s 加固完成 (%.1fs)" % (fid, items[fid][0].description, elapsed))
+                for fid, error, elapsed in pf_result.failed:
+                    failed += 1
+                    daemon_log.log_fix(fid, items[fid][0].description, "failed", error)
+                    logger.error("daemon 加固失败: 编号 %d: %s", fid, error)
+                    cprint("  [%3d] %s 加固失败: %s" % (fid, items[fid][0].description, error), "red")
+            except Exception as e:
+                logger.error("并行加固异常, 回退串行: %s", e)
+                # 并行异常回退串行
+                for key in unsatisfied:
+                    try:
+                        items[key][0].run()
+                        fixed += 1
+                        daemon_log.log_fix(key, items[key][0].description, "success")
+                    except Exception as e2:
+                        failed += 1
+                        daemon_log.log_fix(key, items[key][0].description, "failed", str(e2))
+        else:
+            # 单项直接串行
+            key = unsatisfied[0]
             try:
                 items[key][0].run()
                 fixed += 1
@@ -263,12 +303,10 @@ def _run_daemon_once(items, should_skip):
             except Exception as e:
                 failed += 1
                 daemon_log.log_fix(key, items[key][0].description, "failed", str(e))
-                # DEBUG 级带堆栈写文件, 终端只打简洁错误
                 logger.error("daemon 加固失败: 编号 %d: %s", key, e)
-                logger.debug("daemon 加固失败堆栈", exc_info=True)
                 cprint("加固失败: %s" % e, "red")
-        # 每项检测/加固间隔 5s, 避免瞬时集中改动系统配置
-        time.sleep(5)
+
+    daemon_log.log_round(checked, fixed, failed)
     daemon_log.log_round(checked, fixed, failed)
     # 写状态文件供外部(监控/脚本)查询最近一轮结果
     maintained = [k for k in items.keys() if not should_skip(k)]
