@@ -104,6 +104,27 @@ security-baseline --mode check --opt 100  # 检测声明式项(id>=100)
 security-baseline --mode fix --opt 100    # 加固声明式项
 ```
 
+##### 扩展加固项(Shell 脚本 / Python 类)
+
+除声明式 JSON 外, 还支持用 Shell 脚本或 Python 类编写加固项,
+加载前统一校验语法规范, 不符合一律拒绝。详见 [Shell 脚本加固项语法参考](doc/shell-item.md)。
+
+```bash
+security-baseline --mode item-install --file <路径>        # 安装扩展(先校验)
+security-baseline --mode item-uninstall --name <名>        # 卸载扩展
+security-baseline --mode item-modify --name <名> --file <新文件>  # 修改扩展
+security-baseline --mode item-list                         # 列出已安装扩展
+security-baseline --mode item-validate --validate <路径>   # 离线校验(CI 集成)
+security-baseline --mode item-run --validate <路径>        # 单项试运行
+```
+
+##### 双语与交互
+
+```bash
+security-baseline --lang en_US        # 切换英文界面(默认中文, 系统不支持中文自动英文)
+security-baseline --interactive       # 交互式勾选加固项与模式(TTY 终端)
+```
+
 ##### 定时任务(定时取消/恢复加固)
 
 ```bash
