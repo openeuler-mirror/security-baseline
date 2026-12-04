@@ -74,6 +74,58 @@ def _catch_declarative_items():
     return build_declarative_items(valid)
 
 
+def _catch_extension_items():
+    """收集扩展加固项: items.d 下的 .sh(Shell 脚本)与 .py(Python 类)。
+
+    加载前统一走 item_validator 校验, 不符合语法规范的一律拒绝加载
+    并打印警告, 不中断其他扩展与内置项可用性。
+
+    返回:
+      dict: {id: [实例, 名称]}
+    """
+    result = {}
+    try:
+        from extension_manager import installed_extensions
+        from item_validator import validate_extension
+    except ImportError:
+        return result
+    for entry in installed_extensions():
+        path = entry["path"]
+        valid, errors = validate_extension(path)
+        if not valid:
+            for err in errors:
+                print("[扩展加固项警告] %s" % err)
+            continue
+        try:
+            if entry["type"] == ".sh":
+                from shell_item import ShellFix
+                item = ShellFix(path)
+                result[item.id] = [item, entry["name"]]
+            elif entry["type"] == ".py":
+                item = _load_python_item(path)
+                if item is not None:
+                    result[item.id] = [item, entry["name"]]
+        except Exception as e:
+            print("[扩展加固项警告] %s: 实例化失败 %s: %s" % (path, type(e).__name__, e))
+    return result
+
+
+def _load_python_item(path):
+    """加载 .py 扩展: 动态 import 并实例化第一个 BaseFix 子类。"""
+    import importlib.util
+    from base_function import BaseFix
+    module_name = "ext_item_" + str(abs(hash(path)))
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for name in dir(module):
+        cls = getattr(module, name, None)
+        if (isinstance(cls, type) and issubclass(cls, BaseFix)
+                and cls is not BaseFix and cls.__module__ == module.__name__):
+            return cls()
+    return None
+
+
 def catch_items(refresh=False):
     """收集两个模块中全部 BaseFix 子类, 实例化并按 id 排序返回。
 
@@ -107,8 +159,9 @@ def catch_items(refresh=False):
             fix_item = cls()
             fix_items[fix_item.id] = [fix_item, name]
 
-    # 合入声明式加固项(模板驱动), 与内置项统一按 id 排序
+    # 合入声明式加固项(模板驱动)与扩展加固项(.sh/.py), 按 id 统一排序
     fix_items.update(_catch_declarative_items())
+    fix_items.update(_catch_extension_items())
     fix_items = dict(sorted(fix_items.items(), key=lambda x: x[0]))
     _CATCH_ITEMS_CACHE = fix_items
     return fix_items
