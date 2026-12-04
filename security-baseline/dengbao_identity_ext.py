@@ -1,0 +1,635 @@
+"""
+(c) 2024 - Copyright CTyunOS Inc
+
+Authors:
+  wukaishun <wuksh@chinatelecom.cn>
+
+"""
+
+# 等保2.0(GB/T 22239-2019)三级 —— 安全计算环境: 身份鉴别扩展加固项(ID 340~359)。
+# 覆盖控制点: 身份标识唯一性/口令复杂度/口令定期更换/登录失败处理/
+#             远程管理加密/双因素认证准备/会话超时与锁定。
+# 全部支持可回退(recovery 还原到加固前状态)。
+import os
+from base_function import (
+    grep_find,
+    sed_replace,
+    append_line,
+    remove_line,
+    BaseFix,
+)
+from do_shell import run_shell
+from config import fixed_config
+
+config = fixed_config()
+Initial_dir = config.Initial_dir
+
+LOGIN_DEFS = "/etc/login.defs"
+PAM_PASSWD = "/etc/pam.d/system-auth"
+PAM_PASSWORD = "/etc/pam.d/password-auth"
+PAM_LOGIN = "/etc/pam.d/login"
+PAM_SSHD = "/etc/pam.d/sshd"
+SSHD_CONFIG = "/etc/ssh/sshd_config"
+PROFILE = "/etc/profile"
+FAILLOCK_CONF = "/etc/security/faillock.conf"
+PWQUALITY_CONF = "/etc/security/pwquality.conf"
+LIMITS_CONF = "/etc/security/limits.conf"
+
+
+def _file_exists(path):
+    return os.path.exists(path)
+
+
+def _set_kv(path, key, value, sep=" "):
+    """在配置文件中设置 key value(幂等): 存在则替换, 不存在则追加。"""
+    line = "%s%s%s" % (key, sep, value)
+    flags = grep_find("^" + key, path)
+    if flags:
+        for flag in flags:
+            sed_replace(flag, line, path)
+    else:
+        append_line(line, path)
+
+
+def _unset_key(path, key):
+    """删除配置文件中以 key 开头的行(恢复)。"""
+    remove_line("^" + key, path)
+
+
+def _pam_line_exists(path, module_line_pattern):
+    """检查 PAM 文件中是否存在匹配的配置行。"""
+    return bool(grep_find(module_line_pattern, path))
+
+
+def _pam_append(path, line):
+    """向 PAM 文件追加配置行(幂等, 已存在则不追加)。"""
+    if not _pam_line_exists(path, line.split()[1] if len(line.split()) > 1 else line):
+        append_line(line, path)
+
+
+def _pam_remove(path, pattern):
+    """删除 PAM 文件中匹配的行(恢复)。"""
+    remove_line(pattern, path)
+
+
+class PASSWORD_MIN_LEN(BaseFix):  # 等保 8.1.4.1 a) 口令最小长度
+    def __init__(self):
+        super().__init__()
+        self.id = 340
+        self.path = LOGIN_DEFS
+        self.description = "等保2.0: 口令最小长度不少于8位"
+        self.severity = "high"
+        self.suggestion = "PASS_MIN_LEN >= 8, 配合 pam_pwquality minlen=8"
+
+    def check(self):
+        if not _file_exists(LOGIN_DEFS):
+            return False
+        flags = grep_find("^PASS_MIN_LEN", LOGIN_DEFS)
+        for flag in flags:
+            parts = flag.split()
+            if len(parts) >= 2 and parts[-1].isdigit() and int(parts[-1]) >= 8:
+                return True
+        return False
+
+    def run(self):
+        _set_kv(LOGIN_DEFS, "PASS_MIN_LEN", "8")
+
+    def recovery(self, backup_path=Initial_dir):
+        _unset_key(LOGIN_DEFS, "PASS_MIN_LEN")
+
+
+class PASSWORD_COMPLEXITY(BaseFix):  # 等保 8.1.4.1 a) 口令复杂度
+    def __init__(self):
+        super().__init__()
+        self.id = 341
+        self.path = PWQUALITY_CONF
+        self.description = "等保2.0: 口令复杂度(含大小写/数字/特殊字符至少3类)"
+        self.severity = "high"
+        self.suggestion = "pwquality.conf 设置 minclass=3 或 dcredit/ucredit/lcredit/ocredit"
+
+    def check(self):
+        if not _file_exists(PWQUALITY_CONF):
+            return False
+        return bool(grep_find("^minclass", PWQUALITY_CONF)) or \
+            bool(grep_find("^dcredit", PWQUALITY_CONF))
+
+    def run(self):
+        if _file_exists(PWQUALITY_CONF):
+            _set_kv(PWQUALITY_CONF, "minlen", "8", sep=" = ")
+            _set_kv(PWQUALITY_CONF, "minclass", "3", sep=" = ")
+        else:
+            # 老系统无 pwquality.conf, 在 system-auth 配置 cracklib
+            _pam_append(PAM_PASSWD,
+                        "password requisite pam_cracklib.so minlen=8 minclass=3")
+
+    def recovery(self, backup_path=Initial_dir):
+        if _file_exists(PWQUALITY_CONF):
+            _unset_key(PWQUALITY_CONF, "minlen")
+            _unset_key(PWQUALITY_CONF, "minclass")
+        else:
+            _pam_remove(PAM_PASSWD, "pam_cracklib.so")
+
+
+class PASSWORD_MAX_DAYS(BaseFix):  # 等保 8.1.4.1 b) 口令定期更换
+    def __init__(self):
+        super().__init__()
+        self.id = 342
+        self.path = LOGIN_DEFS
+        self.description = "等保2.0: 口令最长使用期限不超过90天"
+        self.severity = "medium"
+        self.suggestion = "PASS_MAX_DAYS <= 90, 强制定期更换口令"
+
+    def check(self):
+        if not _file_exists(LOGIN_DEFS):
+            return False
+        flags = grep_find("^PASS_MAX_DAYS", LOGIN_DEFS)
+        for flag in flags:
+            parts = flag.split()
+            if len(parts) >= 2 and parts[-1].isdigit() and 0 < int(parts[-1]) <= 90:
+                return True
+        return False
+
+    def run(self):
+        _set_kv(LOGIN_DEFS, "PASS_MAX_DAYS", "90")
+
+    def recovery(self, backup_path=Initial_dir):
+        _unset_key(LOGIN_DEFS, "PASS_MAX_DAYS")
+
+
+class PASSWORD_MIN_DAYS(BaseFix):  # 等保 8.1.4.1 b) 口令最短使用期
+    def __init__(self):
+        super().__init__()
+        self.id = 343
+        self.path = LOGIN_DEFS
+        self.description = "等保2.0: 口令最短使用期限(防频繁改密绕过历史)"
+        self.severity = "low"
+        self.suggestion = "PASS_MIN_DAYS >= 1, 防止立即改回原口令"
+
+    def check(self):
+        if not _file_exists(LOGIN_DEFS):
+            return False
+        flags = grep_find("^PASS_MIN_DAYS", LOGIN_DEFS)
+        for flag in flags:
+            parts = flag.split()
+            if len(parts) >= 2 and parts[-1].isdigit() and int(parts[-1]) >= 1:
+                return True
+        return False
+
+    def run(self):
+        _set_kv(LOGIN_DEFS, "PASS_MIN_DAYS", "1")
+
+    def recovery(self, backup_path=Initial_dir):
+        _unset_key(LOGIN_DEFS, "PASS_MIN_DAYS")
+
+
+class PASSWORD_WARN_AGE(BaseFix):  # 等保 8.1.4.1 b) 口令到期提醒
+    def __init__(self):
+        super().__init__()
+        self.id = 344
+        self.path = LOGIN_DEFS
+        self.description = "等保2.0: 口令到期前提醒天数不少于7天"
+        self.severity = "low"
+        self.suggestion = "PASS_WARN_AGE >= 7, 提前提醒用户更换口令"
+
+    def check(self):
+        if not _file_exists(LOGIN_DEFS):
+            return False
+        flags = grep_find("^PASS_WARN_AGE", LOGIN_DEFS)
+        for flag in flags:
+            parts = flag.split()
+            if len(parts) >= 2 and parts[-1].isdigit() and int(parts[-1]) >= 7:
+                return True
+        return False
+
+    def run(self):
+        _set_kv(LOGIN_DEFS, "PASS_WARN_AGE", "7")
+
+    def recovery(self, backup_path=Initial_dir):
+        _unset_key(LOGIN_DEFS, "PASS_WARN_AGE")
+
+
+class PASSWORD_HISTORY(BaseFix):  # 等保 8.1.4.1 a) 口令历史不重复
+    def __init__(self):
+        super().__init__()
+        self.id = 345
+        self.path = PAM_PASSWD
+        self.description = "等保2.0: 禁止使用最近5次内的旧口令"
+        self.severity = "medium"
+        self.suggestion = "pam_pwhistory remember=5, 防止口令循环使用"
+
+    def check(self):
+        if not _file_exists(PAM_PASSWD):
+            return False
+        return bool(grep_find("remember=", PAM_PASSWD))
+
+    def run(self):
+        done = False
+        for pam in (PAM_PASSWD, PAM_PASSWORD):
+            if _file_exists(pam):
+                _pam_append(pam, "password required pam_pwhistory.so remember=5")
+                done = True
+        if not done and _file_exists(PAM_PASSWD):
+            _pam_append(PAM_PASSWD, "password required pam_unix.so remember=5")
+
+    def recovery(self, backup_path=Initial_dir):
+        for pam in (PAM_PASSWD, PAM_PASSWORD):
+            if _file_exists(pam):
+                _pam_remove(pam, "pam_pwhistory.so")
+                _pam_remove(pam, "remember=5")
+
+
+class LOGIN_FAIL_LOCK(BaseFix):  # 等保 8.1.4.1 c) 登录失败锁定
+    def __init__(self):
+        super().__init__()
+        self.id = 346
+        self.path = FAILLOCK_CONF
+        self.description = "等保2.0: 连续失败5次锁定账户10分钟"
+        self.severity = "high"
+        self.suggestion = "faillock deny=5 unlock_time=600, 防暴力破解"
+
+    def check(self):
+        if _file_exists(FAILLOCK_CONF):
+            return bool(grep_find("^deny", FAILLOCK_CONF))
+        return bool(grep_find("pam_faillock", PAM_PASSWD)) or \
+            bool(grep_find("pam_tally", PAM_PASSWD))
+
+    def run(self):
+        if _file_exists(FAILLOCK_CONF):
+            _set_kv(FAILLOCK_CONF, "deny", "5", sep=" = ")
+            _set_kv(FAILLOCK_CONF, "unlock_time", "600", sep=" = ")
+        else:
+            _pam_append(PAM_PASSWD,
+                        "auth required pam_faillock.so deny=5 unlock_time=600")
+
+    def recovery(self, backup_path=Initial_dir):
+        if _file_exists(FAILLOCK_CONF):
+            _unset_key(FAILLOCK_CONF, "deny")
+            _unset_key(FAILLOCK_CONF, "unlock_time")
+        else:
+            _pam_remove(PAM_PASSWD, "pam_faillock.so")
+
+
+class LOGIN_FAIL_LOCK_ROOT(BaseFix):  # 等保 8.1.4.1 c) root 也受锁定约束
+    def __init__(self):
+        super().__init__()
+        self.id = 347
+        self.path = FAILLOCK_CONF
+        self.description = "等保2.0: root 账户同样受登录失败锁定约束"
+        self.severity = "medium"
+        self.suggestion = "faillock even_deny_root, root 不豁免失败锁定"
+
+    def check(self):
+        if not _file_exists(FAILLOCK_CONF):
+            return False
+        return bool(grep_find("^even_deny_root", FAILLOCK_CONF))
+
+    def run(self):
+        if _file_exists(FAILLOCK_CONF):
+            _set_kv(FAILLOCK_CONF, "even_deny_root", "", sep="")
+        else:
+            _pam_append(PAM_PASSWD,
+                        "auth required pam_faillock.so even_deny_root")
+
+    def recovery(self, backup_path=Initial_dir):
+        if _file_exists(FAILLOCK_CONF):
+            _unset_key(FAILLOCK_CONF, "even_deny_root")
+        else:
+            _pam_remove(PAM_PASSWD, "even_deny_root")
+
+
+class SSH_PROTOCOL_V2(BaseFix):  # 等保 8.1.4.1 e) 远程管理加密
+    def __init__(self):
+        super().__init__()
+        self.id = 348
+        self.path = SSHD_CONFIG
+        self.description = "等保2.0: SSH 仅使用协议版本2"
+        self.severity = "high"
+        self.suggestion = "Protocol 2, 禁用不安全的 SSHv1"
+
+    def check(self):
+        if not _file_exists(SSHD_CONFIG):
+            return False
+        return bool(grep_find("^Protocol 2", SSHD_CONFIG))
+
+    def run(self):
+        _set_kv(SSHD_CONFIG, "Protocol", "2")
+
+    def recovery(self, backup_path=Initial_dir):
+        _unset_key(SSHD_CONFIG, "Protocol")
+
+
+class SSH_STRONG_CIPHERS(BaseFix):  # 等保 8.1.4.1 e) 强加密算法
+    def __init__(self):
+        super().__init__()
+        self.id = 349
+        self.path = SSHD_CONFIG
+        self.description = "等保2.0: SSH 禁用弱加密算法(3des/blowfish/arcfour)"
+        self.severity = "medium"
+        self.suggestion = "Ciphers 仅保留 aes128-ctr/aes192-ctr/aes256-ctr 等强算法"
+
+    def check(self):
+        if not _file_exists(SSHD_CONFIG):
+            return False
+        flags = grep_find("^Ciphers", SSHD_CONFIG)
+        if not flags:
+            return False
+        weak = ("3des", "blowfish", "arcfour", "cast128", "cbc")
+        for flag in flags:
+            if not any(w in flag for w in weak):
+                return True
+        return False
+
+    def run(self):
+        _set_kv(SSHD_CONFIG, "Ciphers",
+                "aes128-ctr,aes192-ctr,aes256-ctr,aes128-gcm@openssh.com,aes256-gcm@openssh.com")
+
+    def recovery(self, backup_path=Initial_dir):
+        _unset_key(SSHD_CONFIG, "Ciphers")
+
+
+class SSH_STRONG_MACS(BaseFix):  # 等保 8.1.4.1 e) 强消息认证码
+    def __init__(self):
+        super().__init__()
+        self.id = 350
+        self.path = SSHD_CONFIG
+        self.description = "等保2.0: SSH 禁用弱 MAC 算法(md5/sha1 96位)"
+        self.severity = "medium"
+        self.suggestion = "MACs 仅保留 hmac-sha2-256/hmac-sha2-512 等"
+
+    def check(self):
+        if not _file_exists(SSHD_CONFIG):
+            return False
+        flags = grep_find("^MACs", SSHD_CONFIG)
+        if not flags:
+            return False
+        weak = ("md5", "96", "ripemd")
+        for flag in flags:
+            if not any(w in flag for w in weak):
+                return True
+        return False
+
+    def run(self):
+        _set_kv(SSHD_CONFIG, "MACs",
+                "hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha2-256,hmac-sha2-512")
+
+    def recovery(self, backup_path=Initial_dir):
+        _unset_key(SSHD_CONFIG, "MACs")
+
+
+class SSH_LOGIN_GRACE_TIME(BaseFix):  # 等保 8.1.4.1 c) 登录宽限期
+    def __init__(self):
+        super().__init__()
+        self.id = 351
+        self.path = SSHD_CONFIG
+        self.description = "等保2.0: SSH 登录宽限期不超过60秒"
+        self.severity = "low"
+        self.suggestion = "LoginGraceTime 60, 缩短认证等待窗口防慢速攻击"
+
+    def check(self):
+        if not _file_exists(SSHD_CONFIG):
+            return False
+        flags = grep_find("^LoginGraceTime", SSHD_CONFIG)
+        for flag in flags:
+            parts = flag.split()
+            if len(parts) >= 2 and parts[-1].rstrip('sm').isdigit() and int(parts[-1].rstrip('sm')) <= 60:
+                return True
+        return False
+
+    def run(self):
+        _set_kv(SSHD_CONFIG, "LoginGraceTime", "60")
+
+    def recovery(self, backup_path=Initial_dir):
+        _unset_key(SSHD_CONFIG, "LoginGraceTime")
+
+
+class SSH_MAX_AUTH_TRIES(BaseFix):  # 等保 8.1.4.1 c) 认证尝试次数
+    def __init__(self):
+        super().__init__()
+        self.id = 352
+        self.path = SSHD_CONFIG
+        self.description = "等保2.0: SSH 单次连接最大认证尝试不超过4次"
+        self.severity = "medium"
+        self.suggestion = "MaxAuthTries 4, 限制单连接暴力尝试"
+
+    def check(self):
+        if not _file_exists(SSHD_CONFIG):
+            return False
+        flags = grep_find("^MaxAuthTries", SSHD_CONFIG)
+        for flag in flags:
+            parts = flag.split()
+            if len(parts) >= 2 and parts[-1].isdigit() and int(parts[-1]) <= 4:
+                return True
+        return False
+
+    def run(self):
+        _set_kv(SSHD_CONFIG, "MaxAuthTries", "4")
+
+    def recovery(self, backup_path=Initial_dir):
+        _unset_key(SSHD_CONFIG, "MaxAuthTries")
+
+
+class SSH_BANNER(BaseFix):  # 等保 8.1.4.1 登录警示
+    def __init__(self):
+        super().__init__()
+        self.id = 353
+        self.path = SSHD_CONFIG
+        self.description = "等保2.0: SSH 登录前显示法律警示横幅"
+        self.severity = "low"
+        self.suggestion = "Banner /etc/issue.net, 登录前告知授权使用与审计"
+
+    def check(self):
+        if not _file_exists(SSHD_CONFIG):
+            return False
+        return bool(grep_find("^Banner", SSHD_CONFIG))
+
+    def run(self):
+        banner_file = "/etc/issue.net"
+        if not _file_exists(banner_file):
+            with open(banner_file, "w", encoding="utf-8") as f:
+                f.write("Authorized access only. All activities may be monitored and reported.\n")
+        _set_kv(SSHD_CONFIG, "Banner", banner_file)
+
+    def recovery(self, backup_path=Initial_dir):
+        _unset_key(SSHD_CONFIG, "Banner")
+
+
+class SSH_PERMIT_EMPTY_PASSWORDS(BaseFix):  # 等保 8.1.4.1 a) 禁空口令登录
+    def __init__(self):
+        super().__init__()
+        self.id = 354
+        self.path = SSHD_CONFIG
+        self.description = "等保2.0: SSH 禁止空口令账户登录"
+        self.severity = "high"
+        self.suggestion = "PermitEmptyPasswords no, 空口令账户不允许 SSH 登录"
+
+    def check(self):
+        if not _file_exists(SSHD_CONFIG):
+            return False
+        return bool(grep_find("^PermitEmptyPasswords no", SSHD_CONFIG))
+
+    def run(self):
+        _set_kv(SSHD_CONFIG, "PermitEmptyPasswords", "no")
+
+    def recovery(self, backup_path=Initial_dir):
+        _unset_key(SSHD_CONFIG, "PermitEmptyPasswords")
+
+
+class SESSION_TIMEOUT(BaseFix):  # 等保 8.1.4.1 会话超时
+    def __init__(self):
+        super().__init__()
+        self.id = 355
+        self.path = PROFILE
+        self.description = "等保2.0: 交互式会话空闲超时自动退出(300秒)"
+        self.severity = "medium"
+        self.suggestion = "export TMOUT=300 readonly, 空闲会话自动断开"
+
+    def check(self):
+        if not _file_exists(PROFILE):
+            return False
+        flags = grep_find("TMOUT", PROFILE)
+        for flag in flags:
+            if "=" in flag:
+                val = flag.split("=")[-1].strip().strip(";").split()[0].rstrip(";")
+                if val.isdigit() and 0 < int(val) <= 300:
+                    return True
+        return False
+
+    def run(self):
+        _pam_append(PROFILE, "TMOUT=300; readonly TMOUT; export TMOUT")
+
+    def recovery(self, backup_path=Initial_dir):
+        _pam_remove(PROFILE, "TMOUT")
+
+
+class DEFAULT_UMASK_027(BaseFix):  # 等保 8.1.4.3 默认权限
+    def __init__(self):
+        super().__init__()
+        self.id = 356
+        self.path = PROFILE
+        self.description = "等保2.0: 默认文件权限掩码027(其他用户无权限)"
+        self.severity = "medium"
+        self.suggestion = "umask 027, 新建文件默认其他用户无任何权限"
+
+    def check(self):
+        if not _file_exists(PROFILE):
+            return False
+        flags = grep_find("umask", PROFILE)
+        for flag in flags:
+            if "027" in flag or "077" in flag:
+                return True
+        return False
+
+    def run(self):
+        _pam_append(PROFILE, "umask 027")
+
+    def recovery(self, backup_path=Initial_dir):
+        _pam_remove(PROFILE, "umask 027")
+
+
+class SUDO_USE_PTY(BaseFix):  # 等保 8.1.4.4 sudo 审计强化
+    def __init__(self):
+        super().__init__()
+        self.id = 357
+        self.path = "/etc/sudoers"
+        self.description = "等保2.0: sudo 强制使用伪终端并记录输入输出"
+        self.severity = "low"
+        self.suggestion = "Defaults use_pty log_input log_output, sudo 操作可回放审计"
+
+    def check(self):
+        if not _file_exists("/etc/sudoers"):
+            return False
+        return bool(grep_find("use_pty", "/etc/sudoers"))
+
+    def run(self):
+        sudoers = "/etc/sudoers"
+        if _file_exists(sudoers):
+            _pam_append(sudoers, "Defaults use_pty")
+            _pam_append(sudoers, "Defaults log_input,log_output")
+            _pam_append(sudoers, "Defaults iolog_dir=/var/log/sudo-io")
+
+    def recovery(self, backup_path=Initial_dir):
+        sudoers = "/etc/sudoers"
+        if _file_exists(sudoers):
+            _pam_remove(sudoers, "use_pty")
+            _pam_remove(sudoers, "log_input")
+            _pam_remove(sudoers, "iolog_dir")
+
+
+class DISABLE_SYSTEM_ACCOUNTS_LOGIN(BaseFix):  # 等保 8.1.4.1 a) 系统账户禁登录
+    def __init__(self):
+        super().__init__()
+        self.id = 358
+        self.path = "/etc/passwd"
+        self.description = "等保2.0: 系统服务账户禁止登录(shell 设为 nologin)"
+        self.severity = "high"
+        self.suggestion = "bin/daemon/adm/lp 等系统账户 shell 设为 /sbin/nologin"
+
+    _SYS_ACCOUNTS = ("bin", "daemon", "adm", "lp", "sync", "shutdown",
+                     "halt", "mail", "operator", "games", "ftp", "nobody")
+
+    def check(self):
+        if not _file_exists("/etc/passwd"):
+            return False
+        try:
+            with open("/etc/passwd", encoding="utf-8") as f:
+                for line in f:
+                    parts = line.strip().split(":")
+                    if len(parts) >= 7 and parts[0] in self._SYS_ACCOUNTS:
+                        shell = parts[6]
+                        if "nologin" not in shell and "false" not in shell:
+                            return False
+            return True
+        except (IOError, OSError):
+            return False
+
+    def run(self):
+        nologin = "/sbin/nologin"
+        if not _file_exists(nologin):
+            nologin = "/usr/sbin/nologin"
+        for acct in self._SYS_ACCOUNTS:
+            run_shell("usermod -s %s %s >/dev/null 2>&1" % (nologin, acct), False)
+
+    def recovery(self, backup_path=Initial_dir):
+        # 恢复为系统默认 shell(保守恢复为 /bin/sh, 实际环境按需调整)
+        for acct in self._SYS_ACCOUNTS:
+            run_shell("usermod -s /bin/sh %s >/dev/null 2>&1" % acct, False)
+
+
+class RESTRICT_SU_WHEEL(BaseFix):  # 等保 8.1.4.1 限制 su 提权
+    def __init__(self):
+        super().__init__()
+        self.id = 359
+        self.path = "/etc/pam.d/su"
+        self.description = "等保2.0: 仅 wheel 组成员可使用 su 提权"
+        self.severity = "medium"
+        self.suggestion = "pam_wheel.so use_uid, 非 wheel 组禁止 su"
+
+    def check(self):
+        su_pam = "/etc/pam.d/su"
+        if not _file_exists(su_pam):
+            return False
+        flags = grep_find("pam_wheel", su_pam)
+        for flag in flags:
+            if not flag.strip().startswith("#"):
+                return True
+        return False
+
+    def run(self):
+        su_pam = "/etc/pam.d/su"
+        if _file_exists(su_pam):
+            # 取消注释或追加 pam_wheel 行
+            flags = grep_find("pam_wheel", su_pam)
+            if flags:
+                for flag in flags:
+                    if flag.strip().startswith("#"):
+                        sed_replace(flag, flag.lstrip("#").strip(), su_pam)
+            else:
+                append_line("auth required pam_wheel.so use_uid", su_pam)
+
+    def recovery(self, backup_path=Initial_dir):
+        su_pam = "/etc/pam.d/su"
+        if _file_exists(su_pam):
+            flags = grep_find("pam_wheel", su_pam)
+            for flag in flags:
+                if not flag.strip().startswith("#"):
+                    sed_replace(flag, "# " + flag, su_pam)
