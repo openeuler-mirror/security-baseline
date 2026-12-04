@@ -781,6 +781,36 @@ def api_verify_rollback(request):
     })
 
 
+@route("GET", "/api/audit")
+def api_audit(request):
+    """操作审计日志(与 CLI --mode audit 配套)。
+
+    查询参数 ?limit=N&action=<动作>&item_id=<编号>: limit 缺省 100 最大 1000,
+    action/item_id 为可选过滤条件。返回 {entries, total, log_size}。
+    """
+    try:
+        import audit_log
+        limit = 100
+        action = None
+        item_id = None
+        if hasattr(request, "query_get"):
+            raw = request.query_get("limit")
+            if raw and str(raw).isdigit():
+                limit = min(int(raw), 1000)
+            action = request.query_get("action")
+            raw_id = request.query_get("item_id")
+            if raw_id and str(raw_id).isdigit():
+                item_id = int(raw_id)
+        entries = audit_log.read_log(limit=limit, action=action, item_id=item_id)
+        return _json({
+            "entries": entries,
+            "total": len(entries),
+            "log_size": audit_log.log_size(),
+        })
+    except Exception as e:
+        return _error("读取审计日志失败: %s" % e, 500)
+
+
 @route("GET", "/api/daemon-log")
 def api_daemon_log(request):
     """daemon 模式修改日志(与 CLI --mode daemon-log 配套)。
