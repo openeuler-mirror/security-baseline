@@ -109,8 +109,11 @@ def _run_daemon_once(items, should_skip):
     拆出来是为了让 while 循环只负责调度(间隔/退出), 便于后续
     加信号处理/单轮超时/指标采集。
     每项自动加固结果写入 daemon 修改日志(daemon_log)。
+    程序运行日志(异常/关键节点)走统一 logging(log_setup)。
     """
     import daemon_log
+    from log_setup import get_logger
+    logger = get_logger()
     print("开启系统加固守护模式")
     print_line()
     checked = 0
@@ -133,10 +136,14 @@ def _run_daemon_once(items, should_skip):
                 items[key][0].run()
                 fixed += 1
                 daemon_log.log_fix(key, items[key][0].description, "success")
+                logger.info("daemon 自动加固成功: 编号 %d %s", key, items[key][0].description)
                 print("加固完成。")
             except Exception as e:
                 failed += 1
                 daemon_log.log_fix(key, items[key][0].description, "failed", str(e))
+                # DEBUG 级带堆栈写文件, 终端只打简洁错误
+                logger.error("daemon 加固失败: 编号 %d: %s", key, e)
+                logger.debug("daemon 加固失败堆栈", exc_info=True)
                 cprint("加固失败: %s" % e, "red")
         # 每项检测/加固间隔 5s, 避免瞬时集中改动系统配置
         time.sleep(5)
@@ -144,6 +151,10 @@ def _run_daemon_once(items, should_skip):
     # 写状态文件供外部(监控/脚本)查询最近一轮结果
     maintained = [k for k in items.keys() if not should_skip(k)]
     daemon_log.write_state(checked, fixed, failed, maintained)
+    logger.info(
+        "daemon 巡检完成: 检测 %d, 加固 %d, 失败 %d, 维护 %d 项",
+        checked, fixed, failed, len(maintained),
+    )
     print_line()
     print("本轮巡检完成: 检测 %d 项, 自动加固 %d 项, 失败 %d 项" % (checked, fixed, failed))
     print("详细日志: --mode daemon-log 或 %s" % daemon_log.LOG_FILE)
@@ -956,6 +967,20 @@ if __name__ == "__main__":
 
     config = parser.parse_args()
     fixed_items = catch_items()
-    run(fixed_items, config)
+
+    # 全局异常兜底: 未捕获异常写统一日志(带堆栈)再以非零码退出,
+    # 避免用户只看到 traceback 而日志文件里没有记录
+    from log_setup import get_logger
+    logger = get_logger()
+    try:
+        run(fixed_items, config)
+    except SystemExit:
+        raise  # 正常退出码语义, 不拦截
+    except KeyboardInterrupt:
+        raise
+    except Exception as e:
+        logger.error("未捕获异常: %s: %s", type(e).__name__, e)
+        logger.debug("未捕获异常堆栈", exc_info=True)
+        raise
 
     # if config.mode=='fix':
