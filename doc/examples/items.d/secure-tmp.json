@@ -1,0 +1,17 @@
+{
+  "name": "secure_tmp",
+  "id": 102,
+  "description": "/tmp 目录挂载选项加固(声明式示例)",
+  "severity": "medium",
+  "suggestion": "/tmp 挂载加 noexec/nosuid/nodev, 防止在临时目录执行恶意程序",
+  "path": "/etc/fstab",
+  "actions": [
+    {"type": "append_line", "line": "tmpfs /tmp tmpfs defaults,noexec,nosuid,nodev 0 0"}
+  ],
+  "checks": [
+    {"type": "line_contains", "pattern": "^tmpfs.*/tmp", "text": "noexec"}
+  ],
+  "recover": [
+    {"type": "remove_keyword_lines", "keyword": "tmpfs /tmp tmpfs", "confirm": true}
+  ]
+}

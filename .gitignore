@@ -23,4 +23,7 @@ venv/
 *.cvrf
 *.bat
 *.json
+# 声明式模板示例与配置模板是需要跟踪的合法 JSON, 放行
+!doc/examples/**/*.json
+!**/items.d/*.json
 *.sqlite
