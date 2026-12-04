@@ -595,6 +595,7 @@ def run(items, config):
                 items, to_fix,
                 max_workers=getattr(config, "parallel_workers", 4),
                 progress_callback=_on_item_done,
+                item_timeout=getattr(config, "item_timeout", 0),
             )
             # 收集结果到 done_ids/failed_items, 供后续报告/通知使用
             done_ids = pf_result.done_ids

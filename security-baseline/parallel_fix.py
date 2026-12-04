@@ -107,7 +107,7 @@ def _topo_layers(item_ids, deps):
 
 
 def parallel_fix(items, to_fix, max_workers=4, dangerous_ids=None,
-                 progress_callback=None):
+                 progress_callback=None, item_timeout=0):
     """并行执行加固。
 
     参数:
@@ -116,6 +116,8 @@ def parallel_fix(items, to_fix, max_workers=4, dangerous_ids=None,
       max_workers        层内并行线程数(默认 4)
       dangerous_ids      危险项 ID 集合(强制串行且放最后), 默认 {22, 23}
       progress_callback  每项完成后的回调(id, success, elapsed, error)
+      item_timeout       单项执行超时秒数, 0 表示不限制(默认);
+                         超时项标记为失败, 防止卡死拖住线程池
 
     返回:
       ParallelFixResult: 执行结果(成功/失败/耗时)
@@ -149,14 +151,14 @@ def parallel_fix(items, to_fix, max_workers=4, dangerous_ids=None,
             # 单项直接串行(不开线程池, 减少开销)
             fid = layer[0]
             progress.items_status[fid] = {"status": "running", "elapsed": 0}
-            _run_one(items, fid, result, progress_callback, progress)
+            _run_one(items, fid, result, progress_callback, progress, item_timeout)
         else:
             # 层内并行
             for fid in layer:
                 progress.items_status[fid] = {"status": "running", "elapsed": 0}
             with ThreadPoolExecutor(max_workers=min(max_workers, len(layer))) as pool:
                 futures = {
-                    pool.submit(_timed_run, items, fid): fid
+                    pool.submit(_timed_run, items, fid, item_timeout): fid
                     for fid in layer
                 }
                 for future in as_completed(futures):
@@ -184,15 +186,35 @@ def parallel_fix(items, to_fix, max_workers=4, dangerous_ids=None,
     for fid in danger_fix:
         result.skipped.append(fid)
         progress.items_status[fid] = {"status": "running", "elapsed": 0}
-        _run_one(items, fid, result, progress_callback, progress)
+        _run_one(items, fid, result, progress_callback, progress, item_timeout)
 
     progress.finished_at = time.strftime("%Y-%m-%d %H:%M:%S")
     return result
 
 
-def _timed_run(items, fid):
-    """执行单个加固项并计时, 返回 (elapsed, error)。"""
+def _timed_run(items, fid, item_timeout=0):
+    """执行单个加固项并计时, 返回 (elapsed, error)。
+
+    item_timeout > 0 时用 ThreadPoolExecutor + future.result(timeout)
+    实现超时(不依赖 signal, 子线程安全), 超时项标记为失败;
+    超时后 pool.shutdown(wait=False) 不等卡住的 future 完成,
+    防止 with 块的 __exit__ 等待 future 导致超时保护失效。
+    """
     start = time.time()
+    if item_timeout > 0:
+        from concurrent.futures import ThreadPoolExecutor as _TPE, TimeoutError as _TE
+        pool = _TPE(max_workers=1)
+        try:
+            future = pool.submit(items[fid][0].run)
+            future.result(timeout=item_timeout)
+            pool.shutdown(wait=False)
+            return time.time() - start, None
+        except _TE:
+            pool.shutdown(wait=False)
+            return time.time() - start, "执行超时(%ds)" % item_timeout
+        except Exception as e:
+            pool.shutdown(wait=False)
+            return time.time() - start, str(e)
     try:
         items[fid][0].run()
         return time.time() - start, None
@@ -200,9 +222,9 @@ def _timed_run(items, fid):
         return time.time() - start, str(e)
 
 
-def _run_one(items, fid, result, progress_callback, progress=None):
+def _run_one(items, fid, result, progress_callback, progress=None, item_timeout=0):
     """串行执行单个加固项并收集结果。"""
-    elapsed, error = _timed_run(items, fid)
+    elapsed, error = _timed_run(items, fid, item_timeout)
     if error is None:
         result.done.append((fid, elapsed))
         if progress is not None:
