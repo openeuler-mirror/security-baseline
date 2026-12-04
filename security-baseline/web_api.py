@@ -447,6 +447,118 @@ def api_logs(request):
         return _error("查询日志失败: %s" % e, 500)
 
 
+@route("GET", "/api/sandbox")
+def api_sandbox_list(request):
+    """列出活跃隔离环境。"""
+    try:
+        import web_sandbox
+        return _json({"sandboxes": web_sandbox.list_sandboxes()})
+    except Exception as e:
+        return _error("查询隔离环境失败: %s" % e, 500)
+
+
+@route("POST", "/api/sandbox")
+def api_sandbox_create(request):
+    """创建隔离环境(临时生成, 默认 30 分钟自动销毁)。"""
+    body = request.json() or {}
+    ttl = body.get("ttl", 30 * 60)
+    try:
+        import web_sandbox
+        sandbox_id, root = web_sandbox.create_sandbox(ttl=ttl)
+        return _json({
+            "sandbox_id": sandbox_id,
+            "root": root,
+            "ttl": ttl,
+            "message": "隔离环境已创建, %d 分钟后自动销毁" % (ttl // 60),
+        }, 201)
+    except Exception as e:
+        return _error("创建隔离环境失败: %s" % e, 500)
+
+
+@route("POST", "/api/sandbox/exec")
+def api_sandbox_exec(request):
+    """在隔离环境执行命令。"""
+    body = request.json() or {}
+    sandbox_id = body.get("sandbox_id")
+    command = body.get("command")
+    if not sandbox_id or not command:
+        return _error("需要 sandbox_id 和 command 参数", 400)
+    try:
+        import web_sandbox
+        code, stdout, stderr = web_sandbox.exec_command(
+            sandbox_id, command, timeout=body.get("timeout", 30))
+        return _json({
+            "sandbox_id": sandbox_id,
+            "command": command,
+            "exit_code": code,
+            "stdout": stdout,
+            "stderr": stderr,
+        })
+    except web_sandbox.SandboxError as e:
+        return _error(str(e), 404)
+    except Exception as e:
+        return _error("执行命令失败: %s" % e, 500)
+
+
+@route("GET", "/api/sandbox/file")
+def api_sandbox_read_file(request):
+    """读取隔离环境内文件。"""
+    sandbox_id = request.query_get("sandbox_id")
+    path = request.query_get("path")
+    if not sandbox_id or not path:
+        return _error("需要 sandbox_id 和 path 参数", 400)
+    try:
+        import web_sandbox
+        content = web_sandbox.read_file(sandbox_id, path)
+        return _json({"sandbox_id": sandbox_id, "path": path, "content": content})
+    except web_sandbox.SandboxError as e:
+        return _error(str(e), 404)
+    except Exception as e:
+        return _error("读取文件失败: %s" % e, 500)
+
+
+@route("POST", "/api/sandbox/file")
+def api_sandbox_write_file(request):
+    """写入隔离环境内文件。"""
+    body = request.json() or {}
+    sandbox_id = body.get("sandbox_id")
+    path = body.get("path")
+    content = body.get("content", "")
+    if not sandbox_id or not path:
+        return _error("需要 sandbox_id 和 path 参数", 400)
+    try:
+        import web_sandbox
+        abs_path = web_sandbox.write_file(sandbox_id, path, content)
+        return _json({
+            "sandbox_id": sandbox_id,
+            "path": path,
+            "message": "文件已写入 %s" % abs_path,
+        })
+    except web_sandbox.SandboxError as e:
+        return _error(str(e), 404)
+    except Exception as e:
+        return _error("写入文件失败: %s" % e, 500)
+
+
+@route("DELETE", "/api/sandbox")
+def api_sandbox_destroy(request):
+    """销毁隔离环境。"""
+    sandbox_id = request.query_get("sandbox_id")
+    if not sandbox_id:
+        body = request.json() or {}
+        sandbox_id = body.get("sandbox_id")
+    if not sandbox_id:
+        return _error("需要 sandbox_id 参数", 400)
+    try:
+        import web_sandbox
+        destroyed = web_sandbox.destroy_sandbox(sandbox_id)
+        if destroyed:
+            return _json({"message": "隔离环境 %s 已销毁" % sandbox_id})
+        return _error("隔离环境 '%s' 不存在" % sandbox_id, 404)
+    except Exception as e:
+        return _error("销毁隔离环境失败: %s" % e, 500)
+
+
 @route("GET", "/api/schedule")
 def api_schedule_list(request):
     """定时任务列表。"""
