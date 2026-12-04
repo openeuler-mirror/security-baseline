@@ -447,6 +447,7 @@ def run(items, config):
           1. 危险项护栏拦截
           2. --opt 显式指定范围之外的项
           3. --severity 指定时, 危害等级不匹配的项
+          4. 分组过滤: 默认只执行 default 分组, --group 指定其他分组
         """
         if key in blocked_ids:
             return True
@@ -456,7 +457,21 @@ def run(items, config):
             item_sev = getattr(items[key][0], "severity", "medium")
             if item_sev != sev_filter:
                 return True
+        # 分组过滤: 默认只执行 default 分组; --group 指定时按目标分组
+        # (分组过滤在 --opt 之前, --opt 显式指定时优先级更高)
         if fix_things == []:
+            group_name = getattr(config, "group", "default")
+            if group_name != "default":
+                try:
+                    import groups as _groups
+                    group_ids = _groups.group_items(group_name)
+                    if group_ids is None:
+                        cprint("错误: 分组 '%s' 不存在, 用 --mode groups 查看可用分组" % group_name, "red")
+                        sys.exit(2)
+                    if key not in group_ids:
+                        return True
+                except ImportError:
+                    pass
             return False
         return key not in fix_things
 
@@ -1575,6 +1590,30 @@ def run(items, config):
             print("卸载: --mode item-uninstall --name <名>")
             print("修改: --mode item-modify --name <名> --file <新文件>")
         print_line()
+    elif mode == "groups":
+        # 列出加固分组(内置+自定义)
+        import groups as _groups
+        from base_function import render_table
+        groups_list = _groups.list_groups()
+        print("加固分组列表 (共 %d 个)" % len(groups_list))
+        print_line()
+        if not groups_list:
+            print("暂无分组定义。")
+        else:
+            rows = []
+            for name, desc, count, ids, parent in groups_list:
+                rows.append([
+                    name,
+                    desc[:32],
+                    count,
+                    parent or "-",
+                    ",".join(str(i) for i in ids[:8]) + ("..." if len(ids) > 8 else ""),
+                ])
+            print(render_table(["分组名", "描述", "项数", "父分组", "加固项(前8)"], rows))
+            print()
+            print("按分组执行: --mode fix --group <分组名>")
+            print("默认(不加 --group)只执行 default 分组(现有全部内置加固项)")
+        print_line()
     elif mode == "item-templates":
         # 列出声明式加固项模板(items.d)及其加载/校验状态
         from item_template import load_templates, TEMPLATE_DIRS
@@ -1869,7 +1908,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/web/schedule/fix-state/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/web/groups/schedule/fix-state/show"
             % mode,
             "red",
         )
@@ -1885,7 +1924,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "schedule", "fix-state", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "groups", "schedule", "fix-state", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
@@ -2051,6 +2090,13 @@ if __name__ == "__main__":
         action="store_false",
         help="daemon 模式禁用自动开启 Web 监控面板(默认开启)",
         default=None,
+    )
+    parser.add_argument(
+        "--group",
+        dest="group",
+        type=str,
+        help="按加固分组执行, 默认 default(现有全部内置加固项); 用 --mode groups 查看可用分组",
+        default="default",
     )
     parser.add_argument(
         "--check-deps",
