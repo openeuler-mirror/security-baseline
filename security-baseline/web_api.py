@@ -673,6 +673,36 @@ def api_templates(request):
         return _error("获取模板列表失败: %s" % e, 500)
 
 
+@route("POST", "/api/import-items")
+def api_import_items(request):
+    """批量导入声明式模板到 items.d(与 CLI import-items 配套)。
+
+    请求体 {"src_dir": "/path/to/templates"}: src_dir 必填。
+    返回 {imported, skipped, errors, dest_dir}; 目录不存在/无合法模板返回 400。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    src_dir = body.get("src_dir")
+    if not src_dir:
+        return _error("缺少必填参数 src_dir(模板源目录)")
+    try:
+        from main import import_items_from_dir
+        imported, skipped, errors, dest_dir = import_items_from_dir(src_dir)
+        if dest_dir is None:
+            return _error(errors[0] if errors else "导入失败", 400)
+        return _json({
+            "imported": imported,
+            "skipped": skipped,
+            "errors": errors,
+            "dest_dir": dest_dir,
+            "message": "用 GET /api/templates 查看, 用 POST /api/check|fix 执行",
+        })
+    except (OSError, IOError) as e:
+        return _error("导入失败(items.d 不可写): %s" % e, 500)
+
+
 @route("POST", "/api/export-items")
 def api_export_items(request):
     """批量导出内置加固项为声明式 JSON 模板(与 CLI export-items 配套)。
