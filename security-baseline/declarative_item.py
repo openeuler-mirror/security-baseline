@@ -82,6 +82,79 @@ class DeclarativeFix(BaseFix):
         """返回最近一次 check() 的未通过检测明细。"""
         return self._check_failures
 
+    def change_plan(self):
+        """从操作原语自动生成修改计划(网页展示'会修改哪些配置')。
+
+        把每个 action 原语翻译成人类可读的修改计划:
+        修改哪个文件、做什么动作、具体内容是什么。
+        """
+        plans = []
+        for action in self._actions:
+            t = action.get("type")
+            if t == "set_line":
+                plans.append({
+                    "file": self.path,
+                    "action": "set_line",
+                    "detail": "把匹配 '%s' 的行设为 '%s'(无匹配则追加)" % (
+                        action.get("pattern"), action.get("line")),
+                })
+            elif t == "remove_lines":
+                plans.append({
+                    "file": self.path,
+                    "action": "remove_lines",
+                    "detail": "删除匹配 %s 的行" % (action.get("patterns"),),
+                })
+            elif t == "append_line":
+                plans.append({
+                    "file": self.path,
+                    "action": "append_line",
+                    "detail": "追加行 '%s'" % (action.get("line"),),
+                })
+            elif t == "remove_keyword_lines":
+                plans.append({
+                    "file": self.path,
+                    "action": "remove_keyword_lines",
+                    "detail": "删除包含关键字 '%s' 的行" % (action.get("keyword"),),
+                })
+            elif t == "shell":
+                plans.append({
+                    "file": self.path,
+                    "action": "shell",
+                    "detail": "执行命令: %s" % (action.get("command"),),
+                })
+            elif t == "chmod":
+                plans.append({
+                    "file": self.path,
+                    "action": "chmod",
+                    "detail": "权限设为 %s" % (action.get("mode"),),
+                })
+            elif t == "chown":
+                plans.append({
+                    "file": self.path,
+                    "action": "chown",
+                    "detail": "属主设为 %s" % (action.get("owner"),),
+                })
+            elif t == "comment_out":
+                plans.append({
+                    "file": self.path,
+                    "action": "comment_out",
+                    "detail": "注释掉匹配 '%s' 的行" % (action.get("pattern"),),
+                })
+            elif t == "replace_line":
+                plans.append({
+                    "file": self.path,
+                    "action": "replace_line",
+                    "detail": "把包含 '%s' 的行替换为 '%s'" % (
+                        action.get("keyword"), action.get("line")),
+                })
+            else:
+                plans.append({
+                    "file": self.path,
+                    "action": t or "unknown",
+                    "detail": "未知操作: %s" % (action,),
+                })
+        return plans
+
 
 def build_declarative_items(templates):
     """把校验通过的模板列表实例化为加固项字典。

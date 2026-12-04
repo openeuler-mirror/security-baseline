@@ -112,6 +112,14 @@ def api_item_detail(request):
     item = items[fid][0]
     # 当前状态(带超时保护)
     satisfied = _safe_check(item)
+    # 修改计划(将修改哪些配置、具体怎么改)
+    change_plan = []
+    try:
+        fn = getattr(item, "change_plan", None)
+        if callable(fn):
+            change_plan = fn()
+    except Exception:
+        pass
     return _json({
         "id": fid,
         "name": items[fid][1],
@@ -121,6 +129,7 @@ def api_item_detail(request):
         "path": item.path or "(动态)",
         "satisfied": satisfied,
         "current_config": _safe_current_config(item),
+        "change_plan": change_plan,
     })
 
 
@@ -201,7 +210,11 @@ def api_status(request):
 @route("POST", "/api/fix")
 def api_fix(request):
     """执行加固(自动创建快照), 返回执行结果; 支持 parallel=true 并行执行,
-    支持 group=<分组名> 按分组加固(如 ssh/nginx/mysql/redis/postgresql)。"""
+    支持 group=<分组名> 按分组加固(如 ssh/nginx/mysql/redis/postgresql)。
+
+    加固完成返回 snapshot_id, 前端可展示还原命令:
+      security-baseline --mode restore --snapshot <snapshot_id>
+    """
     items = _get_items()
     body = request.json() or {}
     # 按分组解析目标项: group 参数优先于 ids

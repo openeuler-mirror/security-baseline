@@ -294,7 +294,7 @@ function loadItems() {
 
 function renderItems(items) {
   let html = '<table><thead><tr><th><input type="checkbox" id="selectAll" onchange="toggleAll(this)"></th>' +
-    '<th>编号</th><th>加固项</th><th>危害</th><th>类型</th><th>操作</th></tr></thead><tbody>';
+    '<th>编号</th><th>加固项</th><th>危害</th><th>类型</th><th>详情</th><th>操作</th></tr></thead><tbody>';
   items.forEach(it => {
     html += '<tr>' +
       '<td><input type="checkbox" class="item-check" data-id="' + it.id + '"></td>' +
@@ -302,7 +302,8 @@ function renderItems(items) {
       '<td>' + it.description + '</td>' +
       '<td><span class="badge ' + it.severity + '">' + it.severity + '</span></td>' +
       '<td>' + (it.type === 'declarative' ? '声明式' : '内置') + '</td>' +
-        '<td><button class="btn btn-success btn-sm" onclick="fixItem('' + it.id + '')">加固</button> ' +
+        '<td><button class="btn btn-primary btn-sm" onclick="viewItemPlan('' + it.id + '')">详情</button></td>' +
+        '<td><button class="btn btn-success btn-sm" onclick="confirmFixItem('' + it.id + '')">加固</button> ' +
         '<button class="btn btn-warning btn-sm" onclick="recoverItem('' + it.id + '')">恢复</button></td>' +
       '</tr>';
   });
@@ -376,6 +377,84 @@ function fixItem(id) {
   });
 }
 
+// 查看加固项修改计划(会修改哪些配置、具体怎么改)
+function viewItemPlan(id) {
+  api('/api/items/' + id).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    let html = '<h3>[' + d.id + '] ' + d.description + '</h3>' +
+      '<p><b>危害等级:</b> <span class="badge ' + d.severity + '">' + d.severity + '</span> ' +
+      '<b>当前状态:</b> <span class="badge ' + (d.satisfied ? 'ok' : 'fail') + '">' + (d.satisfied ? '满足' : '未通过') + '</span></p>' +
+      '<p><b>加固建议:</b> ' + (d.suggestion || '-') + '</p>' +
+      '<p><b>当前配置:</b> <code>' + (d.current_config || '-') + '</code></p>' +
+      '<h4>将修改的配置(' + d.change_plan.length + ' 项):</h4><ul>';
+    if (d.change_plan.length === 0) html += '<li style="color:#95a5a6">(无配置文件修改, 仅命令操作)</li>';
+    d.change_plan.forEach(p => {
+      html += '<li><code>' + p.file + '</code> <span class="badge medium">' + p.action + '</span><br>' +
+        '<small style="color:#7f8c8d">' + p.detail + '</small></li>';
+    });
+    html += '</ul>';
+    showModal('加固项修改计划', html);
+  });
+}
+
+// 加固前预览确认(展示修改计划后确认执行)
+function confirmFixItem(id) {
+  api('/api/items/' + id).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    let html = '<h3>确认加固 [' + d.id + '] ' + d.description + '?</h3>' +
+      '<p><b>危害等级:</b> <span class="badge ' + d.severity + '">' + d.severity + '</span></p>' +
+      '<h4>将修改的配置(' + d.change_plan.length + ' 项):</h4><ul style="max-height:300px;overflow:auto">';
+    if (d.change_plan.length === 0) html += '<li style="color:#95a5a6">(无配置文件修改, 仅命令操作)</li>';
+    d.change_plan.forEach(p => {
+      html += '<li><code>' + p.file + '</code> <span class="badge medium">' + p.action + '</span><br>' +
+        '<small style="color:#7f8c8d">' + p.detail + '</small></li>';
+    });
+    html += '</ul>' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:15px">' +
+      '<button class="btn" onclick="hideModal()">取消</button>' +
+      '<button class="btn btn-success" onclick="doFixItem('' + id + '')">确认加固</button></div>';
+    showModal('加固确认', html);
+  });
+}
+
+// 直接加固(不预览, 用于批量或已确认场景)
+function fixItem(id) {
+  doFixItem(id);
+}
+
+// 实际执行加固并展示还原命令
+function doFixItem(id) {
+  hideModal();
+  showToast('正在加固编号 ' + id + '...', 'info');
+  api('/api/fix', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ids: [parseInt(id)]})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    let msg = '加固完成: ' + d.done + ' 成功';
+    if (d.snapshot_id) {
+      msg += ', 快照: ' + d.snapshot_id;
+      // 展示还原命令弹窗
+      showRestoreCommand(d.snapshot_id, id);
+    } else {
+      showToast(msg, 'success');
+    }
+    runCheck();
+  });
+}
+
+// 展示还原命令(加固完成后提供一键还原到上一次加固状态的命令)
+function showRestoreCommand(snapshotId, itemId) {
+  let html = '<h3>加固完成, 还原命令</h3>' +
+    '<p>本次加固已创建快照 <b>' + snapshotId + '</b>, 可用以下命令还原到加固前状态:</p>' +
+    '<div style="background:#2c3e50;color:#ecf0f1;padding:15px;border-radius:5px;font-family:monospace;margin:10px 0">' +
+    'security-baseline --mode restore --snapshot ' + snapshotId + '</div>' +
+    '<p style="color:#7f8c8d;font-size:13px">或仅还原本项:</p>' +
+    '<div style="background:#2c3e50;color:#ecf0f1;padding:15px;border-radius:5px;font-family:monospace;margin:10px 0">' +
+    'security-baseline --mode restore-fix --opt ' + itemId + '</div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+    '<button class="btn" onclick="hideModal()">关闭</button>' +
+    '<button class="btn btn-warning" onclick="restoreSnapshot('' + snapshotId + '')">立即还原</button></div>';
+  showModal('加固完成', html);
+}
 function recoverItem(id) {
   if (!confirm('确定恢复编号 ' + id + ' 吗? 将还原到加固前状态。')) return;
   showToast('正在恢复编号 ' + id + '...', 'info');

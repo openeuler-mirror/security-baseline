@@ -92,6 +92,10 @@ def _make_handler():
             # 路由匹配: 先精确匹配, 再前缀匹配(支持 /api/items/100 这类)
             handler = _ROUTES.get((method, path))
             if handler is None:
+                # rstrip 后 /api/items/ 与 /api/items 键相同会覆盖,
+                # 先试 path + "/" 精确匹配(保留带尾部 / 的注册路径)
+                handler = _ROUTES.get((method, path + "/"))
+            if handler is None:
                 handler = _match_prefix(method, path)
             if handler is None:
                 self._send(Response(404, _json_dumps({"error": "Not Found: %s" % path}),
