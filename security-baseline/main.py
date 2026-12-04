@@ -397,6 +397,12 @@ def run(items, config):
                         state_tracker.record_fix(key, snap_id, "success")
                     except Exception:
                         pass  # 状态记录失败不影响加固主流程
+                # 审计日志: 记录每次加固操作
+                try:
+                    import audit_log
+                    audit_log.record("fix", key, "success", snap_id)
+                except Exception:
+                    pass
             except Exception as e:
                 # 失败也记录结果
                 if snap_id is not None:
@@ -405,6 +411,11 @@ def run(items, config):
                         state_tracker.record_fix(key, snap_id, "failed")
                     except Exception:
                         pass
+                try:
+                    import audit_log
+                    audit_log.record("fix", key, "failed", snap_id, str(e))
+                except Exception:
+                    pass
                 # --atomic 事务模式: 任一项失败, 用本轮快照回滚所有已执行项
                 if atomic and snap_id is not None:
                     cprint(
@@ -678,6 +689,30 @@ def run(items, config):
             print(render_table(["编号", "危害", "当前配置", "加固建议"], table_rows))
             print()
             print("满足项 %d 个未列出; 导出完整报告: --mode check --report html" % (len(rows_data) - len(failed_rows)))
+        print_line()
+    elif mode == "audit":
+        # 查看加固操作审计日志
+        import audit_log
+        from base_function import render_table
+        entries = audit_log.read_log(limit=100)
+        print("加固操作审计日志 (最近 %d 条, 文件大小 %d 字节)" % (
+            len(entries), audit_log.log_size()))
+        print_line()
+        if not entries:
+            print("暂无审计记录, 执行 --mode fix/restore 后自动记录。")
+        else:
+            rows = []
+            for e in entries:
+                rows.append([
+                    e["ts"],
+                    e["action"],
+                    e["item_id"] or "全部",
+                    e["operator"],
+                    e["result"],
+                    (e.get("snapshot") or "-")[:18],
+                ])
+            print(render_table(
+                ["时间", "动作", "项", "操作者", "结果", "快照"], rows))
         print_line()
     elif mode == "preview":
         # 加固预览: 展示指定项(fix/声明式)将执行的操作, 不真正修改系统
@@ -1203,7 +1238,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/preview/schedule/fix-state/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/preview/audit/schedule/fix-state/show"
             % mode,
             "red",
         )
@@ -1219,7 +1254,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "preview", "schedule", "fix-state", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "preview", "audit", "schedule", "fix-state", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
