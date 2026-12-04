@@ -521,87 +521,151 @@ def run(items, config):
         done_ids = []
         failed_items = []
         total_fix = len(to_fix)
-        for idx, key in enumerate(to_fix, 1):
-            if dry_run:
-                print(
-                    "[DRY-RUN] 将执行编号",
-                    items[key][0].id,
-                    "加固,内容为",
-                    items[key][0].description,
-                    ", 涉及文件:",
-                    items[key][0].path or "(动态)",
-                )
-                continue
-            # 大批量执行时显示进度(超过 3 项才显示, 避免小批量刷屏)
-            if total_fix > 3:
-                print_progress(idx, total_fix, prefix="加固进度")
-            # sandbox 模式跳过 backup: 修改发生在副本上, 备份真实系统文件语义混乱;
-            # 且副本随时可重新从真实文件生成, 无需备份
-            if sb is None:
-                items[key][0].backup(backup_path=backup_path, force=force, show=True)
-            print(
-                "执行编号",
-                items[key][0].id,
-                "加固,内容为",
-                items[key][0].description,
-            )
-            try:
-                # --item-timeout 单项执行超时保护: 超时抛 TimeoutError,
-                # 防止某个加固项卡死导致整个 fix 流程挂起
-                item_timeout = getattr(config, "item_timeout", 0)
-                if item_timeout > 0:
-                    items[key][0].run_with_timeout(item_timeout, items[key][0].run)
+
+        # --parallel 并行执行: 依赖分组调度, 层内并行层间串行,
+        # 危险项强制串行放最后; 非 dry-run 且非 sandbox 且多于 1 项时启用
+        use_parallel = (
+            getattr(config, "parallel", False)
+            and not dry_run
+            and sb is None
+            and total_fix > 1
+        )
+        if use_parallel:
+            from parallel_fix import parallel_fix
+            from cli_style import badge
+            cprint("并行执行模式(依赖分组调度, 危险项强制串行放最后)", "blue")
+
+            def _on_item_done(fid, success, elapsed, error):
+                if success:
+                    print("  [%3d] %s 完成 (%.1fs)" % (fid, items[fid][0].description, elapsed))
                 else:
-                    items[key][0].run()
-                done_ids.append(key)
-                # 记录加固状态(供恢复加固时知道该恢复什么/恢复到哪)
+                    cprint("  [%3d] %s 失败: %s" % (fid, items[fid][0].description, error), "red")
+
+            pf_result = parallel_fix(
+                items, to_fix,
+                max_workers=getattr(config, "parallel_workers", 4),
+                progress_callback=_on_item_done,
+            )
+            # 收集结果到 done_ids/failed_items, 供后续报告/通知使用
+            done_ids = pf_result.done_ids
+            failed_items = pf_result.failed_ids
+            # 状态/审计记录(并行模式下批量记录)
+            for fid, _elapsed in pf_result.done:
                 if snap_id is not None:
                     try:
                         import state_tracker
-                        state_tracker.record_fix(key, snap_id, "success")
-                    except Exception:
-                        pass  # 状态记录失败不影响加固主流程
-                # 审计日志: 记录每次加固操作
-                try:
-                    import audit_log
-                    audit_log.record("fix", key, "success", snap_id)
-                except Exception:
-                    pass
-            except Exception as e:
-                failed_items.append(key)
-                # 失败也记录结果
-                if snap_id is not None:
-                    try:
-                        import state_tracker
-                        state_tracker.record_fix(key, snap_id, "failed")
+                        state_tracker.record_fix(fid, snap_id, "success")
                     except Exception:
                         pass
                 try:
                     import audit_log
-                    audit_log.record("fix", key, "failed", snap_id, str(e))
+                    audit_log.record("fix", fid, "success", snap_id)
                 except Exception:
                     pass
-                # --atomic 事务模式: 任一项失败, 用本轮快照回滚所有已执行项
-                if atomic and snap_id is not None:
-                    cprint(
-                        "编号 %d 加固失败: %s" % (key, e),
-                        "red",
-                    )
-                    cprint(
-                        "--atomic 已启用, 正在用快照 %s 回滚已执行的 %d 个加固项..."
-                        % (snap_id, len(done_ids)),
-                        "yellow",
-                    )
-                    from snapshot import restore_snapshot
-                    restored, skipped, _ = restore_snapshot(snap_id)
-                    cprint(
-                        "回滚完成: 还原 %d 个文件, 跳过 %d 个; 系统已恢复到加固前状态"
-                        % (restored, skipped),
-                        "yellow",
-                    )
-                    sys.exit(3)
-                raise
+            for fid, error, _elapsed in pf_result.failed:
+                if snap_id is not None:
+                    try:
+                        import state_tracker
+                        state_tracker.record_fix(fid, snap_id, "failed")
+                    except Exception:
+                        pass
+                try:
+                    import audit_log
+                    audit_log.record("fix", fid, "failed", snap_id, error)
+                except Exception:
+                    pass
             print_line()
+            print("并行执行完成: 成功 %d 项, 失败 %d 项" % (len(done_ids), len(failed_items)))
+            # atomic 模式下有失败则回滚
+            if atomic and failed_items and snap_id is not None:
+                cprint("--atomic 已启用, 正在用快照 %s 回滚已执行的 %d 个加固项..." % (snap_id, len(done_ids)), "yellow")
+                from snapshot import restore_snapshot
+                restored, skipped, _ = restore_snapshot(snap_id)
+                cprint("回滚完成: 还原 %d 个文件, 跳过 %d 个; 系统已恢复到加固前状态" % (restored, skipped), "yellow")
+                sys.exit(3)
+        else:
+            for idx, key in enumerate(to_fix, 1):
+                if dry_run:
+                    print(
+                        "[DRY-RUN] 将执行编号",
+                        items[key][0].id,
+                        "加固,内容为",
+                        items[key][0].description,
+                        ", 涉及文件:",
+                        items[key][0].path or "(动态)",
+                    )
+                    continue
+                # 大批量执行时显示进度(超过 3 项才显示, 避免小批量刷屏)
+                if total_fix > 3:
+                    print_progress(idx, total_fix, prefix="加固进度")
+                # sandbox 模式跳过 backup: 修改发生在副本上, 备份真实系统文件语义混乱;
+                # 且副本随时可重新从真实文件生成, 无需备份
+                if sb is None:
+                    items[key][0].backup(backup_path=backup_path, force=force, show=True)
+                print(
+                    "执行编号",
+                    items[key][0].id,
+                    "加固,内容为",
+                    items[key][0].description,
+                )
+                try:
+                    # --item-timeout 单项执行超时保护: 超时抛 TimeoutError,
+                    # 防止某个加固项卡死导致整个 fix 流程挂起
+                    item_timeout = getattr(config, "item_timeout", 0)
+                    if item_timeout > 0:
+                        items[key][0].run_with_timeout(item_timeout, items[key][0].run)
+                    else:
+                        items[key][0].run()
+                    done_ids.append(key)
+                    # 记录加固状态(供恢复加固时知道该恢复什么/恢复到哪)
+                    if snap_id is not None:
+                        try:
+                            import state_tracker
+                            state_tracker.record_fix(key, snap_id, "success")
+                        except Exception:
+                            pass  # 状态记录失败不影响加固主流程
+                    # 审计日志: 记录每次加固操作
+                    try:
+                        import audit_log
+                        audit_log.record("fix", key, "success", snap_id)
+                    except Exception:
+                        pass
+                except Exception as e:
+                    failed_items.append(key)
+                    # 失败也记录结果
+                    if snap_id is not None:
+                        try:
+                            import state_tracker
+                            state_tracker.record_fix(key, snap_id, "failed")
+                        except Exception:
+                            pass
+                    try:
+                        import audit_log
+                        audit_log.record("fix", key, "failed", snap_id, str(e))
+                    except Exception:
+                        pass
+                    # --atomic 事务模式: 任一项失败, 用本轮快照回滚所有已执行项
+                    # --atomic 事务模式: 任一项失败, 用本轮快照回滚所有已执行项
+                    if atomic and snap_id is not None:
+                        cprint(
+                            "编号 %d 加固失败: %s" % (key, e),
+                            "red",
+                        )
+                        cprint(
+                            "--atomic 已启用, 正在用快照 %s 回滚已执行的 %d 个加固项..."
+                            % (snap_id, len(done_ids)),
+                            "yellow",
+                        )
+                        from snapshot import restore_snapshot
+                        restored, skipped, _ = restore_snapshot(snap_id)
+                        cprint(
+                            "回滚完成: 还原 %d 个文件, 跳过 %d 个; 系统已恢复到加固前状态"
+                            % (restored, skipped),
+                            "yellow",
+                        )
+                        sys.exit(3)
+                    raise
+                print_line()
 
         # fix 执行结果导出: --report html/xlsx/json/csv --output <path>
         # 加固完成后逐项重新 check, 生成"加固后状态"报告
@@ -1854,6 +1918,21 @@ if __name__ == "__main__":
         metavar="SECONDS",
         help="单个加固项执行超时秒数, 超时中断防止卡死; 0 表示不限制(默认)",
         default=0,
+    )
+    parser.add_argument(
+        "--parallel",
+        dest="parallel",
+        action="store_true",
+        help="并行执行加固: 依赖分组调度, 层内并行层间串行, 危险项强制串行放最后",
+        default=False,
+    )
+    parser.add_argument(
+        "--parallel-workers",
+        dest="parallel_workers",
+        type=int,
+        metavar="N",
+        help="并行执行的线程数, 默认 4",
+        default=4,
     )
     parser.add_argument(
         "--check-deps",
