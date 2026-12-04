@@ -673,6 +673,36 @@ def api_templates(request):
         return _error("获取模板列表失败: %s" % e, 500)
 
 
+@route("POST", "/api/export-items")
+def api_export_items(request):
+    """批量导出内置加固项为声明式 JSON 模板(与 CLI export-items 配套)。
+
+    请求体 {"ids": [1,2,3], "out_dir": "/tmp/export"}: ids 缺省全部内置项,
+    out_dir 缺省 /tmp/security-baseline-export。返回 {exported, skipped, files}。
+    声明式项与无静态计划的内置项自动跳过(无法精确导出)。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    items = _get_items()
+    ids = body.get("ids") or list(items.keys())
+    valid_ids = [fid for fid in ids if fid in items]
+    out_dir = body.get("out_dir") or "/tmp/security-baseline-export"
+    try:
+        from main import export_items_to_dir
+        exported, skipped, files = export_items_to_dir(items, valid_ids, out_dir)
+        return _json({
+            "exported": exported,
+            "skipped": skipped,
+            "files": files,
+            "out_dir": out_dir,
+            "message": "导入方式: 复制到 /etc/security-baseline/items.d/ 即可作为声明式项加载",
+        })
+    except (OSError, IOError) as e:
+        return _error("导出失败(目录不可写): %s" % e, 500)
+
+
 @route("POST", "/api/verify-rollback")
 def api_verify_rollback(request):
     """回滚完整性验证(与 CLI --mode verify-rollback 配套)。
