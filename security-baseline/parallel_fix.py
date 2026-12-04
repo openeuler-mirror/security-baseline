@@ -43,6 +43,43 @@ class ParallelFixResult:
         return [x[0] for x in self.failed]
 
 
+# 并行执行进度状态(供 Web 实时查询)
+class ParallelProgress:
+    """并行执行进度状态, 供 Web API 实时查询执行进度。"""
+
+    def __init__(self):
+        self.total = 0
+        self.completed = 0
+        self.current_layer = 0
+        self.total_layers = 0
+        self.items_status = {}   # {id: {"status": "running"/"done"/"failed", "elapsed": float}}
+        self.started_at = None
+        self.finished_at = None
+
+    def to_dict(self):
+        """序列化为 dict 供 JSON API 返回。"""
+        return {
+            "total": self.total,
+            "completed": self.completed,
+            "current_layer": self.current_layer,
+            "total_layers": self.total_layers,
+            "percent": int(self.completed * 100 / self.total) if self.total > 0 else 0,
+            "items_status": self.items_status,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "running": self.finished_at is None,
+        }
+
+
+# 模块级进度状态(最近一次并行执行的进度, 供 Web 查询)
+_last_progress = None
+
+
+def get_last_progress():
+    """获取最近一次并行执行的进度状态。"""
+    return _last_progress
+
+
 def _topo_layers(item_ids, deps):
     """把加固项按依赖关系分成若干层(拓扑分层)。
 
@@ -83,9 +120,16 @@ def parallel_fix(items, to_fix, max_workers=4, dangerous_ids=None,
     返回:
       ParallelFixResult: 执行结果(成功/失败/耗时)
     """
+    global _last_progress
     if dangerous_ids is None:
         dangerous_ids = {22, 23}
     result = ParallelFixResult()
+
+    # 初始化进度状态
+    progress = ParallelProgress()
+    progress.total = len(to_fix)
+    progress.started_at = time.strftime("%Y-%m-%d %H:%M:%S")
+    _last_progress = progress
 
     # 分离危险项: 强制串行且放最后
     safe_fix = [fid for fid in to_fix if fid not in dangerous_ids]
@@ -94,17 +138,22 @@ def parallel_fix(items, to_fix, max_workers=4, dangerous_ids=None,
     # 按依赖分层
     deps = item_deps.get_deps(items)
     layers = _topo_layers(safe_fix, deps)
+    progress.total_layers = len(layers) + (1 if danger_fix else 0)
 
     # 逐层执行: 层内并行, 层间串行
     for layer_idx, layer in enumerate(layers):
         if not layer:
             continue
+        progress.current_layer = layer_idx + 1
         if len(layer) == 1:
             # 单项直接串行(不开线程池, 减少开销)
             fid = layer[0]
-            _run_one(items, fid, result, progress_callback)
+            progress.items_status[fid] = {"status": "running", "elapsed": 0}
+            _run_one(items, fid, result, progress_callback, progress)
         else:
             # 层内并行
+            for fid in layer:
+                progress.items_status[fid] = {"status": "running", "elapsed": 0}
             with ThreadPoolExecutor(max_workers=min(max_workers, len(layer))) as pool:
                 futures = {
                     pool.submit(_timed_run, items, fid): fid
@@ -116,22 +165,28 @@ def parallel_fix(items, to_fix, max_workers=4, dangerous_ids=None,
                         elapsed, error = future.result()
                         if error is None:
                             result.done.append((fid, elapsed))
+                            progress.items_status[fid] = {"status": "done", "elapsed": elapsed}
                             if progress_callback:
                                 progress_callback(fid, True, elapsed, None)
                         else:
                             result.failed.append((fid, error, elapsed))
+                            progress.items_status[fid] = {"status": "failed", "elapsed": elapsed, "error": error}
                             if progress_callback:
                                 progress_callback(fid, False, elapsed, error)
                     except Exception as e:
                         result.failed.append((fid, str(e), 0))
+                        progress.items_status[fid] = {"status": "failed", "elapsed": 0, "error": str(e)}
                         if progress_callback:
                             progress_callback(fid, False, 0, str(e))
+                    progress.completed += 1
 
     # 危险项最后串行执行(即使并行模式开启)
     for fid in danger_fix:
         result.skipped.append(fid)
-        _run_one(items, fid, result, progress_callback)
+        progress.items_status[fid] = {"status": "running", "elapsed": 0}
+        _run_one(items, fid, result, progress_callback, progress)
 
+    progress.finished_at = time.strftime("%Y-%m-%d %H:%M:%S")
     return result
 
 
@@ -145,14 +200,20 @@ def _timed_run(items, fid):
         return time.time() - start, str(e)
 
 
-def _run_one(items, fid, result, progress_callback):
+def _run_one(items, fid, result, progress_callback, progress=None):
     """串行执行单个加固项并收集结果。"""
     elapsed, error = _timed_run(items, fid)
     if error is None:
         result.done.append((fid, elapsed))
+        if progress is not None:
+            progress.items_status[fid] = {"status": "done", "elapsed": elapsed}
+            progress.completed += 1
         if progress_callback:
             progress_callback(fid, True, elapsed, None)
     else:
         result.failed.append((fid, error, elapsed))
+        if progress is not None:
+            progress.items_status[fid] = {"status": "failed", "elapsed": elapsed, "error": error}
+            progress.completed += 1
         if progress_callback:
             progress_callback(fid, False, elapsed, error)
