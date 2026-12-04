@@ -673,6 +673,28 @@ def api_templates(request):
         return _error("获取模板列表失败: %s" % e, 500)
 
 
+@route("GET", "/api/fix-state")
+def api_fix_state(request):
+    """加固执行状态跟踪(与 CLI --mode fix-state 配套)。
+
+    返回 {state: {item_id: {...}}, needing_restore: [...]},
+    state 记录每项的最近 fix 时间/快照/结果, needing_restore 为已加固
+    但当前检测又不满足的项(可能被外部改动, 提示需要重新加固或还原)。
+    """
+    try:
+        import state_tracker
+        state = state_tracker.load_state()
+        items = _get_items()
+        needing = state_tracker.items_needing_restore(list(items.keys()))
+        return _json({
+            "state": {str(k): v for k, v in state.items()},
+            "needing_restore": needing,
+            "total_tracked": len(state),
+        })
+    except Exception as e:
+        return _error("获取加固状态失败: %s" % e, 500)
+
+
 @route("GET", "/api/deps")
 def api_deps(request):
     """加固项依赖关系(硬编码 + 路径推断 + 服务推断合并)。
