@@ -673,6 +673,25 @@ def api_templates(request):
         return _error("获取模板列表失败: %s" % e, 500)
 
 
+@route("GET", "/api/env")
+def api_env(request):
+    """系统环境采集(与 CLI --mode env-check 配套)。
+
+    返回 {env: {描述: 值}, fingerprint: md5}: 内核/发行版/资源限制/
+    Python版本等; fingerprint 为环境指纹, 可用于还原前对比环境是否已变化。
+    """
+    try:
+        import env_check
+        env = env_check.collect_env()
+        return _json({
+            "env": env,
+            "fingerprint": env_check.env_fingerprint(env),
+            "probe_count": len(env),
+        })
+    except Exception as e:
+        return _error("环境采集失败: %s" % e, 500)
+
+
 @route("GET", "/api/fix-state")
 def api_fix_state(request):
     """加固执行状态跟踪(与 CLI --mode fix-state 配套)。
