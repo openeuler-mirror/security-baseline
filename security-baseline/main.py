@@ -396,6 +396,10 @@ def run(items, config):
         print(VERSION + "\n")
         return
 
+    # 语言初始化: run() 被 import 调用时(如测试)绕过 __main__ 段的
+    # init_language, 这里补一次幂等初始化, 保证 --lang 在直接调 run() 时也生效
+    init_language(force=getattr(config, "lang", None))
+
     # 交互式勾选: --interactive 时在 TTY 终端勾选加固项与模式
     if getattr(config, "interactive", False):
         try:
