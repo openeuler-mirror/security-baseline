@@ -233,6 +233,70 @@ def _interactive_select(items, config):
     return items, config
 
 
+def export_items_to_dir(items, keys, out_dir):
+    """批量导出内置加固项为声明式 JSON 模板(CLI export-items 与 Web API 共用)。
+
+    只导出内置项(声明式项已是模板无需导出); 无静态计划的内置项跳过
+    (无法精确导出)。内置静态计划翻译成声明式 actions/checks(近似, 供定制)。
+
+    参数:
+      items    加固项字典 {id: (item, name)}
+      keys     要导出的加固项 ID 列表
+      out_dir  输出目录(自动创建)
+
+    返回:
+      (exported, skipped, files): 导出数/跳过数/导出文件路径列表。
+    """
+    from builtin_change_plans import get_builtin_plan
+    from declarative_item import DeclarativeFix
+    import os
+    import json
+
+    os.makedirs(out_dir, exist_ok=True)
+    exported = 0
+    skipped = 0
+    files = []
+    for key in keys:
+        item = items[key][0]
+        if isinstance(item, DeclarativeFix):
+            skipped += 1
+            continue
+        plan = get_builtin_plan(key)
+        if plan is None:
+            skipped += 1
+            continue
+        actions = []
+        checks = []
+        for p in plan:
+            if p["action"] == "set_line":
+                actions.append({"type": "set_line", "pattern": "^", "line": p["detail"]})
+                checks.append({"type": "line_exists", "pattern": p["detail"].split("=")[0] if "=" in p["detail"] else p["detail"]})
+            elif p["action"] == "append_line":
+                actions.append({"type": "append_line", "line": p["detail"]})
+                checks.append({"type": "line_exists", "pattern": p["detail"]})
+            elif p["action"] == "chmod":
+                actions.append({"type": "chmod", "mode": p["detail"].split(" ")[0]})
+                checks.append({"type": "mode_equals", "mode": p["detail"].split(" ")[0]})
+            elif p["action"] in ("shell", "service"):
+                actions.append({"type": "shell", "command": p["detail"]})
+        tpl = {
+            "name": "builtin_%d" % key,
+            "id": key + 10000,
+            "description": item.description,
+            "severity": getattr(item, "severity", "medium"),
+            "suggestion": getattr(item, "suggestion", ""),
+            "path": item.path or "/etc/example.conf",
+            "actions": actions,
+            "checks": checks if checks else [{"type": "shell_ok", "command": "true"}],
+        }
+        out_file = os.path.join(out_dir, "builtin_%d.json" % key)
+        with open(out_file, "w", encoding="utf-8") as f:
+            json.dump(tpl, f, ensure_ascii=False, indent=2)
+        files.append(out_file)
+        exported += 1
+    return exported, skipped, files
+
+
 def verify_rollback_items(items, keys, dry_run=False):
     """回滚完整性验证核心逻辑(CLI --mode verify-rollback 与 Web API 共用)。
 
@@ -1060,58 +1124,10 @@ def run(items, config):
         print_line()
     elif mode == "export-items":
         # 批量导出加固项为声明式 JSON 模板(便于跨环境复用和定制)
-        from builtin_change_plans import get_builtin_plan
-        from base_function import render_table
-        from declarative_item import DeclarativeFix
-        import os
-        import json
+        # 核心逻辑提炼为 export_items_to_dir(), Web API 复用
         out_dir = getattr(config, "output", None) or "."
-        os.makedirs(out_dir, exist_ok=True)
         to_export = [k for k in items.keys() if not _should_skip(k)]
-        exported = 0
-        skipped = 0
-        for key in to_export:
-            item = items[key][0]
-            # 只导出内置项(声明式项已是模板, 无需导出)
-            if isinstance(item, DeclarativeFix):
-                skipped += 1
-                continue
-            plan = get_builtin_plan(key)
-            if plan is None:
-                # 无静态计划项跳过(无法精确导出)
-                skipped += 1
-                continue
-            # 把静态计划翻译成声明式 actions/checks(近似, 供参考定制)
-            actions = []
-            checks = []
-            for p in plan:
-                if p["action"] == "set_line":
-                    actions.append({"type": "set_line", "pattern": "^", "line": p["detail"]})
-                    checks.append({"type": "line_exists", "pattern": p["detail"].split("=")[0] if "=" in p["detail"] else p["detail"]})
-                elif p["action"] == "append_line":
-                    actions.append({"type": "append_line", "line": p["detail"]})
-                    checks.append({"type": "line_exists", "pattern": p["detail"]})
-                elif p["action"] == "chmod":
-                    actions.append({"type": "chmod", "mode": p["detail"].split(" ")[0]})
-                    checks.append({"type": "mode_equals", "mode": p["detail"].split(" ")[0]})
-                elif p["action"] == "shell":
-                    actions.append({"type": "shell", "command": p["detail"]})
-                elif p["action"] == "service":
-                    actions.append({"type": "shell", "command": p["detail"]})
-            tpl = {
-                "name": "builtin_%d" % key,
-                "id": key + 10000,  # 避免与内置 id 冲突
-                "description": item.description,
-                "severity": getattr(item, "severity", "medium"),
-                "suggestion": getattr(item, "suggestion", ""),
-                "path": item.path or "/etc/example.conf",
-                "actions": actions,
-                "checks": checks if checks else [{"type": "shell_ok", "command": "true"}],
-            }
-            out_file = os.path.join(out_dir, "builtin_%d.json" % key)
-            with open(out_file, "w", encoding="utf-8") as f:
-                json.dump(tpl, f, ensure_ascii=False, indent=2)
-            exported += 1
+        exported, skipped, _files = export_items_to_dir(items, to_export, out_dir)
         print("导出完成: %d 个加固项模板已导出到 %s" % (exported, out_dir))
         if skipped:
             print("跳过 %d 个(声明式项或无静态计划的内置项)" % skipped)
