@@ -233,6 +233,47 @@ def _interactive_select(items, config):
     return items, config
 
 
+def import_items_from_dir(src_dir):
+    """从目录批量导入声明式模板到 items.d(CLI import-items 与 Web API 共用)。
+
+    参数:
+      src_dir  模板源目录(.json 文件)
+
+    返回:
+      (imported, skipped, errors, dest_dir): 导入数/跳过数/错误列表/目标目录。
+      导入前校验模板合法性, 不合法则不导入(errors 非空)。
+    """
+    from item_template import load_templates, TEMPLATE_DIRS
+    from template_schema import validate_all
+    import shutil as _shutil
+    import os
+
+    errors = []
+    if not os.path.isdir(src_dir):
+        return 0, 0, ["模板目录不存在: %s" % src_dir], None
+    tpl_files = [os.path.join(src_dir, f) for f in os.listdir(src_dir) if f.endswith('.json')]
+    if not tpl_files:
+        return 0, 0, ["目录 %s 下无 .json 模板文件" % src_dir], None
+    templates, load_errors = load_templates(tpl_files)
+    valid, schema_errors = validate_all(templates)
+    errors.extend(load_errors)
+    errors.extend(schema_errors)
+    if not valid:
+        return 0, 0, errors + ["无合法模板可导入"], None
+    dest_dir = TEMPLATE_DIRS[0]
+    os.makedirs(dest_dir, exist_ok=True)
+    imported = 0
+    skipped = 0
+    for tpl in valid:
+        dest_file = os.path.join(dest_dir, os.path.basename(tpl["path"]))
+        if os.path.exists(dest_file):
+            skipped += 1
+            continue
+        _shutil.copy2(tpl["path"], dest_file)
+        imported += 1
+    return imported, skipped, errors, dest_dir
+
+
 def export_items_to_dir(items, keys, out_dir):
     """批量导出内置加固项为声明式 JSON 模板(CLI export-items 与 Web API 共用)。
 
@@ -1122,6 +1163,26 @@ def run(items, config):
                     except Exception as e:
                         cprint("恢复加固失败: %s" % e, "red")
         print_line()
+    elif mode == "import-items":
+        # 从声明式模板批量导入加固项到 items.d(跨环境复用)
+        # 核心逻辑提炼为 import_items_from_dir(), Web API 复用
+        # --src-dir 指定模板目录(语义明确), 兼容旧参数 --output/--file
+        src_dir = (getattr(config, "src_dir", None)
+                   or getattr(config, "ext_file", None)
+                   or getattr(config, "output", None))
+        if not src_dir:
+            cprint("错误: --mode import-items 需要 --src-dir <模板目录>(或兼容参数 --file/--output)", "red")
+            sys.exit(2)
+        imported, skipped, errors, dest_dir = import_items_from_dir(src_dir)
+        for err in errors:
+            cprint("  [错误] %s" % err, "red")
+        if dest_dir is None:
+            sys.exit(2)
+        print("导入完成: %d 个模板已导入到 %s" % (imported, dest_dir))
+        if skipped:
+            print("跳过 %d 个(目标目录已存在同名文件)" % skipped)
+        print("用 --mode item-templates 查看, 用 --mode check/fix --opt <id> 执行")
+        print_line()
     elif mode == "export-items":
         # 批量导出加固项为声明式 JSON 模板(便于跨环境复用和定制)
         # 核心逻辑提炼为 export_items_to_dir(), Web API 复用
@@ -1132,51 +1193,6 @@ def run(items, config):
         if skipped:
             print("跳过 %d 个(声明式项或无静态计划的内置项)" % skipped)
         print("导入方式: 复制到 /etc/security-baseline/items.d/ 即可作为声明式项加载")
-        print_line()
-    elif mode == "import-items":
-        # 从声明式模板批量导入加固项到 items.d(跨环境复用)
-        from item_template import load_templates, TEMPLATE_DIRS
-        from template_schema import validate_all
-        import shutil as _shutil
-        import os
-        # --src-dir 指定模板目录(语义明确), 兼容旧参数 --output/--file
-        src_dir = (getattr(config, "src_dir", None)
-                   or getattr(config, "ext_file", None)
-                   or getattr(config, "output", None))
-        if not src_dir:
-            cprint("错误: --mode import-items 需要 --src-dir <模板目录>(或兼容参数 --file/--output)", "red")
-            sys.exit(2)
-        if not os.path.isdir(src_dir):
-            cprint("错误: 模板目录不存在: %s" % src_dir, "red")
-            sys.exit(2)
-        # 收集源目录下的 .json 模板文件
-        tpl_files = [os.path.join(src_dir, f) for f in os.listdir(src_dir) if f.endswith('.json')]
-        if not tpl_files:
-            cprint("错误: 目录 %s 下无 .json 模板文件" % src_dir, "red")
-            sys.exit(2)
-        # 校验模板合法性
-        templates, load_errors = load_templates(tpl_files)
-        valid, schema_errors = validate_all(templates)
-        for err in load_errors + schema_errors:
-            cprint("  [错误] %s" % err, "red")
-        if not valid:
-            cprint("错误: 无合法模板可导入", "red")
-            sys.exit(2)
-        # 导入到 items.d(系统级目录)
-        dest_dir = TEMPLATE_DIRS[0]
-        os.makedirs(dest_dir, exist_ok=True)
-        imported = 0
-        for tpl in valid:
-            dest_file = os.path.join(dest_dir, os.path.basename(tpl["path"]))
-            if os.path.exists(dest_file):
-                cprint("  跳过(已存在): %s" % dest_file, "yellow")
-                continue
-            _shutil.copy2(tpl["path"], dest_file)
-            imported += 1
-            print("  已导入: %s -> %s" % (tpl["name"], dest_file))
-        print_line()
-        print("导入完成: %d 个模板已导入到 %s" % (imported, dest_dir))
-        print("用 --mode item-templates 查看, 用 --mode check/fix --opt <id> 执行")
         print_line()
     elif mode == "fix-history-diff":
         # 加固项执行历史对比: 对比某次加固快照与基线(加固前)的配置变化
