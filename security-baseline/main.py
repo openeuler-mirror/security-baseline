@@ -883,6 +883,73 @@ def run(items, config):
         print("通过: %d / 未通过: %d / 共: %d" % (passed, len(failed_rows), len(rows_data)))
         print("导出完整报告: --mode check --report html")
         print_line()
+    elif mode == "web":
+        # 打开 Web 监控面板: 一直开/30分钟/60分钟定时自动关闭
+        import web_lifecycle
+        from web_lifecycle import DURATIONS
+        manager = web_lifecycle.get_manager()
+
+        web_action = getattr(config, "web_action", "start")
+
+        if web_action == "stop":
+            if manager.stop():
+                cprint("Web 监控面板已停止", "yellow")
+            else:
+                print("Web 监控面板未在运行。")
+            return
+
+        if web_action == "status":
+            status = manager.status()
+            if status is None:
+                print("Web 监控面板未在运行。")
+            else:
+                from base_function import render_table
+                rows = [
+                    ["地址", "http://%s:%d" % (status["host"], status["port"])],
+                    ["启动时间", status["started_at"]],
+                    ["已运行", "%d 秒" % status["elapsed"]],
+                ]
+                if status["remaining"] is not None:
+                    rows.append(["剩余时间", "%d 秒" % status["remaining"]])
+                else:
+                    rows.append(["模式", "一直开"])
+                print(render_table(["项目", "值"], rows))
+            return
+
+        # start(默认)
+        if manager.is_running():
+            status = manager.status()
+            cprint("Web 监控面板已在运行: http://%s:%d" % (status["host"], status["port"]), "yellow")
+            print("先 --mode web --web-stop 停止, 或直接用浏览器访问")
+            return
+
+        duration_mode = getattr(config, "web_duration", "always")
+        if duration_mode not in DURATIONS:
+            cprint("错误: --web-duration 必须是 %s 之一" % "/".join(DURATIONS), "red")
+            sys.exit(2)
+        port = getattr(config, "web_port", 8080)
+
+        # 注册 Web 路由(导入即注册)
+        import web_api  # noqa: F401
+        import web_ui  # noqa: F401
+
+        def _on_started(server):
+            host, port = server.server_address
+            cprint("Web 监控面板已启动: http://%s:%d" % (host, port), "green")
+            mode_desc = {"always": "一直开", "30min": "30 分钟后自动关闭", "60min": "60 分钟后自动关闭"}
+            print("模式: %s" % mode_desc.get(duration_mode, duration_mode))
+            print("停止: --mode web --web-stop | 状态: --mode web --web-status")
+
+        try:
+            _server, url = manager.start(
+                host="127.0.0.1", port=port, mode=duration_mode,
+                on_started=_on_started)
+        except RuntimeError as e:
+            cprint("启动失败: %s" % e, "red")
+            sys.exit(2)
+        except OSError as e:
+            cprint("端口 %d 被占用或无法绑定: %s" % (port, e), "red")
+            sys.exit(2)
     elif mode == "env-check":
         # 系统环境检查: 采集内核/发行版/服务/SELINUX/网络等关键信息,
         # 展示当前环境状态, 便于评估加固预期是否适用
@@ -1599,7 +1666,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/schedule/fix-state/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/web/schedule/fix-state/show"
             % mode,
             "red",
         )
@@ -1615,7 +1682,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "schedule", "fix-state", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "schedule", "fix-state", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
@@ -1789,6 +1856,36 @@ if __name__ == "__main__":
         action="store_true",
         help="交互式勾选模式: TTY 终端勾选加固项与模式, 无需记忆命令参数",
         default=False,
+    )
+    parser.add_argument(
+        "--web-stop",
+        dest="web_action",
+        action="store_const",
+        const="stop",
+        help="停止 Web 监控面板, 配合 --mode web 使用",
+        default=None,
+    )
+    parser.add_argument(
+        "--web-status",
+        dest="web_action",
+        action="store_const",
+        const="status",
+        help="查看 Web 监控面板运行状态, 配合 --mode web 使用",
+    )
+    parser.add_argument(
+        "--web-duration",
+        dest="web_duration",
+        type=str,
+        choices=["always", "30min", "60min"],
+        help="Web 监控面板开启时长: always 一直开(默认) / 30min 30分钟 / 60min 60分钟",
+        default="always",
+    )
+    parser.add_argument(
+        "--web-port",
+        dest="web_port",
+        type=int,
+        help="Web 监控面板监听端口, 默认 8080",
+        default=8080,
     )
     parser.add_argument(
         "--snapshot-max",

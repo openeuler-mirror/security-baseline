@@ -1,0 +1,328 @@
+"""
+(c) 2024 - Copyright CTyunOS Inc
+
+Authors:
+  wukaishun <wuksh@chinatelecom.cn>
+
+"""
+
+# Web API 路由: 加固工具全部操作的 REST 接口。
+#
+# 接口设计:
+#   GET  /api/items          加固项列表(含状态/危害/描述)
+#   GET  /api/items/{id}     单个加固项详情
+#   POST /api/check          执行检测(可指定 ids)
+#   POST /api/fix            执行加固(可指定 ids, 自动创建快照)
+#   POST /api/restore        还原(快照或滚动备份)
+#   GET  /api/snapshots      快照列表
+#   GET  /api/status         整体状态统计(满足/未通过/危害分布)
+#   GET  /api/schedule       定时任务列表
+#   POST /api/schedule       创建定时任务
+#   DELETE /api/schedule/{id} 取消定时任务
+#
+# 所有接口返回 JSON; 错误统一 {error: msg} + 非 200 状态码。
+# 危险项黑名单(与 main.py DANGEROUS_ITEMS 保持一致, 避免循环导入)
+DANGEROUS_ITEMS = {
+    22: "禁止root账户ssh登录",
+    23: "openssh端口修改为非22号端口",
+}
+import json
+import time
+
+from web_server import route, Response
+
+
+def _json(data, status=200):
+    """构建 JSON 响应。"""
+    return Response(status, json.dumps(data, ensure_ascii=False),
+                    "application/json; charset=utf-8")
+
+
+def _error(msg, status=400):
+    return _json({"error": msg}, status)
+
+
+def _get_items():
+    """获取加固项字典(带缓存刷新)。"""
+    from mapping import catch_items
+    return catch_items()
+
+
+def _parse_ids(request, items):
+    """从请求解析目标加固项 ID 列表, 缺省返回全部。"""
+    ids_param = request.query_get("ids")
+    if not ids_param:
+        body = request.json() or {}
+        ids_param = body.get("ids")
+    if not ids_param:
+        return sorted(items.keys())
+    if isinstance(ids_param, str):
+        try:
+            return [int(x.strip()) for x in ids_param.split(",") if x.strip()]
+        except ValueError:
+            return sorted(items.keys())
+    if isinstance(ids_param, list):
+        return [int(x) for x in ids_param]
+    return sorted(items.keys())
+
+
+def _safe_check(item, timeout=3):
+    """带超时的 check 调用: 超时/异常都降级为 False, 防止单个卡住的项拖死 API。
+
+    用 ThreadPoolExecutor + future.result(timeout) 实现, 不依赖 signal
+    (signal.alarm 只在主线程有效, Web 子线程会报错)。
+    """
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as _TE
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(item.check)
+            return bool(future.result(timeout=timeout))
+    except (_TE, Exception):
+        return False
+
+
+@route("GET", "/api/items")
+def api_items(request):
+    """加固项列表(含状态/危害/描述/路径)。"""
+    items = _get_items()
+    result = []
+    for fid in sorted(items.keys()):
+        item = items[fid][0]
+        result.append({
+            "id": fid,
+            "name": items[fid][1],
+            "description": item.description,
+            "severity": getattr(item, "severity", "medium"),
+            "path": item.path or "(动态)",
+            "type": "declarative" if fid >= 100 else "builtin",
+        })
+    return _json({"items": result, "total": len(result)})
+
+
+@route("GET", "/api/items/")
+def api_item_detail(request):
+    """单个加固项详情(路径前缀匹配 /api/items/{id})。"""
+    try:
+        fid = int(request.path.rsplit("/", 1)[-1])
+    except ValueError:
+        return _error("无效的加固项 ID", 400)
+    items = _get_items()
+    if fid not in items:
+        return _error("加固项 %d 不存在" % fid, 404)
+    item = items[fid][0]
+    # 当前状态(带超时保护)
+    satisfied = _safe_check(item)
+    return _json({
+        "id": fid,
+        "name": items[fid][1],
+        "description": item.description,
+        "severity": getattr(item, "severity", "medium"),
+        "suggestion": getattr(item, "suggestion", ""),
+        "path": item.path or "(动态)",
+        "satisfied": satisfied,
+        "current_config": _safe_current_config(item),
+    })
+
+
+def _safe_current_config(item):
+    """安全获取 current_config(异常降级 '-')。"""
+    fn = getattr(item, "current_config", None)
+    if callable(fn):
+        try:
+            return fn()
+        except Exception:
+            return "-"
+    return "-"
+
+
+@route("POST", "/api/check")
+def api_check(request):
+    """执行检测, 返回每项状态与统计。"""
+    items = _get_items()
+    ids = _parse_ids(request, items)
+    results = []
+    passed = 0
+    failed = 0
+    for fid in ids:
+        if fid not in items:
+            continue
+        item = items[fid][0]
+        satisfied = _safe_check(item)
+        if satisfied:
+            passed += 1
+        else:
+            failed += 1
+        results.append({
+            "id": fid,
+            "description": item.description,
+            "severity": getattr(item, "severity", "medium"),
+            "satisfied": satisfied,
+        })
+    return _json({
+        "results": results,
+        "total": len(results),
+        "passed": passed,
+        "failed": failed,
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    })
+
+
+@route("GET", "/api/status")
+def api_status(request):
+    """整体状态统计(满足/未通过/危害分布)。"""
+    items = _get_items()
+    from collections import Counter
+    sev_total = Counter()
+    sev_failed = Counter()
+    passed = 0
+    failed = 0
+    for fid, (item, _name) in items.items():
+        sev = getattr(item, "severity", "medium")
+        sev_total[sev] += 1
+        satisfied = _safe_check(item)
+        if satisfied:
+            passed += 1
+        else:
+            failed += 1
+            sev_failed[sev] += 1
+    return _json({
+        "total": len(items),
+        "passed": passed,
+        "failed": failed,
+        "by_severity": {
+            "high": {"total": sev_total.get("high", 0), "failed": sev_failed.get("high", 0)},
+            "medium": {"total": sev_total.get("medium", 0), "failed": sev_failed.get("medium", 0)},
+            "low": {"total": sev_total.get("low", 0), "failed": sev_failed.get("low", 0)},
+        },
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    })
+
+
+@route("POST", "/api/fix")
+def api_fix(request):
+    """执行加固(自动创建快照), 返回执行结果。"""
+    items = _get_items()
+    ids = _parse_ids(request, items)
+    targets = [fid for fid in ids if fid in items]
+    if not targets:
+        return _error("无有效加固项", 400)
+    # 危险项拦截: 22/23 默认不允许通过 API 执行(与 CLI 护栏一致)
+    dangerous = [fid for fid in targets if fid in DANGEROUS_ITEMS]
+    if dangerous:
+        return _error(
+            "高危项 %s 不允许通过 API 执行(可能导致SSH中断), 请用 CLI --allow-dangerous" % dangerous,
+            403)
+    # 创建快照
+    snap_id = None
+    try:
+        from snapshot import create_snapshot
+        snap_id, _ = create_snapshot(items, targets, tags=["pre-fix", "web"])
+    except Exception:
+        pass
+    done = 0
+    failed_items = []
+    for fid in targets:
+        try:
+            items[fid][0].run()
+            done += 1
+        except Exception as e:
+            failed_items.append({"id": fid, "error": str(e)})
+    return _json({
+        "done": done,
+        "failed": len(failed_items),
+        "failed_items": failed_items,
+        "snapshot_id": snap_id,
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    })
+
+
+@route("GET", "/api/snapshots")
+def api_snapshots(request):
+    """快照列表。"""
+    try:
+        from snapshot import list_snapshots
+        snaps = list_snapshots(tag=request.query_get("tag"))
+        result = [
+            {
+                "snapshot_id": s["snapshot_id"],
+                "created_at": s["created_at"],
+                "hostname": s["hostname"],
+                "fix_ids": s["fix_ids"],
+                "file_count": len(s.get("files", [])),
+                "tags": s.get("tags", []),
+            }
+            for s in snaps
+        ]
+        return _json({"snapshots": result, "total": len(result)})
+    except Exception as e:
+        return _error("获取快照失败: %s" % e, 500)
+
+
+@route("POST", "/api/restore")
+def api_restore(request):
+    """还原快照。"""
+    body = request.json() or {}
+    snap_id = body.get("snapshot_id") or request.query_get("snapshot_id") or "latest"
+    try:
+        from snapshot import restore_snapshot
+        restored, skipped, meta = restore_snapshot(snap_id)
+        if meta is None:
+            return _error("快照 '%s' 不存在" % snap_id, 404)
+        return _json({
+            "restored": restored,
+            "skipped": skipped,
+            "snapshot_id": meta["snapshot_id"],
+            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        })
+    except Exception as e:
+        return _error("还原失败: %s" % e, 500)
+
+
+@route("GET", "/api/schedule")
+def api_schedule_list(request):
+    """定时任务列表。"""
+    try:
+        import schedule_store as store
+        jobs = store.load_jobs()
+        return _json({"jobs": jobs, "total": len(jobs)})
+    except Exception as e:
+        return _error("获取定时任务失败: %s" % e, 500)
+
+
+@route("POST", "/api/schedule")
+def api_schedule_create(request):
+    """创建定时任务。"""
+    body = request.json() or {}
+    action = body.get("action")
+    if action not in ("cancel", "restore"):
+        return _error("action 必须是 cancel 或 restore", 400)
+    run_at = body.get("run_at")
+    if not run_at:
+        # 支持 delay_seconds 相对偏移
+        delay = body.get("delay_seconds", 0)
+        run_at = time.time() + delay
+    try:
+        import schedule_store as store
+        job = store.add_job(
+            action,
+            body.get("item_ids", []),
+            run_at,
+            snapshot=body.get("snapshot"),
+            repeat=body.get("repeat", 0),
+        )
+        return _json({"job": job, "message": "任务已创建"}, 201)
+    except Exception as e:
+        return _error("创建任务失败: %s" % e, 500)
+
+
+@route("DELETE", "/api/schedule/")
+def api_schedule_cancel(request):
+    """取消定时任务(路径前缀匹配 /api/schedule/{id})。"""
+    job_id = request.path.rsplit("/", 1)[-1]
+    try:
+        import schedule_store as store
+        if store.cancel_job(job_id):
+            return _json({"message": "任务 %s 已取消" % job_id})
+        return _error("任务 '%s' 不存在或已非待执行状态" % job_id, 404)
+    except Exception as e:
+        return _error("取消任务失败: %s" % e, 500)
