@@ -409,7 +409,8 @@ def run(items, config):
         atomic = getattr(config, "atomic", False)
         done_ids = []
         failed_items = []
-        for key in to_fix:
+        total_fix = len(to_fix)
+        for idx, key in enumerate(to_fix, 1):
             if dry_run:
                 print(
                     "[DRY-RUN] 将执行编号",
@@ -420,6 +421,9 @@ def run(items, config):
                     items[key][0].path or "(动态)",
                 )
                 continue
+            # 大批量执行时显示进度(超过 3 项才显示, 避免小批量刷屏)
+            if total_fix > 3:
+                print_progress(idx, total_fix, prefix="加固进度")
             # sandbox 模式跳过 backup: 修改发生在副本上, 备份真实系统文件语义混乱;
             # 且副本随时可重新从真实文件生成, 无需备份
             if sb is None:

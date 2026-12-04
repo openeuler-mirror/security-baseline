@@ -468,6 +468,21 @@ def print_line(sym=True):
         print("---------------------------------------------------------------------")
 
 
+def print_progress(current, total, prefix="进度"):
+    """打印执行进度(简单文本进度条, 无第三方依赖)。
+
+    格式: 进度: [████████░░░░░░░░] 8/22 (36%)
+    total <= 0 时不打印。NO_COLOR 不影响(无 ANSI 码)。
+    """
+    if total <= 0:
+        return
+    percent = current * 100 // total
+    bar_len = 16
+    filled = current * bar_len // total
+    bar = "█" * filled + "░" * (bar_len - filled)
+    print("%s: [%s] %d/%d (%d%%)" % (prefix, bar, current, total, percent))
+
+
 def cprint(string, color):
     """彩色输出; 设置 NO_COLOR 环境变量(任意值)时退化为纯文本,
     便于重定向到文件/CI 日志不包含 ANSI 转义码。"""
