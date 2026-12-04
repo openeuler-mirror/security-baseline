@@ -1322,8 +1322,11 @@ def run(items, config):
             print_line()
             return
 
-        snaps = list_snapshots()
-        print("快照列表 (共 %d 个)" % len(snaps))
+        snaps = list_snapshots(tag=getattr(config, "snapshot_tag", None))
+        print("快照列表 (共 %d 个%s)" % (
+            len(snaps),
+            ", 标签: %s" % config.snapshot_tag if getattr(config, "snapshot_tag", None) else "",
+        ))
         print_line()
         if not snaps:
             print("暂无快照, 执行 --mode fix 时会自动创建。")
@@ -1336,13 +1339,15 @@ def run(items, config):
                     s["hostname"],
                     ",".join(str(i) for i in s["fix_ids"]),
                     len(s["files"]),
+                    ",".join(s.get("tags", [])) or "-",
                 ])
             print(render_table(
-                ["快照ID", "创建时间", "主机", "加固项", "文件数"], rows))
+                ["快照ID", "创建时间", "主机", "加固项", "文件数", "标签"], rows))
             print()
             print("查看详情: --mode snapshot --snapshot <快照ID>")
             print("还原快照: --mode restore --snapshot <快照ID|latest>")
             print("删除快照: --mode snapshot --delete <快照ID|latest>")
+            print("按标签筛选: --mode snapshot --tag <标签>")
         print_line()
     elif mode == "restore":
         # 统一还愿入口: --source snapshot(默认, 快照还原) 或 backup(老滚动备份)
@@ -1511,6 +1516,13 @@ if __name__ == "__main__":
         type=str,
         metavar="SNAPSHOT_ID",
         help="删除指定快照并清理孤儿共享文件, 配合 --mode snapshot 使用; latest 表示最近一次",
+        default=None,
+    )
+    parser.add_argument(
+        "--tag",
+        dest="snapshot_tag",
+        type=str,
+        help="按标签筛选快照, 配合 --mode snapshot 使用",
         default=None,
     )
     parser.add_argument(
