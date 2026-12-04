@@ -36,9 +36,16 @@ def filter_dangerous(requested_ids, config):
     行为:
       1. 用户 --opt 显式点名危险项 且未加 --allow-dangerous -> 直接拒绝并退出。
       2. 用户未指定 --opt (全量执行) -> 自动跳过危险项, 打印警告。
-      3. 指定 --allow-dangerous -> 不拦截任何项。
+      3. 指定 --allow-dangerous -> 不拦截任何项, 但非 TTY 环境(脚本/pipe)
+         需显式交互确认, 防脚本误伤。
     """
     if getattr(config, "allow_dangerous", False):
+        # --allow-dangerous 显式放行, 但非 TTY 环境(脚本/pipe 无人值守)
+        # 再要求一次确认, 防止脚本误触高危项
+        explicit = [i for i in (requested_ids or []) if i in DANGEROUS_ITEMS]
+        if explicit and not _confirm_dangerous_non_tty(explicit):
+            cprint("错误: 非交互环境执行高危项需显式确认, 已拒绝", "red")
+            sys.exit(2)
         return None, []
 
     fix_things = config.fixed_things or []
@@ -59,6 +66,28 @@ def filter_dangerous(requested_ids, config):
                 cprint("  [%d] %s" % (i, DANGEROUS_ITEMS[i]), "yellow")
         return None, blocked
     return None, []
+
+
+def _confirm_dangerous_non_tty(explicit_ids):
+    """非 TTY 环境执行高危项的确认。
+
+    TTY(有人值守终端): 打印警告后直接放行(--allow-dangerous 已是显式确认)。
+    非 TTY(脚本/pipe/cron 无人值守): 要求环境变量
+    SECURITY_BASELINE_CONFIRM_DANGEROUS=yes 才放行, 否则拒绝。
+    返回 True 表示允许执行。
+    """
+    import os
+    if sys.stdin.isatty():
+        # 有人值守终端: --allow-dangerous 已是显式确认, 打印警告后放行
+        cprint("警告: 即将在交互终端执行高危项 %s, 请确认已知晓风险" % explicit_ids, "yellow")
+        return True
+    # 非 TTY: 必须环境变量显式确认
+    if os.environ.get("SECURITY_BASELINE_CONFIRM_DANGEROUS", "").lower() == "yes":
+        return True
+    cprint("非交互环境执行高危项 %s 需要:" % explicit_ids, "red")
+    cprint("  export SECURITY_BASELINE_CONFIRM_DANGEROUS=yes", "yellow")
+    cprint("  或在交互终端中执行", "yellow")
+    return False
 
 
 # items_all_ids 在 run() 内被赋值, 供 filter_dangerous 在全量模式下查询
