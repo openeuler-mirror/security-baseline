@@ -1,0 +1,148 @@
+"""
+(c) 2024 - Copyright CTyunOS Inc
+
+Authors:
+  wukaishun <wuksh@chinatelecom.cn>
+
+"""
+
+# 加固分组体系: 把加固项按用途/场景分组管理。
+#
+# 设计原则:
+#   - default 分组: 现有 22 个内置加固项(1~28), 执行默认指令时
+#     只执行默认分组内容(向后兼容)
+#   - 内置分组: 按用途预定义(account/network/service/logging/filesystem)
+#   - 自定义分组: 用户可在 /etc/security-baseline/groups.json 定义
+#
+# 与模板(templates.py)的关系:
+#   模板是"预定义加固项 ID 集合"(一次性调用),
+#   分组是"加固项的归属管理"(一个项只属于一个主分组,
+#   执行时按分组筛选, 支持嵌套子分组)。
+#
+# 分组定义:
+#   {
+#     "name": "account",
+#     "description": "账户与认证安全",
+#     "items": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14],
+#     "parent": "default"     # 可选父分组, 执行时包含父分组的项
+#   }
+import json
+import os
+
+# 默认分组: 现有 22 个内置加固项
+DEFAULT_GROUP = "default"
+
+# 内置分组定义: 分组名 -> (描述, 加固项 ID 列表, 父分组)
+BUILTIN_GROUPS = {
+    "default": {
+        "description": "默认加固分组(现有全部内置加固项)",
+        "items": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+                  21, 22, 23, 24, 25, 26, 27, 28],
+        "parent": None,
+    },
+    "account": {
+        "description": "账户与认证安全",
+        "items": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14],
+        "parent": "default",
+    },
+    "network": {
+        "description": "网络与协议安全",
+        "items": [21, 22, 23, 24, 25],
+        "parent": "default",
+    },
+    "service": {
+        "description": "服务与进程安全",
+        "items": [21, 22, 23, 28],
+        "parent": "default",
+    },
+    "logging": {
+        "description": "日志与审计安全",
+        "items": [11, 12, 26, 27],
+        "parent": "default",
+    },
+    "filesystem": {
+        "description": "文件系统与权限安全",
+        "items": [7, 8, 9, 24],
+        "parent": "default",
+    },
+}
+
+# 自定义分组文件位置(按优先级从高到低)
+CUSTOM_GROUP_PATHS = [
+    "/etc/security-baseline/groups.json",
+    os.path.expanduser("~/.security-baseline/groups.json"),
+]
+
+
+def _load_custom_groups():
+    """加载自定义分组文件, 与内置分组合并(自定义同名覆盖内置)。"""
+    custom = {}
+    for path in CUSTOM_GROUP_PATHS:
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (json.JSONDecodeError, IOError, OSError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        for name, group in data.items():
+            if not isinstance(group, dict) or not isinstance(group.get("items"), list):
+                continue
+            custom[name] = {
+                "description": str(group.get("description", "自定义分组")),
+                "items": [int(i) for i in group["items"] if isinstance(i, int)],
+                "parent": group.get("parent"),
+            }
+    merged = dict(BUILTIN_GROUPS)
+    merged.update(custom)
+    return merged
+
+
+def all_groups():
+    """获取合并后的全部分组(内置+自定义)。"""
+    return _load_custom_groups()
+
+
+def get_group(name):
+    """获取分组定义; 不存在返回 None。"""
+    return _load_custom_groups().get(name)
+
+
+def group_items(name, include_parent=True):
+    """获取分组的加固项 ID 列表(支持父分组包含)。
+
+    参数:
+      name           分组名
+      include_parent True 时包含父分组的项(递归到顶层)
+
+    返回:
+      list[int] 加固项 ID 列表(去重排序); 分组不存在返回 None
+    """
+    groups = _load_custom_groups()
+    if name not in groups:
+        return None
+    items = set(groups[name]["items"])
+    if include_parent:
+        parent = groups[name].get("parent")
+        visited = {name}
+        while parent and parent in groups and parent not in visited:
+            visited.add(parent)
+            items.update(groups[parent]["items"])
+            parent = groups[parent].get("parent")
+    return sorted(items)
+
+
+def list_groups():
+    """列出所有分组, 返回 (name, description, item_count, items, parent) 元组列表。"""
+    result = []
+    for name, group in _load_custom_groups().items():
+        ids = group_items(name, include_parent=True)
+        result.append((name, group["description"], len(ids), ids, group.get("parent")))
+    return result
+
+
+def is_default_group(name):
+    """判断分组是否是默认分组。"""
+    return name == DEFAULT_GROUP
