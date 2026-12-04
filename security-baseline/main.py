@@ -597,9 +597,13 @@ def run(items, config):
                 progress_callback=_on_item_done,
                 item_timeout=getattr(config, "item_timeout", 0),
             )
-            # 收集结果到 done_ids/failed_items, 供后续报告/通知使用
-            done_ids = pf_result.done_ids
-            failed_items = pf_result.failed_ids
+            # 收集结果到外层 done_ids/failed_items(供后续报告/通知使用);
+            # 注意不能用 = 重新赋值(会变成块内局部变量, 外层拿不到),
+            # 必须用 extend/clear 操作外层已定义的列表
+            done_ids.clear()
+            done_ids.extend(pf_result.done_ids)
+            failed_items.clear()
+            failed_items.extend(pf_result.failed_ids)
             # 状态/审计记录(并行模式下批量记录)
             for fid, _elapsed in pf_result.done:
                 if snap_id is not None:
