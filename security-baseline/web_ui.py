@@ -442,6 +442,17 @@ function doFixItem(id) {
 }
 
 // 展示还原命令(加固完成后提供一键还原到上一次加固状态的命令)
+
+function restoreFixItem(id) {
+  hideModal();
+  showToast('正在执行还原命令...', 'info');
+  api('/api/restore-fix', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ids: [parseInt(id)]})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast('还原完成: ' + (d.done || 0) + ' 项已恢复到加固前状态', 'success');
+    runCheck();
+  });
+}
 function showRestoreCommand(snapshotId, itemId) {
   let html = '<h3>加固完成, 还原命令</h3>' +
     '<p>本次加固已创建快照 <b>' + snapshotId + '</b>, 可用以下命令还原到加固前状态:</p>' +
@@ -452,7 +463,7 @@ function showRestoreCommand(snapshotId, itemId) {
     'security-baseline --mode restore-fix --opt ' + itemId + '</div>' +
     '<div style="display:flex;gap:10px;justify-content:flex-end">' +
     '<button class="btn" onclick="hideModal()">关闭</button>' +
-    '<button class="btn btn-warning" onclick="restoreSnapshot('' + snapshotId + '')">立即还原</button></div>';
+    '<button class="btn btn-warning" onclick="restoreSnapshot('' + snapshotId + '')">立即还原</button><button class="btn btn-primary" onclick="restoreFixItem('' + itemId + '')">执行还原命令</button></div>';
   showModal('加固完成', html);
 }
 function recoverItem(id) {
