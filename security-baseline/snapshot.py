@@ -128,10 +128,21 @@ def create_snapshot(items, fix_ids, snapshot_id=None, tags=None):
         "fix_ids": fix_ids,
         "files": backed_files,
         "tags": tags or [],
+        # 环境指纹: 还原时对比当前环境是否已变化, 变化则警告
+        "env_fingerprint": _env_fingerprint(),
     }
     with open(_meta_path(snapshot_id), "w") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
     return snapshot_id, backed_files
+
+
+def _env_fingerprint():
+    """采集当前环境指纹; env_check 不可用时返回空串不影响快照创建。"""
+    try:
+        import env_check
+        return env_check.env_fingerprint(env_check.collect_env())
+    except Exception:
+        return ""
 
 
 def rotate_snapshots(max_keep=DEFAULT_MAX_SNAPSHOTS, max_age_days=None):
