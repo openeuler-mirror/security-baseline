@@ -200,9 +200,23 @@ def api_status(request):
 
 @route("POST", "/api/fix")
 def api_fix(request):
-    """执行加固(自动创建快照), 返回执行结果; 支持 parallel=true 并行执行。"""
+    """执行加固(自动创建快照), 返回执行结果; 支持 parallel=true 并行执行,
+    支持 group=<分组名> 按分组加固(如 ssh/nginx/mysql/redis/postgresql)。"""
     items = _get_items()
-    ids = _parse_ids(request, items)
+    body = request.json() or {}
+    # 按分组解析目标项: group 参数优先于 ids
+    group_name = body.get("group") or request.query_get("group")
+    if group_name:
+        try:
+            import groups as _groups
+            group_ids = _groups.group_items(group_name)
+            if group_ids is None:
+                return _error("分组 '%s' 不存在, 用 --mode groups 查看可用分组" % group_name, 404)
+            ids = group_ids
+        except Exception as e:
+            return _error("解析分组失败: %s" % e, 500)
+    else:
+        ids = _parse_ids(request, items)
     targets = [fid for fid in ids if fid in items]
     if not targets:
         return _error("无有效加固项", 400)

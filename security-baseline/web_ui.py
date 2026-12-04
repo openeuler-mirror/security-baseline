@@ -162,6 +162,15 @@ tr:hover { background: #f8f9fa; }
       <div class="actions">
         <button class="btn btn-primary" onclick="showGroupModal()">➕ 创建分组</button>
         <button class="btn btn-warning" onclick="loadGroups()">🔄 刷新</button>
+        <select id="serviceGroup" onchange="runServiceFix()" style="padding:6px">
+          <option value="">按服务加固...</option>
+          <option value="ssh">SSH</option>
+          <option value="nginx">Nginx</option>
+          <option value="httpd">Apache</option>
+          <option value="mysql">MySQL</option>
+          <option value="redis">Redis</option>
+          <option value="postgresql">PostgreSQL</option>
+        </select>
       </div>
       <div id="groupsTable"><div class="loading">加载中...</div></div>
       <div id="groupEdit" style="display:none;margin-top:20px">
@@ -670,6 +679,23 @@ function deleteGroup(name) {
     if (d.error) { showToast(d.error, 'error'); return; }
     showToast(d.message, 'success');
     loadGroups();
+  });
+}
+
+function runServiceFix() {
+  const svc = document.getElementById('serviceGroup').value;
+  if (!svc) return;
+  if (!confirm('确定按服务加固 ' + svc + ' 组吗? 将自动创建快照。')) {
+    document.getElementById('serviceGroup').value = '';
+    return;
+  }
+  showToast('正在按服务加固 ' + svc + '...', 'info');
+  api('/api/fix', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({group: svc})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast('按服务加固完成: ' + d.done + ' 成功' + (d.snapshot_id ? ', 快照: ' + d.snapshot_id : ''), 'success');
+    document.getElementById('serviceGroup').value = '';
+    runCheck();
   });
 }
 function createSandbox() {
