@@ -169,6 +169,38 @@ class BaseFix:
         run_shell(apply_cmd, show)
         return True
 
+    def run_with_timeout(self, timeout_seconds, func, *args, **kwargs):
+        """带超时执行一个函数(默认用于 run/recovery 超时保护)。
+
+        超时使用 signal.alarm 实现(仅 Unix 主线程有效); 超时时抛
+        TimeoutError。timeout_seconds <= 0 表示不限制。
+
+        参数:
+          timeout_seconds  超时秒数
+          func             要执行的函数
+          *args, **kwargs  传给 func 的参数
+        返回:
+          func 的返回值
+        抛:
+          TimeoutError  超时
+        """
+        import signal
+
+        if timeout_seconds <= 0:
+            return func(*args, **kwargs)
+
+        def _handler(signum, frame):
+            raise TimeoutError(
+                "加固项执行超过 %d 秒被中断" % timeout_seconds)
+
+        old_handler = signal.signal(signal.SIGALRM, _handler)
+        signal.alarm(timeout_seconds)
+        try:
+            return func(*args, **kwargs)
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old_handler)
+
 
 def split_file_by_line(
     file, sym, condi, condi_order, out_order

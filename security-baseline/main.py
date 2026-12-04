@@ -405,7 +405,13 @@ def run(items, config):
                 items[key][0].description,
             )
             try:
-                items[key][0].run()
+                # --item-timeout 单项执行超时保护: 超时抛 TimeoutError,
+                # 防止某个加固项卡死导致整个 fix 流程挂起
+                item_timeout = getattr(config, "item_timeout", 0)
+                if item_timeout > 0:
+                    items[key][0].run_with_timeout(item_timeout, items[key][0].run)
+                else:
+                    items[key][0].run()
                 done_ids.append(key)
                 # 记录加固状态(供恢复加固时知道该恢复什么/恢复到哪)
                 if snap_id is not None:
@@ -1432,6 +1438,14 @@ if __name__ == "__main__":
         action="store_true",
         help="事务模式: fix 时任一加固项失败, 自动用本轮快照回滚所有已执行项",
         default=False,
+    )
+    parser.add_argument(
+        "--item-timeout",
+        dest="item_timeout",
+        type=int,
+        metavar="SECONDS",
+        help="单个加固项执行超时秒数, 超时中断防止卡死; 0 表示不限制(默认)",
+        default=0,
     )
     parser.add_argument(
         "--snapshot-max",
