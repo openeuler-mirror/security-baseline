@@ -20,6 +20,37 @@ from base_function import BaseFix
 # 返回的是同一组实例的引用, 调用方不应就地修改实例属性。
 _CATCH_ITEMS_CACHE = None
 
+# 模板目录 mtime 缓存: 用于声明式模板热重载检测
+_TEMPLATE_MTIME_CACHE = None
+
+
+def _templates_changed():
+    """检测声明式模板目录是否有变更(新增/修改/删除模板文件)。
+
+    返回 True 表示有变更, 应丢弃缓存重新加载。
+    基于目录 mtime + 文件列表快速判断, 不读取文件内容。
+    """
+    global _TEMPLATE_MTIME_CACHE
+    try:
+        from item_template import TEMPLATE_DIRS
+    except ImportError:
+        return False
+    current = {}
+    for d in TEMPLATE_DIRS:
+        if not os.path.isdir(d):
+            continue
+        try:
+            current[d] = (os.path.getmtime(d), len(os.listdir(d)))
+        except (OSError, IOError):
+            continue
+    if _TEMPLATE_MTIME_CACHE is None:
+        _TEMPLATE_MTIME_CACHE = current
+        return False
+    if current != _TEMPLATE_MTIME_CACHE:
+        _TEMPLATE_MTIME_CACHE = current
+        return True
+    return False
+
 
 def _catch_declarative_items():
     """收集声明式加固项(模板驱动), 与内置项合并。
@@ -52,8 +83,14 @@ def catch_items(refresh=False):
     声明式加固项(模板驱动)在内置项之后合入, 按 id 统一排序。
 
     参数 refresh: True 时丢弃缓存重新收集, 默认走进程内缓存。
+    声明式模板热重载: 模板目录有变更时自动丢弃缓存重新加载,
+    daemon 模式下新增/修改模板无需重启即可生效。
     """
     global _CATCH_ITEMS_CACHE
+    # 热重载: 声明式模板目录变更时自动刷新缓存
+    if _CATCH_ITEMS_CACHE is not None and _templates_changed():
+        _CATCH_ITEMS_CACHE = None
+        print("[声明式模板热重载] 检测到模板变更, 已重新加载加固项")
     if _CATCH_ITEMS_CACHE is not None and not refresh:
         return _CATCH_ITEMS_CACHE
 
