@@ -1282,6 +1282,33 @@ def run(items, config):
                 for fid, desc in group:
                     cprint("    [%d] %s" % (fid, desc), color)
 
+        # --save-state: check 后保存状态到文件, 供外部(监控/脚本)查询
+        if getattr(config, "save_state", False):
+            import json
+            import time
+            import os  # 必须局部导入: run() 其他分支的局部 import os 使 os 成为函数局部变量, 这里不导入会 UnboundLocalError
+            # 路径支持环境变量覆盖: 非 root/容器/测试场景可指向可写位置
+            state_file = os.environ.get(
+                "SECURITY_BASELINE_STATE_FILE",
+                "/var/log/security-baseline/check_state.json",
+            )
+            try:
+                os.makedirs(os.path.dirname(state_file), exist_ok=True)
+                state = {
+                    "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "total": len(check_results),
+                    "passed": passed_count,
+                    "failed": len(failed_ids),
+                    "failed_ids": failed_ids,
+                    "results": {str(k): v for k, v in check_results.items()},
+                }
+                with open(state_file, "w", encoding="utf-8") as f:
+                    json.dump(state, f, ensure_ascii=False, indent=2)
+                cprint("状态已保存: %s" % state_file, "green")
+            except (OSError, IOError) as e:
+                # 写失败不中断 check 流程, 仅警告(检测结果不受影响)
+                cprint("警告: 状态保存失败(%s): %s" % (e, state_file), "yellow")
+
         # 退出码语义化: 有未通过项时 exit 1, 便于脚本/CI 集成判断;
         # 全部通过 exit 0。--strict-exit off 可关闭此行为恢复旧式恒 0。
         strict_exit = getattr(config, "strict_exit", True)
@@ -2447,6 +2474,13 @@ if __name__ == "__main__":
         dest="unmark",
         action="store_true",
         help="移除快照的 baseline 标签(恢复参与轮转), 配合 --mode mark-baseline 使用",
+        default=False,
+    )
+    parser.add_argument(
+        "--save-state",
+        dest="save_state",
+        action="store_true",
+        help="check 后保存状态到 /var/log/security-baseline/check_state.json, 供外部查询",
         default=False,
     )
     parser.add_argument(
