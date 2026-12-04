@@ -131,6 +131,61 @@ def verify_backup_integrity(items, backup_dir="/etc/._initialbak"):
     return missing, corrupted
 
 
+def check_config_compat(items):
+    """校验加固项配置版本兼容性(多版本配置适配)。
+
+    对涉及 PAM/OpenSSH/rsyslog/sysctl 等多版本配置的加固项,
+    检测当前系统实际配置文件路径与格式是否支持;
+    不支持时给出警告(不强制拒绝, 因为部分项可新建配置)。
+
+    返回 (errors, warnings, details):
+      errors    list[str], 严重不兼容(应拒绝执行)
+      warnings  list[str], 兼容性提示(配置文件不存在但可新建)
+      details   list[dict], 每项检测结果明细
+    """
+    import config_compat
+    errors = []
+    warnings = []
+    details = []
+
+    # 配置类型与加固项的映射(哪些项涉及多版本配置)
+    config_items = {
+        4: "login_defs",      # 密码有效期
+        5: "pam_system_auth", # 密码复杂度
+        6: "pam_system_auth", # 密码锁定
+        11: "rsyslog",        # 本地日志
+        12: "rsyslog",        # 远程日志
+        22: "sshd_config",    # 禁 root SSH
+        23: "sshd_config",    # 改 SSH 端口
+        25: "sysctl",         # 禁 ping
+    }
+
+    for fid, (item, _name) in items.items():
+        if fid not in config_items:
+            continue
+        config_type = config_items[fid]
+        supported, actual_path, actual_format = config_compat.is_version_supported(config_type)
+        detail = {
+            "id": fid,
+            "description": item.description,
+            "config_type": config_type,
+            "supported": supported,
+            "path": actual_path,
+            "format": actual_format,
+        }
+        details.append(detail)
+        if not supported:
+            if actual_path is None:
+                warnings.append(
+                    "编号 %d %s: 配置文件 %s 不存在(可新建), 格式 %s"
+                    % (fid, item.description, config_type, actual_format))
+            else:
+                errors.append(
+                    "编号 %d %s: 配置格式不兼容 %s (路径 %s)"
+                    % (fid, item.description, actual_format, actual_path))
+    return errors, warnings, details
+
+
 def run_preflight(snapshot_root="/var/lib/security-baseline/snapshots"):
     """执行全部前置检查。
 
