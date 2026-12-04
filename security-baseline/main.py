@@ -631,8 +631,8 @@ def run(items, config):
                     cprint("恢复加固失败: %s" % e, "red")
         print_line()
     elif mode == "check":
-        print(T("执行加固状态检测"))
-        print_line()
+        from cli_style import section, badge
+        section(T("执行加固状态检测"), "共 %d 项" % len(items))
         to_check = [k for k in items.keys() if not _should_skip(k)]
         check_results = _run_checks(items, to_check)
         for key in to_check:
@@ -644,9 +644,9 @@ def run(items, config):
             if detail:
                 print(detail, end="")
             if check_results[key]:
-                print(T("满足加固需求。"))
+                badge(T("满足加固需求。"), "ok")
             else:
-                cprint(T("注意：该加固项检测未通过。"), "red")
+                badge(T("注意：该加固项检测未通过。"), "fail")
 
         # 报告导出: --report html/xlsx/json/csv --output <path>
         report_fmt = getattr(config, "report", None)
