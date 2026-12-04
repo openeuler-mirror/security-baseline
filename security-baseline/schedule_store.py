@@ -149,3 +149,52 @@ def due_jobs(now=None):
         j for j in load_jobs()
         if j.get("status") == STATUS_PENDING and j.get("run_at", 0) <= now
     ]
+
+
+# ---- 任务执行历史 ----
+HISTORY_FILE = os.path.join(SCHEDULE_DIR, "schedule_history.json")
+
+
+def record_history(job, success, message):
+    """记录一次任务执行历史(独立文件, 不覆盖任务列表)。
+
+    与 update_job 更新任务状态互补: update_job 改任务当前状态,
+    本函数把每次执行追加到历史文件, 供审计追溯任务执行轨迹。
+    """
+    _ensure_dir()
+    history = []
+    if os.path.exists(HISTORY_FILE):
+        try:
+            with open(HISTORY_FILE, encoding="utf-8") as f:
+                history = json.load(f)
+            if not isinstance(history, list):
+                history = []
+        except (json.JSONDecodeError, IOError, OSError):
+            history = []
+    entry = {
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "job_id": job.get("job_id"),
+        "action": job.get("action"),
+        "item_ids": job.get("item_ids", []),
+        "success": success,
+        "message": message,
+    }
+    history.append(entry)
+    tmp = HISTORY_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(history, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, HISTORY_FILE)
+
+
+def load_history(limit=50):
+    """读取任务执行历史(倒序, 最新在前)。"""
+    if not os.path.exists(HISTORY_FILE):
+        return []
+    try:
+        with open(HISTORY_FILE, encoding="utf-8") as f:
+            history = json.load(f)
+    except (json.JSONDecodeError, IOError, OSError):
+        return []
+    if not isinstance(history, list):
+        return []
+    return list(reversed(history))[:limit]

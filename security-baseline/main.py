@@ -939,6 +939,28 @@ def run(items, config):
                 print("%s %s [%s]: %s" % (mark, job["job_id"], job["action"], msg))
             print_line()
 
+        elif sub == "history":
+            # 任务执行历史(独立于任务状态, 记录每次执行轨迹)
+            history = store.load_history(limit=50)
+            print("定时任务执行历史 (最近 %d 条)" % len(history))
+            print_line()
+            if not history:
+                print("暂无执行历史, 任务执行后自动记录。")
+            else:
+                rows = []
+                for e in history:
+                    rows.append([
+                        e["ts"],
+                        e["job_id"][:20],
+                        e["action"],
+                        ",".join(str(i) for i in e["item_ids"]) or "全部",
+                        "成功" if e["success"] else "失败",
+                        e["message"][:30],
+                    ])
+                print(render_table(
+                    ["时间", "任务ID", "动作", "加固项", "结果", "详情"], rows))
+            print_line()
+
         else:  # list
             jobs = store.load_jobs()
             print("定时任务列表 (共 %d 个)" % len(jobs))
@@ -1420,6 +1442,13 @@ if __name__ == "__main__":
         action="store_const",
         const="run",
         help="立即执行所有到期定时任务",
+    )
+    parser.add_argument(
+        "--schedule-history",
+        dest="schedule_action",
+        action="store_const",
+        const="history",
+        help="查看定时任务执行历史",
     )
     parser.add_argument(
         "--schedule-type",

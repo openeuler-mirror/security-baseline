@@ -90,7 +90,8 @@ def run_due_jobs(items, now=None, dry_run=False):
         else:
             ok, msg = False, "未知动作类型 '%s'" % action
 
-        # 更新任务状态与结果
+        # 更新任务状态与结果 + 记录执行历史
+        store.record_history(job, ok, msg)
         if ok:
             if job.get("repeat"):
                 # 重复任务: 推进到下一个周期, 状态回 pending
