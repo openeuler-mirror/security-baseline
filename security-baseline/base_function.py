@@ -99,6 +99,33 @@ class BaseFix:
     def check(self):
         pass
 
+    def change_plan(self):
+        """返回本加固项将修改的配置计划(用于网页展示'会修改哪些配置')。
+
+        返回 list[dict]: 每个元素 {"file": 配置文件路径, "action": 动作类型,
+        "detail": 具体修改内容描述}。
+
+        默认实现: 内置项先查 builtin_change_plans.BUILTIN_PLANS 静态计划,
+        未命中则返回基于 self.path 的通用描述; 声明式项覆盖此方法
+        从操作原语自动生成精确计划。
+        """
+        if not self.path:
+            return []
+        # 内置项静态计划(高频项提供精确描述)
+        try:
+            from builtin_change_plans import get_builtin_plan
+            plan = get_builtin_plan(self.id)
+            if plan is not None:
+                return plan
+        except ImportError:
+            pass
+        # 通用描述兜底
+        return [{
+            "file": self.path,
+            "action": "modify",
+            "detail": "按加固逻辑修改(详见加固项描述)",
+        }]
+
     # ------- 声明式共性助手(功能增强4/4) -------
     # 把最高频的 "grep 找行 -> 有则替换/无则追加 -> 重启服务" 流程
     # 统一成一行调用, 消除各加固项里重复的样板代码块。
