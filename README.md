@@ -121,7 +121,7 @@ security-baseline --mode item-run --validate <路径>        # 单项试运行
 ##### 加固分组
 
 加固项按用途/场景分组管理, 执行默认指令时只执行默认分组内容。
-内置分组: default(全部 48 项)/account/network/service/logging/filesystem/ssh/sysctl,
+内置分组: default(全部 103 项)/account/network/service/logging/filesystem/kernel/ssh/sysctl/audit/access,
 支持自定义分组(/etc/security-baseline/groups.json)。
 
 ```bash
@@ -129,6 +129,23 @@ security-baseline --mode groups              # 查看分组列表
 security-baseline --mode fix --group ssh     # 按分组执行(只执行 ssh 组项)
 security-baseline --mode fix --group account # 按分组执行(只执行 account 组项)
 ```
+
+##### 按服务加固
+
+针对特定服务的加固项集合, 支持按服务分组执行:
+nginx(1 项)/httpd(3 项)/mysql(2 项)/redis(3 项)/postgresql(1 项)/ssh(17 项)。
+
+```bash
+security-baseline --mode fix --group mysql      # 按服务加固 MySQL
+security-baseline --mode fix --group redis      # 按服务加固 Redis
+security-baseline --mode fix --group nginx      # 按服务加固 Nginx
+# 网页面板 → 分组管理 → 按服务加固下拉选择
+```
+
+##### 网页编辑加固分组
+
+网页面板 → 分组管理: 创建/编辑/删除自定义分组, 勾选调整分组内加固项,
+内置分组只读。自定义分组保存到 /etc/security-baseline/groups.json。
 
 ##### 扩展加固项(ID 200~251)
 
