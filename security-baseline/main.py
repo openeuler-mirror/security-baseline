@@ -251,6 +251,7 @@ def run(items, config):
 
         # fix 前自动创建快照(非 dry-run 且非 sandbox 时): 备份所有将修改的文件,
         # 支持 --mode restore --snapshot <id> 精确还原到本次加固前状态
+        snap_id = None
         if not dry_run and not sandbox_dir and to_fix:
             from snapshot import create_snapshot, rotate_snapshots
             snap_id, backed = create_snapshot(items, to_fix)
@@ -267,6 +268,8 @@ def run(items, config):
                 cprint("快照轮转: 删除 %d 个最旧快照 (保留最近 %d 个)" % (len(deleted), max_snaps), "yellow")
             print_line()
 
+        atomic = getattr(config, "atomic", False)
+        done_ids = []
         for key in to_fix:
             if dry_run:
                 print(
@@ -288,7 +291,30 @@ def run(items, config):
                 "加固,内容为",
                 items[key][0].description,
             )
-            items[key][0].run()
+            try:
+                items[key][0].run()
+                done_ids.append(key)
+            except Exception as e:
+                # --atomic 事务模式: 任一项失败, 用本轮快照回滚所有已执行项
+                if atomic and snap_id is not None:
+                    cprint(
+                        "编号 %d 加固失败: %s" % (key, e),
+                        "red",
+                    )
+                    cprint(
+                        "--atomic 已启用, 正在用快照 %s 回滚已执行的 %d 个加固项..."
+                        % (snap_id, len(done_ids)),
+                        "yellow",
+                    )
+                    from snapshot import restore_snapshot
+                    restored, skipped, _ = restore_snapshot(snap_id)
+                    cprint(
+                        "回滚完成: 还原 %d 个文件, 跳过 %d 个; 系统已恢复到加固前状态"
+                        % (restored, skipped),
+                        "yellow",
+                    )
+                    sys.exit(3)
+                raise
             print_line()
 
         # sandbox 模式执行后: 逐项打印 diff, 展示"如果真实执行会改什么"
@@ -840,6 +866,13 @@ if __name__ == "__main__":
         choices=["snapshot", "backup"],
         help="还原来源: snapshot(默认,快照) 或 backup(老滚动备份), 配合 --mode restore 使用",
         default="snapshot",
+    )
+    parser.add_argument(
+        "--atomic",
+        dest="atomic",
+        action="store_true",
+        help="事务模式: fix 时任一加固项失败, 自动用本轮快照回滚所有已执行项",
+        default=False,
     )
     parser.add_argument(
         "--snapshot-max",
