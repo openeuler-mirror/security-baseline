@@ -2,22 +2,27 @@
 Description=CTyunOS Security Baseline Hardening Daemon
 # 在 sshd 之后启动: 加固项可能重启 sshd, 避免启动顺序竞争
 After=network.target sshd.service
-# 文档指向仓库, 便于运维查加固项含义
 Documentation=https://gitlab.ctyun.cn/org-ctyunos/security-baseline
 
 [Service]
 Type=simple
-# 以守护模式运行, 默认每 3600s 全量巡检一次;
-# --allow-dangerous 不默认开启, 高危项(22/23)由护栏拦截
-ExecStart=/usr/bin/security-baseline --daemon --interval 3600
+# 守护模式巡检; 支持通过环境变量定制维护项与间隔:
+#   SECURITY_BASELINE_OPTS="--opt 1 4 7"      只维护指定项
+#   SECURITY_BASELINE_OPTS="--template standard"  用模板维护
+#   SECURITY_BASELINE_INTERVAL=1800           巡检间隔(秒)
+# 命令行默认值亦可由 /etc/security-baseline.conf 配置文件提供
+Environment=SECURITY_BASELINE_OPTS=
+Environment=SECURITY_BASELINE_INTERVAL=3600
+ExecStart=/bin/sh -c '/usr/bin/security-baseline --daemon --interval $SECURITY_BASELINE_INTERVAL $SECURITY_BASELINE_OPTS'
 # 加固工具需要改系统配置, 必须 root; 不做 User= 降权
 Restart=on-failure
 RestartSec=30
-# 单实例保护: 与 main.py 的 lock_file_path 对齐
 PIDFile=/var/log/security-baseline/security-baseline.pid
-# 加固工具要改 /etc /etc/ssh 等, 不能开 ProtectSystem=strict;
-# 仅做最低限度沙箱: 不创建临时私有命名空间(避免备份路径不可见)
 NoNewPrivileges=false
+# 状态与日志查询(运维手册):
+#   security-baseline --mode daemon-status   最近一轮巡检状态
+#   security-baseline --mode daemon-log      最近 100 条自动加固日志
+#   journalctl -u security-baseline          systemd 运行日志
 
 [Install]
 WantedBy=multi-user.target

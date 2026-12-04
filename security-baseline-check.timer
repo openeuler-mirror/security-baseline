@@ -1,0 +1,13 @@
+[Unit]
+Description=CTyunOS Security Baseline Periodic Check Timer
+Documentation=https://gitlab.ctyun.cn/org-ctyunos/security-baseline
+
+[Timer]
+# 每小时执行一次单轮巡检; 首次启动 5 分钟后开始
+OnBootSec=5min
+OnUnitActiveSec=1h
+# 错过执行(如休眠)开机后立即补一次
+Persistent=true
+
+[Install]
+WantedBy=timers.target

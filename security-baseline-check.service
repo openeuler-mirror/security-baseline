@@ -1,0 +1,10 @@
+[Unit]
+Description=CTyunOS Security Baseline One-shot Check
+Documentation=https://gitlab.ctyun.cn/org-ctyunos/security-baseline
+
+[Service]
+Type=oneshot
+# 单轮巡检(--once): 执行一轮检测/加固即退出, 由 .timer 定时触发
+# 与常驻 daemon(security-baseline.service)二选一, 不要同时启用
+ExecStart=/usr/bin/security-baseline --daemon --once
+# 单轮也写 last_run.json 与 daemon.log, 查询方式与常驻模式一致
