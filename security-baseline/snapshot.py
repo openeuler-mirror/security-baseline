@@ -132,9 +132,13 @@ def create_snapshot(items, fix_ids, snapshot_id=None):
     return snapshot_id, backed_files
 
 
-def rotate_snapshots(max_keep=DEFAULT_MAX_SNAPSHOTS):
+def rotate_snapshots(max_keep=DEFAULT_MAX_SNAPSHOTS, max_age_days=None):
     """快照轮转: 保留最近 max_keep 个快照, 删除更旧的;
-    并清理共享区中不再被任何快照引用的文件。
+    可选按时间清理超过 max_age_days 天的快照; 并清理共享区孤儿文件。
+
+    参数:
+      max_keep       数量维度: 保留最近 N 个
+      max_age_days   时间维度: 删除创建时间超过 N 天的快照(基于快照 ID 时间戳)
 
     返回删除的快照 ID 列表。快照目录只含 meta.json, 物理文件
     全部在共享区, 删除快照目录不影响其他快照。
@@ -146,6 +150,21 @@ def rotate_snapshots(max_keep=DEFAULT_MAX_SNAPSHOTS):
         if d != "_shared" and os.path.exists(_meta_path(d))
     ]
     deleted = []
+
+    # 时间维度: 清理超过 max_age_days 的快照
+    if max_age_days is not None:
+        cutoff = time.time() - max_age_days * 86400
+        expired = []
+        for sid in all_ids:
+            ts = _snapshot_timestamp(sid)
+            if ts is not None and ts < cutoff:
+                expired.append(sid)
+        for sid in expired:
+            shutil.rmtree(_snapshot_dir(sid), ignore_errors=True)
+            deleted.append(sid)
+        all_ids = [s for s in all_ids if s not in expired]
+
+    # 数量维度: 保留最近 max_keep 个
     if len(all_ids) > max_keep:
         to_delete = all_ids[: len(all_ids) - max_keep]
         for sid in to_delete:
@@ -153,8 +172,17 @@ def rotate_snapshots(max_keep=DEFAULT_MAX_SNAPSHOTS):
             deleted.append(sid)
 
     # 清理共享区孤儿文件: 收集剩余快照的全部引用后比对
-    _gc_shared_files()
+    if deleted:
+        _gc_shared_files()
     return deleted
+
+
+def _snapshot_timestamp(snapshot_id):
+    """从快照 ID(YYYYmmdd-HHMMSS 格式)解析时间戳, 失败返回 None。"""
+    try:
+        return time.mktime(time.strptime(snapshot_id, "%Y%m%d-%H%M%S"))
+    except (ValueError, TypeError):
+        return None
 
 
 def _gc_shared_files():

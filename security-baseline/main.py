@@ -314,11 +314,13 @@ def run(items, config):
                 % (snap_id, len(backed), dedup_count, snap_id),
                 "green",
             )
-            # 快照轮转: 保留最近 N 个, 删除更旧的
+            # 快照轮转: 数量维度保留最近 N 个, 时间维度可选按天清理
             max_snaps = getattr(config, "snapshot_max", 10)
-            deleted = rotate_snapshots(max_keep=max_snaps)
+            max_age = getattr(config, "snapshot_max_age", None)
+            deleted = rotate_snapshots(max_keep=max_snaps, max_age_days=max_age)
             if deleted:
-                cprint("快照轮转: 删除 %d 个最旧快照 (保留最近 %d 个)" % (len(deleted), max_snaps), "yellow")
+                age_hint = " / 超过%d天" % max_age if max_age else ""
+                cprint("快照轮转: 删除 %d 个快照 (保留最近 %d 个%s)" % (len(deleted), max_snaps, age_hint), "yellow")
             print_line()
 
         atomic = getattr(config, "atomic", False)
@@ -1247,6 +1249,14 @@ if __name__ == "__main__":
         type=int,
         help="快照轮转保留数量, 超过后删除最旧快照; 默认 10",
         default=10,
+    )
+    parser.add_argument(
+        "--snapshot-max-age",
+        dest="snapshot_max_age",
+        type=int,
+        metavar="DAYS",
+        help="快照保留天数, 超过后按时间清理(与数量轮转叠加); 缺省不按时间清理",
+        default=None,
     )
     parser.add_argument(
         "--sandbox",
