@@ -810,6 +810,19 @@ def run(items, config):
         print("通过: %d / 未通过: %d / 共: %d" % (passed, len(failed_rows), len(rows_data)))
         print("导出完整报告: --mode check --report html")
         print_line()
+    elif mode == "env-check":
+        # 系统环境检查: 采集内核/发行版/服务/SELINUX/网络等关键信息,
+        # 展示当前环境状态, 便于评估加固预期是否适用
+        import env_check
+        from base_function import render_table
+        print("系统环境检查")
+        print_line()
+        env = env_check.collect_env()
+        rows = [[k, v] for k, v in sorted(env.items())]
+        print(render_table(["检查项", "当前值"], rows))
+        print()
+        print("环境指纹: %s (关键项 hash, 环境变化时指纹改变)" % env_check.env_fingerprint(env))
+        print_line()
     elif mode == "audit":
         # 查看加固操作审计日志
         import audit_log
@@ -1410,7 +1423,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/preview/audit/deps/baseline-report/schedule/fix-state/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/preview/audit/deps/baseline-report/env-check/schedule/fix-state/show"
             % mode,
             "red",
         )
@@ -1426,7 +1439,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "preview", "audit", "deps", "baseline-report", "schedule", "fix-state", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "preview", "audit", "deps", "baseline-report", "env-check", "schedule", "fix-state", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
