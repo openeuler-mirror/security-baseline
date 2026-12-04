@@ -32,6 +32,10 @@ _SUPPORTED_KEYS = {
     "web_port": ("web_port", int),
     "parallel": ("parallel", lambda x: x.lower() in ("on", "true", "1", "yes")),
     "parallel_workers": ("parallel_workers", int),
+    "pre_fix_hook": ("pre_fix_hook", str),
+    "post_fix_hook": ("post_fix_hook", str),
+    "pre_check_hook": ("pre_check_hook", str),
+    "post_check_hook": ("post_check_hook", str),
 }
 
 
