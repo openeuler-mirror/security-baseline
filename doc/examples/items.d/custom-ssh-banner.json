@@ -1,0 +1,19 @@
+{
+  "name": "custom_ssh_banner",
+  "id": 100,
+  "description": "SSH 登录横幅合规声明(声明式示例)",
+  "severity": "low",
+  "suggestion": "设置登录横幅为合规声明文本, 起到法律警示作用",
+  "path": "/etc/ssh/banner",
+  "actions": [
+    {"type": "set_line", "pattern": "^Authorized", "line": "Authorized users only. All activities may be monitored and reported."},
+    {"type": "chmod", "mode": "644"}
+  ],
+  "checks": [
+    {"type": "line_exists", "pattern": "^Authorized users only"},
+    {"type": "mode_equals", "mode": "644"}
+  ],
+  "recover": [
+    {"type": "remove_lines", "patterns": ["^Authorized users only"]}
+  ]
+}

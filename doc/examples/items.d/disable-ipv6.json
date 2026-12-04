@@ -1,0 +1,21 @@
+{
+  "name": "disable_ipv6",
+  "id": 101,
+  "description": "禁用 IPv6 协议栈(声明式示例)",
+  "severity": "medium",
+  "suggestion": "不使用 IPv6 的网络环境建议禁用, 缩小网络攻击面",
+  "path": "/etc/sysctl.conf",
+  "actions": [
+    {"type": "set_line", "pattern": "^net.ipv6.conf.all.disable_ipv6", "line": "net.ipv6.conf.all.disable_ipv6 = 1"},
+    {"type": "set_line", "pattern": "^net.ipv6.conf.default.disable_ipv6", "line": "net.ipv6.conf.default.disable_ipv6 = 1"},
+    {"type": "shell", "command": "sysctl -p >/dev/null 2>&1"}
+  ],
+  "checks": [
+    {"type": "line_contains", "pattern": "^net.ipv6.conf.all.disable_ipv6", "text": "1"},
+    {"type": "line_contains", "pattern": "^net.ipv6.conf.default.disable_ipv6", "text": "1"}
+  ],
+  "recover": [
+    {"type": "remove_lines", "patterns": ["^net.ipv6.conf.all.disable_ipv6", "^net.ipv6.conf.default.disable_ipv6"]},
+    {"type": "shell", "command": "sysctl -p >/dev/null 2>&1"}
+  ]
+}
