@@ -347,7 +347,21 @@ def run(items, config):
             try:
                 items[key][0].run()
                 done_ids.append(key)
+                # 记录加固状态(供恢复加固时知道该恢复什么/恢复到哪)
+                if snap_id is not None:
+                    try:
+                        import state_tracker
+                        state_tracker.record_fix(key, snap_id, "success")
+                    except Exception:
+                        pass  # 状态记录失败不影响加固主流程
             except Exception as e:
+                # 失败也记录结果
+                if snap_id is not None:
+                    try:
+                        import state_tracker
+                        state_tracker.record_fix(key, snap_id, "failed")
+                    except Exception:
+                        pass
                 # --atomic 事务模式: 任一项失败, 用本轮快照回滚所有已执行项
                 if atomic and snap_id is not None:
                     cprint(
