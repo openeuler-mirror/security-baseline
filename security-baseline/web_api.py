@@ -27,6 +27,7 @@ DANGEROUS_ITEMS = {
     23: "openssh端口修改为非22号端口",
 }
 import json
+import os
 import time
 
 from web_server import route, Response
@@ -623,6 +624,28 @@ def api_sandbox_destroy(request):
         return _error("隔离环境 '%s' 不存在" % sandbox_id, 404)
     except Exception as e:
         return _error("销毁隔离环境失败: %s" % e, 500)
+
+
+@route("GET", "/api/check-state")
+def api_check_state(request):
+    """读取最近 check 保存的状态(--save-state), 供外部监控系统接入。
+
+    路径与 CLI --save-state 一致, 支持 SECURITY_BASELINE_STATE_FILE 覆盖。
+    文件不存在返回 404 且给提示(引导先执行 check --save-state)。
+    """
+    state_file = os.environ.get(
+        "SECURITY_BASELINE_STATE_FILE",
+        "/var/log/security-baseline/check_state.json",
+    )
+    if not os.path.exists(state_file):
+        return _error("无已保存状态, 先执行: --mode check --save-state", 404)
+    try:
+        with open(state_file, encoding="utf-8") as f:
+            state = json.load(f)
+        state["state_file"] = state_file
+        return _json(state)
+    except (json.JSONDecodeError, IOError, OSError) as e:
+        return _error("读取状态失败: %s" % e, 500)
 
 
 @route("GET", "/api/groups")
