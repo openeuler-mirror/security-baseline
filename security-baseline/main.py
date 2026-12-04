@@ -104,6 +104,43 @@ def items_all_ids():
 VERSION = "0.1.1-8"
 
 
+def _run_hook(script, hook_name, item_ids):
+    """执行自定义钩子脚本(加固前后)。
+
+    参数:
+      script    钩子脚本路径(可执行)
+      hook_name 钩子名称(pre_fix/post_fix, 传给脚本作 argv[1])
+      item_ids  目标加固项 ID 列表(传给脚本作 argv[2], 逗号分隔)
+    """
+    import os
+    import subprocess
+    from log_setup import get_logger
+    logger = get_logger()
+    if not os.path.isfile(script) or not os.access(script, os.X_OK):
+        cprint("警告: 钩子脚本不存在或不可执行, 跳过: %s" % script, "yellow")
+        return
+    ids_str = ",".join(str(i) for i in item_ids)
+    try:
+        proc = subprocess.run(
+            [script, hook_name, ids_str],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if proc.returncode == 0:
+            cprint("钩子 %s 执行成功: %s" % (hook_name, script), "blue")
+            logger.info("钩子 %s 执行成功: %s, 输出: %s", hook_name, script, proc.stdout.strip()[:100])
+        else:
+            cprint("警告: 钩子 %s 返回非零(%d): %s" % (hook_name, proc.returncode, script), "yellow")
+            logger.warning("钩子 %s 返回非零(%d): %s, stderr: %s", hook_name, proc.returncode, script, proc.stderr.strip()[:100])
+    except subprocess.TimeoutExpired:
+        cprint("警告: 钩子 %s 执行超时(60s): %s" % (hook_name, script), "yellow")
+        logger.error("钩子 %s 执行超时(60s): %s", hook_name, script)
+    except (OSError, ValueError) as e:
+        cprint("警告: 钩子 %s 执行失败: %s: %s" % (hook_name, script, e), "yellow")
+        logger.error("钩子 %s 执行失败: %s: %s", hook_name, script, e)
+
+
 def _parse_time(text):
     """解析时间字符串为 epoch 秒。
 
@@ -491,6 +528,10 @@ def run(items, config):
         print(T("执行系统加固"))
         print_line()
 
+        # 收集本次将执行的加固项, 供快照与实际执行共用;
+        # 必须在 preflight/impact_assessment 之前定义(它们需要 to_fix)
+        to_fix = [key for key in items.keys() if not _should_skip(key)]
+
         # 前置系统检查: fix 前验证系统环境(磁盘/权限/依赖命令/文件系统可写),
         # 避免加固到一半因环境问题失败; 有 error 级问题拒绝执行
         if not dry_run:
@@ -550,8 +591,11 @@ def run(items, config):
             except ImportError:
                 pass  # preflight 模块缺失不影响主流程
 
-        # 收集本次将执行的加固项, 供快照与实际执行共用
-        to_fix = [key for key in items.keys() if not _should_skip(key)]
+        # pre_fix_hook: 加固前执行自定义钩子(如停服务/备份自定义数据),
+        # 必须在 to_fix 定义之后调用(钩子需要目标项列表)
+        pre_hook = getattr(config, "pre_fix_hook", None)
+        if pre_hook and not dry_run:
+            _run_hook(pre_hook, "pre_fix", to_fix)
 
         # 按依赖关系拓扑排序: 依赖项先执行, 循环依赖按原顺序追加并警告
         # 依赖来源: 硬编码(BUILTIN_DEPS) + 路径推断(同文件顺序) + 服务推断(改配置依赖启用)
@@ -776,6 +820,11 @@ def run(items, config):
                         sys.exit(3)
                     raise
                 print_line()
+
+        # post_fix_hook: 加固完成后执行自定义钩子(如启服务/发送自定义通知)
+        post_hook = getattr(config, "post_fix_hook", None)
+        if post_hook and not dry_run and sb is None:
+            _run_hook(post_hook, "post_fix", done_ids)
 
         # fix 执行结果导出: --report html/xlsx/json/csv --output <path>
         # 加固完成后逐项重新 check, 生成"加固后状态"报告
@@ -2338,6 +2387,22 @@ if __name__ == "__main__":
         dest="baseline",
         type=str,
         help="基线快照 ID, 配合 --mode fix-history-diff 使用; 缺省用该快照前一个",
+        default=None,
+    )
+    parser.add_argument(
+        "--pre-hook",
+        dest="pre_fix_hook",
+        type=str,
+        metavar="SCRIPT",
+        help="加固前执行自定义钩子脚本(argv[1]=pre_fix, argv[2]=目标项ID列表)",
+        default=None,
+    )
+    parser.add_argument(
+        "--post-hook",
+        dest="post_fix_hook",
+        type=str,
+        metavar="SCRIPT",
+        help="加固完成后执行自定义钩子脚本(argv[1]=post_fix, argv[2]=成功项ID列表)",
         default=None,
     )
     parser.add_argument(
