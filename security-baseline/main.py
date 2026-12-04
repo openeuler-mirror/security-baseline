@@ -135,6 +135,67 @@ def _parse_time(text):
     return None
 
 
+def _interactive_select(items, config):
+    """交互式勾选加固项与模式, 返回 (items, config)(可能修改 config.mode/fixed_things)。
+
+    流程:
+      1. 勾选加固项(多选列表, 预选当前 fix_things)
+      2. 选择模式(单选列表)
+      3. 返回修改后的 items 与 config
+    取消时返回 (None, None)。
+    """
+    from cli_interactive import checkbox_list, radio_list, InteractiveError
+    from i18n import is_chinese
+
+    # 1. 勾选加固项
+    item_options = []
+    for fid in sorted(items.keys()):
+        item = items[fid][0]
+        label = "[%3d] %s (%s)" % (
+            fid,
+            item.description,
+            getattr(item, "severity", "medium"),
+        )
+        item_options.append((label, fid))
+    preselected = set()
+    if config.fixed_things:
+        for i, (_label, fid) in enumerate(item_options):
+            if fid in config.fixed_things:
+                preselected.add(i)
+
+    title = "选择要操作的加固项(空格勾选, 回车确认):" if is_chinese() else \
+        "Select hardening items (Space to toggle, Enter to confirm):"
+    selected_ids = checkbox_list(title, item_options, preselected)
+    if selected_ids is None:
+        return None, None
+    if not selected_ids:
+        print("未选择任何加固项。" if is_chinese() else "No items selected.")
+        return None, None
+    config.fixed_things = selected_ids
+
+    # 2. 选择模式
+    mode_options = [
+        (("检测 (check)", "check") if is_chinese() else ("Check", "check")),
+        (("加固 (fix)", "fix") if is_chinese() else ("Fix", "fix")),
+        (("预览 (preview)", "preview") if is_chinese() else ("Preview", "preview")),
+        (("还原 (restore)", "restore") if is_chinese() else ("Restore", "restore")),
+    ]
+    mode_title = "选择操作模式:" if is_chinese() else "Select mode:"
+    default_mode = 0
+    for i, (_label, value) in enumerate(mode_options):
+        if value == config.mode:
+            default_mode = i
+            break
+    selected_mode = radio_list(mode_title, mode_options, default_mode)
+    if selected_mode is None:
+        return None, None
+    config.mode = selected_mode
+
+    print()
+    print("已选择 %d 个加固项, 模式: %s" % (len(selected_ids), selected_mode))
+    return items, config
+
+
 def _run_checks(items, keys):
     """串行执行 check 并返回结果, 输出捕获后由调用方按编号顺序回放。
 
@@ -264,6 +325,17 @@ def run(items, config):
     if config.need_version:
         print(VERSION + "\n")
         return
+
+    # 交互式勾选: --interactive 时在 TTY 终端勾选加固项与模式
+    if getattr(config, "interactive", False):
+        try:
+            items, config = _interactive_select(items, config)
+        except Exception as e:
+            cprint("交互式勾选失败: %s" % e, "red")
+            sys.exit(2)
+        if items is None:
+            print("已取消。")
+            return
     mode = config.mode
     fix_things = config.fixed_things
     force = config.force_backup
@@ -1701,6 +1773,14 @@ if __name__ == "__main__":
         choices=["zh_CN", "en_US"],
         help="界面语言: zh_CN 中文(默认) 或 en_US 英文; 系统不支持中文时自动英文",
         default=None,
+    )
+    parser.add_argument(
+        "--interactive",
+        "-i",
+        dest="interactive",
+        action="store_true",
+        help="交互式勾选模式: TTY 终端勾选加固项与模式, 无需记忆命令参数",
+        default=False,
     )
     parser.add_argument(
         "--snapshot-max",
