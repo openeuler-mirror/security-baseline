@@ -293,11 +293,12 @@ def _run_daemon_once(items, should_skip):
     print("详细日志: --mode daemon-log 或 %s" % daemon_log.LOG_FILE)
 
 
-def _run_daemon_loop(items, should_skip, interval, fix_things=None, once=False):
+def _run_daemon_loop(items, should_skip, interval, fix_things=None, once=False,
+                     daemon_web=True, web_port=8080):
     """daemon 模式主循环: 单轮执行 + 间隔调度, 支持 Ctrl+C 优雅退出。
 
     once=True 时只执行单轮巡检即返回, 便于 cron/脚本集成与手动触发。
-    daemon 启动时自动开启 Web 监控面板(一直开模式), 随 daemon 生命周期。"""
+    daemon_web=True 时启动时自动开启 Web 监控面板(一直开, 随 daemon 生命周期)。"""
     # 启动时打印本次维护的加固项清单
     maintained = [k for k in items.keys() if not should_skip(k)]
     print("守护模式启动, 维护加固项 %d 个: %s" % (
@@ -307,22 +308,27 @@ def _run_daemon_loop(items, should_skip, interval, fix_things=None, once=False):
     if fix_things:
         print("(由 --opt/--template 指定; 危险项 22/23 仍受护栏拦截)")
 
-    # daemon 启动时自动开启 Web 监控面板(一直开, 随 daemon 生命周期)
+    # daemon 启动时自动开启 Web 监控面板(一直开, 随 daemon 生命周期);
+    # 可通过 --no-web 参数 / 配置文件 daemon_web=off / 环境变量
+    # SECURITY_BASELINE_DAEMON_WEB=off 禁用自动开启
     web_manager = None
     if not once:
-        try:
-            import web_lifecycle
-            import web_api  # noqa: F401
-            import web_ui  # noqa: F401
-            web_manager = web_lifecycle.get_manager()
-            if not web_manager.is_running():
-                def _on_web_started(server):
-                    host, port = server.server_address
-                    print("Web 监控面板已随 daemon 启动: http://%s:%d" % (host, port))
-                web_manager.start(host="127.0.0.1", port=8080, mode="always",
-                                  on_started=_on_web_started)
-        except Exception as e:
-            print("Web 监控面板启动失败(不影响 daemon): %s" % e)
+        if daemon_web:
+            try:
+                import web_lifecycle
+                import web_api  # noqa: F401
+                import web_ui  # noqa: F401
+                web_manager = web_lifecycle.get_manager()
+                if not web_manager.is_running():
+                    def _on_web_started(server):
+                        host, port = server.server_address
+                        print("Web 监控面板已随 daemon 启动: http://%s:%d" % (host, port))
+                    web_manager.start(host="127.0.0.1", port=web_port, mode="always",
+                                      on_started=_on_web_started)
+            except Exception as e:
+                print("Web 监控面板启动失败(不影响 daemon): %s" % e)
+        else:
+            print("Web 监控面板自动开启已禁用(--no-web / daemon_web=off)")
 
     if once:
         print("单轮巡检模式(--once): 执行一轮后退出")
@@ -416,6 +422,8 @@ def run(items, config):
         _run_daemon_loop(
             items, _should_skip, interval, fix_things,
             once=getattr(config, "daemon_once", False),
+            daemon_web=getattr(config, "daemon_web", True),
+            web_port=getattr(config, "web_port", 8080),
         )
         return
     if mode == "fix":
@@ -1933,6 +1941,13 @@ if __name__ == "__main__":
         metavar="N",
         help="并行执行的线程数, 默认 4",
         default=4,
+    )
+    parser.add_argument(
+        "--no-web",
+        dest="daemon_web",
+        action="store_false",
+        help="daemon 模式禁用自动开启 Web 监控面板(默认开启)",
+        default=None,
     )
     parser.add_argument(
         "--check-deps",
