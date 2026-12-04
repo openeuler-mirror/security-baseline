@@ -11,6 +11,7 @@ import argparse
 import sys
 from mapping import catch_items
 from base_function import print_config, print_desc, print_line, cprint
+from i18n import T, init_language, get_language
 import time
 
 
@@ -323,8 +324,8 @@ def run(items, config):
         dry_run = getattr(config, "dry_run", False)
         sandbox_dir = getattr(config, "sandbox", None)
         if dry_run:
-            cprint("[DRY-RUN] 只打印将执行的动作, 不会真正修改系统配置", "yellow")
-        print("执行系统加固")
+            cprint(T("[DRY-RUN] 只打印将执行的动作, 不会真正修改系统配置"), "yellow")
+        print(T("执行系统加固"))
         print_line()
 
         # 前置系统检查: fix 前验证系统环境(磁盘/权限/依赖命令/文件系统可写),
@@ -630,22 +631,22 @@ def run(items, config):
                     cprint("恢复加固失败: %s" % e, "red")
         print_line()
     elif mode == "check":
-        print("执行加固状态检测")
+        print(T("执行加固状态检测"))
         print_line()
         to_check = [k for k in items.keys() if not _should_skip(k)]
         check_results = _run_checks(items, to_check)
         for key in to_check:
             print_line()
-            print("检测加固项,编号", key, ",名称：", items[key][0].description)
+            print(T("检测加固项,编号"), key, T(",名称："), items[key][0].description)
             print_line(False)
             # 回放 check 期间捕获的 print 输出(如密码策略明细)
             detail = check_results.get((key, "output"), "")
             if detail:
                 print(detail, end="")
             if check_results[key]:
-                print("满足加固需求。")
+                print(T("满足加固需求。"))
             else:
-                cprint("注意：该加固项检测未通过。", "red")
+                cprint(T("注意：该加固项检测未通过。"), "red")
 
         # 报告导出: --report html/xlsx/json/csv --output <path>
         report_fmt = getattr(config, "report", None)
@@ -1694,6 +1695,14 @@ if __name__ == "__main__":
         default=None,
     )
     parser.add_argument(
+        "--lang",
+        dest="lang",
+        type=str,
+        choices=["zh_CN", "en_US"],
+        help="界面语言: zh_CN 中文(默认) 或 en_US 英文; 系统不支持中文时自动英文",
+        default=None,
+    )
+    parser.add_argument(
         "--snapshot-max",
         dest="snapshot_max",
         type=int,
@@ -1848,6 +1857,13 @@ if __name__ == "__main__":
     apply_to_parser(parser)
 
     config = parser.parse_args()
+
+    # 语言初始化: 默认中文, 系统不支持中文自动英文, --lang 可显式切换;
+    # 必须在 parse_args 之后(config.lang 才有值)
+    init_language(force=getattr(config, "lang", None))
+    if get_language() == "en_US":
+        print("[i18n] English output enabled (system locale or --lang).")
+
     fixed_items = catch_items()
 
     # 全局异常兜底: 未捕获异常写统一日志(带堆栈)再以非零码退出,
