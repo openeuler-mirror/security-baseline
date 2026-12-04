@@ -109,6 +109,28 @@ def check_backup_system(backup_dir="/etc/._initialbak",
     return None
 
 
+def verify_backup_integrity(items, backup_dir="/etc/._initialbak"):
+    """验证备份完整性: 每个有 path 的加固项, 其备份文件存在且可读。
+
+    返回 (missing, corrupted):
+      missing    list[int], 无备份的项 ID
+      corrupted  list[int], 备份文件不可读的项 ID
+    """
+    missing = []
+    corrupted = []
+    for fid, (item, _name) in items.items():
+        path = getattr(item, "path", "")
+        if not path:
+            continue
+        bak_file = os.path.join(backup_dir, os.path.basename(path) + "_initialbak")
+        if not os.path.exists(bak_file):
+            missing.append(fid)
+            continue
+        if not os.access(bak_file, os.R_OK):
+            corrupted.append(fid)
+    return missing, corrupted
+
+
 def run_preflight(snapshot_root="/var/lib/security-baseline/snapshots"):
     """执行全部前置检查。
 

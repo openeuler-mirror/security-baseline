@@ -339,6 +339,17 @@ def run(items, config):
                         cprint("前置检查未通过, 拒绝执行加固", "red")
                         sys.exit(2)
                     print_line()
+                # --verify-backup: 执行前验证已有备份完整性,
+                # 无备份/备份不可读的项列出警告(首次加固无备份属正常, 仅提示)
+                if getattr(config, "verify_backup", False):
+                    missing, corrupted = preflight.verify_backup_integrity(items, backup_path)
+                    if missing or corrupted:
+                        print("备份完整性检查:")
+                        if missing:
+                            cprint("  无备份的项(%d): %s (首次加固属正常)" % (len(missing), ",".join(str(i) for i in missing)), "yellow")
+                        if corrupted:
+                            cprint("  备份不可读的项(%d): %s" % (len(corrupted), ",".join(str(i) for i in corrupted)), "red")
+                        print_line()
             except ImportError:
                 pass  # preflight 模块缺失不影响主流程
 
@@ -1537,6 +1548,13 @@ if __name__ == "__main__":
         dest="check_deps",
         action="store_true",
         help="fix 前校验加固项依赖顺序, 校验失败拒绝执行",
+        default=False,
+    )
+    parser.add_argument(
+        "--verify-backup",
+        dest="verify_backup",
+        action="store_true",
+        help="fix 前验证已有备份完整性, 列出无备份/备份不可读的项",
         default=False,
     )
     parser.add_argument(
