@@ -725,6 +725,50 @@ def run(items, config):
             print()
             print("满足项 %d 个未列出; 导出完整报告: --mode check --report html" % (len(rows_data) - len(failed_rows)))
         print_line()
+    elif mode == "baseline-report":
+        # 基线对比报告: 当前系统与基线要求的完整差距,
+        # 汇总所有加固项的 状态/危害/当前配置/建议, 按危害分组展示
+        from report import collect_report_data
+        from base_function import render_table
+        print("基线对比报告")
+        print_line()
+        to_check = [k for k in items.keys() if not _should_skip(k)]
+        check_results = _run_checks(items, to_check)
+        bool_results = {k: v for k, v in check_results.items() if isinstance(k, int)}
+        rows_data = collect_report_data(
+            {k: v for k, v in items.items() if k in bool_results},
+            bool_results,
+        )
+        # 按危害分组统计
+        from collections import Counter
+        sev_total = Counter(r["severity"] for r in rows_data)
+        sev_failed = Counter(r["severity"] for r in rows_data if not r["satisfied"])
+        print("危害分布: high %d / medium %d / low %d" % (
+            sev_total.get("high", 0), sev_total.get("medium", 0), sev_total.get("low", 0)))
+        print("未通过: high %d / medium %d / low %d" % (
+            sev_failed.get("high", 0), sev_failed.get("medium", 0), sev_failed.get("low", 0)))
+        print_line()
+        # 未通过项按危害排序展示
+        failed_rows = [r for r in rows_data if not r["satisfied"]]
+        sev_order = {"high": 0, "medium": 1, "low": 2}
+        failed_rows.sort(key=lambda r: (sev_order.get(r["severity"], 3), r["id"]))
+        if failed_rows:
+            table_rows = [
+                [r["id"], r["severity"], r["description"][:20],
+                 r["current_config"][:30], r["suggestion"][:30]]
+                for r in failed_rows
+            ]
+            print("未通过项(按危害排序):")
+            print(render_table(
+                ["编号", "危害", "加固项", "当前配置", "建议"], table_rows))
+        else:
+            cprint("所有检测项均满足基线要求。", "green")
+        # 通过项统计
+        passed = len(rows_data) - len(failed_rows)
+        print()
+        print("通过: %d / 未通过: %d / 共: %d" % (passed, len(failed_rows), len(rows_data)))
+        print("导出完整报告: --mode check --report html")
+        print_line()
     elif mode == "audit":
         # 查看加固操作审计日志
         import audit_log
@@ -1320,7 +1364,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/preview/audit/deps/schedule/fix-state/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/preview/audit/deps/baseline-report/schedule/fix-state/show"
             % mode,
             "red",
         )
@@ -1336,7 +1380,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "preview", "audit", "deps", "schedule", "fix-state", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "preview", "audit", "deps", "baseline-report", "schedule", "fix-state", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
