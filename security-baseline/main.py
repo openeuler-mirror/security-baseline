@@ -600,6 +600,8 @@ def run(items, config):
                 max_workers=getattr(config, "parallel_workers", 4),
                 progress_callback=_on_item_done,
                 item_timeout=getattr(config, "item_timeout", 0),
+                backup_path=backup_path,
+                force_backup=force,
             )
             # 收集结果到外层 done_ids/failed_items(供后续报告/通知使用);
             # 注意不能用 = 重新赋值(会变成块内局部变量, 外层拿不到),
