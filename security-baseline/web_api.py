@@ -673,6 +673,54 @@ def api_templates(request):
         return _error("获取模板列表失败: %s" % e, 500)
 
 
+@route("POST", "/api/verify-rollback")
+def api_verify_rollback(request):
+    """回滚完整性验证(与 CLI --mode verify-rollback 配套)。
+
+    请求体 {"ids": [1,2,3], "dry_run": false}: ids 必填(防全量执行超时),
+    dry_run=True 时只列出将验证的项不真正执行。
+    返回 {rows, passed, failed, total}: 每项 fix->check->recovery->check 结果。
+
+    警告: 该接口会真实执行 fix 和 recovery, 影响系统配置; 与 CLI 一样
+    仅验证 recovery 是否完整还原, 不同文件项串行验证避免状态竞争。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    ids = body.get("ids") or []
+    if not ids or not isinstance(ids, list):
+        return _error("缺少必填参数 ids(数组), 防全量执行超时; 如 [1,2,3]")
+    dry_run = bool(body.get("dry_run", False))
+    items = _get_items()
+    # 过滤不存在的项与危险项
+    valid_ids = []
+    skipped = []
+    for fid in ids:
+        if fid not in items:
+            skipped.append({"id": fid, "reason": "项不存在"})
+            continue
+        if fid in DANGEROUS_ITEMS:
+            skipped.append({"id": fid, "reason": "危险项不验证: " + DANGEROUS_ITEMS[fid]})
+            continue
+        valid_ids.append(fid)
+    if not valid_ids and not dry_run:
+        return _json({"rows": [], "passed": 0, "failed": 0, "total": 0,
+                      "skipped": skipped, "message": "无可验证项"})
+    from main import verify_rollback_items
+    target = {k: v for k, v in items.items() if k in valid_ids}
+    rows, passed, failed = verify_rollback_items(target, valid_ids, dry_run=dry_run)
+    return _json({
+        "rows": [{"id": r[0], "description": r[1], "result": r[2],
+                  "detail": r[3], "note": r[4]} for r in rows],
+        "passed": passed,
+        "failed": failed,
+        "total": len(rows),
+        "dry_run": dry_run,
+        "skipped": skipped,
+    })
+
+
 @route("GET", "/api/preview")
 def api_preview(request):
     """加固改动预览(与 CLI --mode preview 配套, 只读不修改系统)。

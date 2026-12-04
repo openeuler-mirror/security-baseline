@@ -233,6 +233,68 @@ def _interactive_select(items, config):
     return items, config
 
 
+def verify_rollback_items(items, keys, dry_run=False):
+    """回滚完整性验证核心逻辑(CLI --mode verify-rollback 与 Web API 共用)。
+
+    对每个加固项执行 fix -> check -> recovery -> check,
+    验证 recovery 后 check 是否回到初始状态(回滚真的还原了配置)。
+
+    并发安全: 按配置文件路径分组, 同文件操作的项串行验证,
+    避免批量验证时多个项同时操作同一文件导致状态竞争误判。
+
+    参数:
+      items    加固项字典 {id: (item, name)}
+      keys     要验证的加固项 ID 列表
+      dry_run  True 时只列出将验证的项, 不真正执行 fix/recovery
+
+    返回:
+      (rows, passed, failed): rows 为 [编号, 描述, 结果, 说明, 备注] 列表,
+      passed/failed 为通过/失败计数; 结果值为 通过/失败/异常/跳过/[DRY-RUN]。
+    """
+    from collections import defaultdict
+    import inspect
+
+    path_groups = defaultdict(list)
+    for key in keys:
+        path = getattr(items[key][0], "path", "")
+        path_groups[path].append(key)
+    ordered_verify = []
+    for path in sorted(path_groups.keys()):
+        ordered_verify.extend(sorted(path_groups[path]))
+
+    rows = []
+    passed = 0
+    failed = 0
+    for key in ordered_verify:
+        item = items[key][0]
+        try:
+            src = inspect.getsource(item.recovery)
+            body_lines = [l.strip() for l in src.strip().split('\n') if l.strip() and not l.strip().startswith('#')]
+            if len(body_lines) <= 2 and 'pass' in src:
+                rows.append([key, item.description, "跳过", "无 recovery 实现", "-"])
+                continue
+        except (OSError, TypeError):
+            pass
+        if dry_run:
+            rows.append([key, item.description, "[DRY-RUN]", "将验证 fix/recovery 回滚", "-"])
+            continue
+        try:
+            initial_ok = item.check()
+            item.run()
+            item.recovery()
+            after_recovery_ok = item.check()
+            if after_recovery_ok == initial_ok:
+                passed += 1
+                rows.append([key, item.description, "通过", "回滚后状态与初始一致", "-"])
+            else:
+                failed += 1
+                rows.append([key, item.description, "失败", "回滚后状态不一致(初始 %s -> 回滚后 %s)" % (initial_ok, after_recovery_ok), "-"])
+        except Exception as e:
+            failed += 1
+            rows.append([key, item.description, "异常", str(e)[:40], "-"])
+    return rows, passed, failed
+
+
 def _run_checks(items, keys):
     """串行执行 check 并返回结果, 输出捕获后由调用方按编号顺序回放。
 
@@ -1156,8 +1218,8 @@ def run(items, config):
     elif mode == "verify-rollback":
         # 回滚完整性验证: 对每个加固项执行 fix -> check -> recovery -> check,
         # 验证 recovery 后 check 是否真的回到不满足状态(回滚真的还原了配置)
+        # 核心逻辑提炼为 verify_rollback_items(), Web API 复用
         from base_function import render_table
-        from declarative_item import DeclarativeFix
         dry_run = getattr(config, "dry_run", False)
         if dry_run:
             cprint("[DRY-RUN] 只打印将验证的加固项, 不真正执行 fix/recovery", "yellow")
@@ -1167,57 +1229,7 @@ def run(items, config):
         if not to_verify:
             print("无匹配的加固项(用 --opt/--severity/--group 指定)。")
         else:
-            # 并发安全: 按配置文件路径分组, 同文件操作的项串行验证,
-            # 避免批量验证时多个项同时操作同一文件导致状态竞争误判
-            from collections import defaultdict
-            path_groups = defaultdict(list)
-            for key in to_verify:
-                path = getattr(items[key][0], "path", "")
-                path_groups[path].append(key)
-            # 同文件的项按 ID 排序串行, 不同文件的项可并行(当前串行实现)
-            ordered_verify = []
-            for path in sorted(path_groups.keys()):
-                ordered_verify.extend(sorted(path_groups[path]))
-
-            rows = []
-            passed = 0
-            failed = 0
-            for key in ordered_verify:
-                item = items[key][0]
-                # 跳过无 recovery 实现的项(无法验证)
-                import inspect
-                try:
-                    src = inspect.getsource(item.recovery)
-                    body_lines = [l.strip() for l in src.strip().split('\n') if l.strip() and not l.strip().startswith('#')]
-                    if len(body_lines) <= 2 and 'pass' in src:
-                        rows.append([key, item.description, "跳过", "无 recovery 实现", "-"])
-                        continue
-                except (OSError, TypeError):
-                    pass
-                # 验证流程: fix -> check -> recovery -> check
-                if dry_run:
-                    rows.append([key, item.description, "[DRY-RUN]", "将验证 fix/recovery 回滚", "-"])
-                    continue
-                try:
-                    # 1. 初始状态(记录验证前真实状态, 不受其他项影响)
-                    initial_ok = item.check()
-                    # 2. fix 加固
-                    item.run()
-                    after_fix_ok = item.check()
-                    # 3. recovery 回滚
-                    item.recovery()
-                    after_recovery_ok = item.check()
-                    # 4. 判定: recovery 后应回到初始状态(并发干扰下同文件项可能互相影响,
-                    # 但本项的 recovery 只负责还原本项的修改, 初始状态以验证前为准)
-                    if after_recovery_ok == initial_ok:
-                        passed += 1
-                        rows.append([key, item.description, "通过", "回滚后状态与初始一致", "-"])
-                    else:
-                        failed += 1
-                        rows.append([key, item.description, "失败", "回滚后状态不一致(初始 %s -> 回滚后 %s)" % (initial_ok, after_recovery_ok), "-"])
-                except Exception as e:
-                    failed += 1
-                    rows.append([key, item.description, "异常", str(e)[:40], "-"])
+            rows, passed, failed = verify_rollback_items(items, to_verify, dry_run=dry_run)
             print(render_table(["编号", "加固项", "结果", "说明", "备注"], rows))
             print()
             print("验证完成: 通过 %d 项, 失败 %d 项, 共 %d 项" % (passed, failed, len(rows)))
