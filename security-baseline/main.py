@@ -947,6 +947,65 @@ def run(items, config):
                     except Exception as e:
                         cprint("恢复加固失败: %s" % e, "red")
         print_line()
+    elif mode == "export-items":
+        # 批量导出加固项为声明式 JSON 模板(便于跨环境复用和定制)
+        from builtin_change_plans import get_builtin_plan
+        from base_function import render_table
+        from declarative_item import DeclarativeFix
+        import os
+        import json
+        out_dir = getattr(config, "output", None) or "."
+        os.makedirs(out_dir, exist_ok=True)
+        to_export = [k for k in items.keys() if not _should_skip(k)]
+        exported = 0
+        skipped = 0
+        for key in to_export:
+            item = items[key][0]
+            # 只导出内置项(声明式项已是模板, 无需导出)
+            if isinstance(item, DeclarativeFix):
+                skipped += 1
+                continue
+            plan = get_builtin_plan(key)
+            if plan is None:
+                # 无静态计划项跳过(无法精确导出)
+                skipped += 1
+                continue
+            # 把静态计划翻译成声明式 actions/checks(近似, 供参考定制)
+            actions = []
+            checks = []
+            for p in plan:
+                if p["action"] == "set_line":
+                    actions.append({"type": "set_line", "pattern": "^", "line": p["detail"]})
+                    checks.append({"type": "line_exists", "pattern": p["detail"].split("=")[0] if "=" in p["detail"] else p["detail"]})
+                elif p["action"] == "append_line":
+                    actions.append({"type": "append_line", "line": p["detail"]})
+                    checks.append({"type": "line_exists", "pattern": p["detail"]})
+                elif p["action"] == "chmod":
+                    actions.append({"type": "chmod", "mode": p["detail"].split(" ")[0]})
+                    checks.append({"type": "mode_equals", "mode": p["detail"].split(" ")[0]})
+                elif p["action"] == "shell":
+                    actions.append({"type": "shell", "command": p["detail"]})
+                elif p["action"] == "service":
+                    actions.append({"type": "shell", "command": p["detail"]})
+            tpl = {
+                "name": "builtin_%d" % key,
+                "id": key + 10000,  # 避免与内置 id 冲突
+                "description": item.description,
+                "severity": getattr(item, "severity", "medium"),
+                "suggestion": getattr(item, "suggestion", ""),
+                "path": item.path or "/etc/example.conf",
+                "actions": actions,
+                "checks": checks if checks else [{"type": "shell_ok", "command": "true"}],
+            }
+            out_file = os.path.join(out_dir, "builtin_%d.json" % key)
+            with open(out_file, "w", encoding="utf-8") as f:
+                json.dump(tpl, f, ensure_ascii=False, indent=2)
+            exported += 1
+        print("导出完成: %d 个加固项模板已导出到 %s" % (exported, out_dir))
+        if skipped:
+            print("跳过 %d 个(声明式项或无静态计划的内置项)" % skipped)
+        print("导入方式: 复制到 /etc/security-baseline/items.d/ 即可作为声明式项加载")
+        print_line()
     elif mode == "verify-rollback":
         # 回滚完整性验证: 对每个加固项执行 fix -> check -> recovery -> check,
         # 验证 recovery 后 check 是否真的回到不满足状态(回滚真的还原了配置)
@@ -2010,7 +2069,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/web/groups/schedule/fix-state/verify-rollback/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/web/groups/schedule/fix-state/verify-rollback/export-items/show"
             % mode,
             "red",
         )
@@ -2026,7 +2085,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "groups", "schedule", "fix-state", "verify-rollback", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "groups", "schedule", "fix-state", "verify-rollback", "export-items", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
