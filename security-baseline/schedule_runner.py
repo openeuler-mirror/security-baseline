@@ -38,6 +38,7 @@ def _execute_restore(job, items, dry_run=False):
 
     智能过滤: 当前已满足(check=True)的项跳过不执行, 只恢复
     真正不满足的项, 避免重复加固和无效操作。
+    并行优化: 多于 1 个目标项时用 parallel_fix 并行执行提速。
     返回 (success, message)。
     """
     item_ids = job.get("item_ids") or []
@@ -64,12 +65,31 @@ def _execute_restore(job, items, dry_run=False):
 
     done = 0
     errors = []
-    for fid in real_targets:
+    # 并行执行(多于 1 项时)
+    if len(real_targets) > 1:
         try:
-            items[fid][0].run()
-            done += 1
-        except Exception as e:
-            errors.append("编号 %s: %s" % (fid, e))
+            from parallel_fix import parallel_fix
+            pf_result = parallel_fix(items, real_targets, max_workers=4)
+            done = len(pf_result.done)
+            for fid, err, _ in pf_result.failed:
+                errors.append("编号 %s: %s" % (fid, err))
+        except Exception:
+            # 并行异常回退串行
+            for fid in real_targets:
+                try:
+                    items[fid][0].run()
+                    done += 1
+                except Exception as e:
+                    errors.append("编号 %s: %s" % (fid, e))
+    else:
+        # 单项直接串行
+        for fid in real_targets:
+            try:
+                items[fid][0].run()
+                done += 1
+            except Exception as e:
+                errors.append("编号 %s: %s" % (fid, e))
+
     msg = "已重新加固 %d 项(恢复加固)" % done
     if skipped_satisfied:
         msg += ", 跳过已满足 %d 项" % skipped_satisfied
