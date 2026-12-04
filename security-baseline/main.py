@@ -569,9 +569,13 @@ def run(items, config):
         total_fix = len(to_fix)
 
         # --parallel 并行执行: 依赖分组调度, 层内并行层间串行,
-        # 危险项强制串行放最后; 非 dry-run 且非 sandbox 且多于 1 项时启用
+        # 危险项强制串行放最后; 非 dry-run 且非 sandbox 且多于 1 项时启用。
+        # 默认: 超过 parallel_auto_threshold(默认 4) 项时自动并行,
+        # --parallel 强制开启, --no-parallel 强制关闭
+        parallel_threshold = getattr(config, "parallel_auto_threshold", 4)
         use_parallel = (
-            getattr(config, "parallel", False)
+            (getattr(config, "parallel", False) or total_fix > parallel_threshold)
+            and not getattr(config, "no_parallel", False)
             and not dry_run
             and sb is None
             and total_fix > 1
@@ -1971,6 +1975,21 @@ if __name__ == "__main__":
         action="store_true",
         help="并行执行加固: 依赖分组调度, 层内并行层间串行, 危险项强制串行放最后",
         default=False,
+    )
+    parser.add_argument(
+        "--no-parallel",
+        dest="no_parallel",
+        action="store_true",
+        help="禁用并行执行(即使超过自动并行阈值也强制串行)",
+        default=False,
+    )
+    parser.add_argument(
+        "--parallel-threshold",
+        dest="parallel_auto_threshold",
+        type=int,
+        metavar="N",
+        help="自动并行阈值: 超过 N 项时自动启用并行, 默认 4",
+        default=4,
     )
     parser.add_argument(
         "--parallel-workers",
