@@ -200,7 +200,7 @@ def api_status(request):
 
 @route("POST", "/api/fix")
 def api_fix(request):
-    """执行加固(自动创建快照), 返回执行结果。"""
+    """执行加固(自动创建快照), 返回执行结果; 支持 parallel=true 并行执行。"""
     items = _get_items()
     ids = _parse_ids(request, items)
     targets = [fid for fid in ids if fid in items]
@@ -219,8 +219,31 @@ def api_fix(request):
         snap_id, _ = create_snapshot(items, targets, tags=["pre-fix", "web"])
     except Exception:
         pass
+
+    # 并行执行(parallel=true 时启用)
+    body = request.json() or {}
+    use_parallel = body.get("parallel", False) or request.query_get("parallel") == "true"
     done = 0
     failed_items = []
+    if use_parallel and len(targets) > 1:
+        try:
+            from parallel_fix import parallel_fix
+            pf_result = parallel_fix(items, targets, max_workers=body.get("workers", 4))
+            done = len(pf_result.done)
+            failed_items = [{"id": fid, "error": err} for fid, err, _ in pf_result.failed]
+            return _json({
+                "done": done,
+                "failed": len(failed_items),
+                "failed_items": failed_items,
+                "snapshot_id": snap_id,
+                "parallel": True,
+                "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+            })
+        except Exception as e:
+            # 并行失败回退串行
+            pass
+
+    # 串行执行(默认)
     for fid in targets:
         try:
             items[fid][0].run()
@@ -232,6 +255,7 @@ def api_fix(request):
         "failed": len(failed_items),
         "failed_items": failed_items,
         "snapshot_id": snap_id,
+        "parallel": False,
         "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
     })
 
@@ -325,6 +349,21 @@ def api_restore(request):
         })
     except Exception as e:
         return _error("还原失败: %s" % e, 500)
+
+
+@route("GET", "/api/fix-progress")
+def api_fix_progress(request):
+    """查询最近一次并行执行的实时进度。"""
+    try:
+        from parallel_fix import get_last_progress
+        progress = get_last_progress()
+        if progress is None:
+            return _json({"running": False, "message": "无并行执行记录"})
+        data = progress.to_dict()
+        data["running"] = progress.finished_at is None
+        return _json(data)
+    except Exception as e:
+        return _error("查询进度失败: %s" % e, 500)
 
 
 @route("GET", "/api/schedule")
