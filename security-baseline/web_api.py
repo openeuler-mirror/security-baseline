@@ -247,6 +247,42 @@ def api_status(request):
     })
 
 
+@route("GET", "/api/capabilities")
+def api_capabilities(request):
+    """能力清单: 列出全部 CLI mode 与 Web API 端点(供前端动态生成操作界面)。
+
+    返回 {cli_modes: [...], api_endpoints: [...], dangerous_items: {...}},
+    前端可据此渲染模式选择器/操作按钮, 无需硬编码清单。
+    """
+    # 与 main.py argparse choices 保持一致(动态导入获取, 避免两处硬编码漂移)
+    try:
+        import main as _main
+        import argparse
+        # 从 main.py 源码提取 choices(不实例化 parser, 避免副作用)
+        import inspect, re
+        src = inspect.getsource(_main)
+        m = re.search(r'choices=\[([^\]]+)\]', src)
+        cli_modes = [s.strip().strip('"').strip("'") for s in m.group(1).split(",")] if m else []
+    except Exception:
+        cli_modes = []
+    # Web 端点从 route 注册表 _ROUTES 读取(模块级字典, 含全部已注册路由)
+    try:
+        import web_server
+        api_endpoints = [
+            {"method": method, "path": path}
+            for (method, path) in sorted(web_server._ROUTES.keys())
+        ]
+    except Exception:
+        api_endpoints = []
+    return _json({
+        "cli_modes": cli_modes,
+        "cli_mode_count": len(cli_modes),
+        "api_endpoints": api_endpoints,
+        "api_endpoint_count": len(api_endpoints),
+        "dangerous_items": {str(k): v for k, v in DANGEROUS_ITEMS.items()},
+    })
+
+
 @route("GET", "/api/health")
 def api_health(request):
     """轻量健康检查(供负载均衡/监控探活)。
