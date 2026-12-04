@@ -1061,9 +1061,12 @@ def run(items, config):
         from template_schema import validate_all
         import shutil as _shutil
         import os
-        src_dir = getattr(config, "ext_file", None) or getattr(config, "output", None)
+        # --src-dir 指定模板目录(语义明确), 兼容旧参数 --output/--file
+        src_dir = (getattr(config, "src_dir", None)
+                   or getattr(config, "ext_file", None)
+                   or getattr(config, "output", None))
         if not src_dir:
-            cprint("错误: --mode import-items 需要 --file <模板目录> 或 --output <模板目录>", "red")
+            cprint("错误: --mode import-items 需要 --src-dir <模板目录>(或兼容参数 --file/--output)", "red")
             sys.exit(2)
         if not os.path.isdir(src_dir):
             cprint("错误: 模板目录不存在: %s" % src_dir, "red")
@@ -2401,6 +2404,14 @@ if __name__ == "__main__":
         dest="baseline",
         type=str,
         help="基线快照 ID, 配合 --mode fix-history-diff 使用; 缺省用该快照前一个",
+        default=None,
+    )
+    parser.add_argument(
+        "--src-dir",
+        dest="src_dir",
+        type=str,
+        metavar="DIR",
+        help="模板目录, 配合 --mode import-items 使用(语义明确, 推荐)",
         default=None,
     )
     parser.add_argument(
