@@ -679,6 +679,56 @@ def run(items, config):
             print()
             print("满足项 %d 个未列出; 导出完整报告: --mode check --report html" % (len(rows_data) - len(failed_rows)))
         print_line()
+    elif mode == "preview":
+        # 加固预览: 展示指定项(fix/声明式)将执行的操作, 不真正修改系统
+        # 与 --dry-run 互补: dry-run 嵌入各模式, preview 是独立的只读预览模式
+        from base_function import render_table
+        from declarative_item import DeclarativeFix
+        dry_run = True  # preview 模式恒为 dry-run, 永不修改
+        print("加固预览 (只读, 不修改系统)")
+        print_line()
+        to_preview = [k for k in items.keys() if not _should_skip(k)]
+        if not to_preview:
+            print("无匹配的加固项(用 --opt/--severity/--template 指定)。")
+        else:
+            rows = []
+            for key in to_preview:
+                item = items[key][0]
+                # 声明式项: 展示操作原语; 内置项: 展示描述+路径
+                if isinstance(item, DeclarativeFix):
+                    actions = item._actions
+                    action_desc = "%d 个操作原语" % len(actions)
+                    details = "; ".join(
+                        "%s(%s)" % (a.get("type"), ",".join(str(v) for k, v in a.items() if k != "type"))
+                        for a in actions[:3]
+                    )
+                    if len(actions) > 3:
+                        details += " ..."
+                else:
+                    action_desc = "内置加固逻辑"
+                    details = item.description
+                rows.append([
+                    key,
+                    item.description[:24],
+                    getattr(item, "severity", "medium"),
+                    item.path or "(动态)",
+                    action_desc,
+                ])
+            print(render_table(["编号", "加固项", "危害", "目标", "操作"], rows))
+            print()
+            # 声明式项展开操作原语明细
+            decl_items = [k for k in to_preview if isinstance(items[k][0], DeclarativeFix)]
+            if decl_items:
+                print("声明式项操作原语明细:")
+                for key in decl_items:
+                    item = items[key][0]
+                    print("  [%d] %s:" % (key, item.template_name))
+                    for i, a in enumerate(item._actions):
+                        params = ", ".join("%s=%s" % (k, v) for k, v in a.items() if k != "type")
+                        print("    %d. %s(%s)" % (i + 1, a.get("type"), params))
+                    print()
+            print("实际执行: --mode fix --opt %s" % " ".join(str(k) for k in to_preview))
+        print_line()
     elif mode == "item-run":
         # 声明式模板单项试运行: 加载指定模板文件并执行 check/run/recovery,
         # 供模板开发调试, 不依赖 items.d 目录
@@ -1153,7 +1203,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/schedule/fix-state/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/preview/schedule/fix-state/show"
             % mode,
             "red",
         )
@@ -1169,7 +1219,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "schedule", "fix-state", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "preview", "schedule", "fix-state", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
