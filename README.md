@@ -125,6 +125,21 @@ security-baseline --lang en_US        # 切换英文界面(默认中文, 系统�
 security-baseline --interactive       # 交互式勾选加固项与模式(TTY 终端)
 ```
 
+##### Web 监控面板
+
+```bash
+security-baseline --mode web                          # 启动 Web 面板(一直开, 默认端口 8080)
+security-baseline --mode web --web-duration 30min     # 30 分钟后自动关闭
+security-baseline --mode web --web-duration 60min     # 60 分钟后自动关闭
+security-baseline --mode web --web-port 8080          # 指定端口
+security-baseline --mode web --web-status             # 查看运行状态(跨进程)
+security-baseline --mode web --web-stop               # 停止面板(跨进程)
+```
+
+Web 面板功能: 状态统计卡片(总数/满足/未通过/高危未过)、加固项表格、
+检测/加固操作、快照管理、定时任务管理、30 秒自动刷新。
+daemon 模式启动时自动开启 Web 面板(一直开, 随 daemon 生命周期)。
+
 ##### 定时任务(定时取消/恢复加固)
 
 ```bash
