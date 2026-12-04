@@ -524,6 +524,29 @@ def run(items, config):
                     for msg in compat_errors:
                         cprint("  [错误] %s" % msg, "red")
                     print_line()
+                # 影响评估: fix 前分析加固会影响什么服务/进程, 提前告知用户
+                if getattr(config, "impact_assessment", True):
+                    try:
+                        import impact_assessment as _impact
+                        impacts = _impact.assess_items(items, to_fix)
+                        high_risk_items = [fid for fid, imp in impacts.items() if imp["high_risk"]]
+                        restart_services = set()
+                        running_services = set()
+                        for imp in impacts.values():
+                            restart_services.update(imp["restart_hint"])
+                            running_services.update(imp["running"])
+                        if high_risk_items or restart_services or running_services:
+                            print("影响评估:")
+                            if high_risk_items:
+                                cprint("  高风险项(%d): %s (可能导致服务中断或管理通道断开)" % (
+                                    len(high_risk_items), ",".join(str(i) for i in high_risk_items)), "red")
+                            if restart_services:
+                                cprint("  将重启/重载服务: %s" % ",".join(sorted(restart_services)), "yellow")
+                            if running_services:
+                                cprint("  受影响服务正在运行: %s" % ",".join(sorted(running_services)), "yellow")
+                            print_line()
+                    except ImportError:
+                        pass
             except ImportError:
                 pass  # preflight 模块缺失不影响主流程
 
@@ -2175,6 +2198,13 @@ if __name__ == "__main__":
         dest="post_check",
         action="store_false",
         help="禁用加固后 post-check 验证(默认启用, 验证配置真的改对了)",
+        default=True,
+    )
+    parser.add_argument(
+        "--no-impact",
+        dest="impact_assessment",
+        action="store_false",
+        help="禁用加固前影响评估(默认启用, 分析加固会影响什么服务/进程)",
         default=True,
     )
     parser.add_argument(
