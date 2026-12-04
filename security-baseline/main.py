@@ -511,6 +511,37 @@ def run(items, config):
             print()
             print("满足项 %d 个未列出; 导出完整报告: --mode check --report html" % (len(rows_data) - len(failed_rows)))
         print_line()
+    elif mode == "item-templates":
+        # 列出声明式加固项模板(items.d)及其加载/校验状态
+        from item_template import load_templates, TEMPLATE_DIRS
+        from template_schema import validate_all
+        from base_function import render_table
+        templates, load_errors = load_templates()
+        valid, schema_errors = validate_all(templates)
+        print("声明式加固项模板 (目录: %s)" % " / ".join(TEMPLATE_DIRS))
+        print_line()
+        if not templates and not load_errors:
+            print("暂无声明式模板, 在 items.d 目录放置 *.json 即可定义新加固项。")
+        else:
+            rows = []
+            valid_paths = {t["path"] for t in valid}
+            for tpl in templates:
+                data = tpl["data"]
+                status = "合法" if tpl["path"] in valid_paths else "校验失败"
+                rows.append([
+                    data.get("id", "-"),
+                    tpl["name"],
+                    data.get("description", "-")[:30],
+                    data.get("severity", "-"),
+                    len(data.get("actions", [])),
+                    len(data.get("checks", [])),
+                    status,
+                ])
+            print(render_table(
+                ["id", "模板名", "描述", "危害", "操作数", "检测数", "状态"], rows))
+        for err in load_errors + schema_errors:
+            cprint("  [错误] %s" % err, "red")
+        print_line()
     elif mode == "list":
         # 只读列出加固项(不执行 check), 可按 severity 过滤
         from base_function import render_table
@@ -754,7 +785,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/template-save/daemon-log/daemon-status/list/diff/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/show"
             % mode,
             "red",
         )
@@ -770,7 +801,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
