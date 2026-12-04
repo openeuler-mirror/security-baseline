@@ -918,10 +918,16 @@ def run(items, config):
         web_action = getattr(config, "web_action", "start")
 
         if web_action == "stop":
-            if manager.stop():
-                cprint("Web 监控面板已停止", "yellow")
+            # 优先跨进程停止(读状态文件杀 PID, 处理别的进程启动的 Web);
+            # 失败再进程内停止(主进程启动者自己)
+            ok, msg = manager.stop_remote()
+            if ok:
+                cprint(msg, "yellow")
             else:
-                print("Web 监控面板未在运行。")
+                if manager.stop():
+                    cprint("Web 监控面板已停止", "yellow")
+                else:
+                    print(msg)
             return
 
         if web_action == "status":
@@ -976,6 +982,17 @@ def run(items, config):
         except OSError as e:
             cprint("端口 %d 被占用或无法绑定: %s" % (port, e), "red")
             sys.exit(2)
+
+        # Web 模式前台阻塞: 保持进程运行直到 Ctrl+C 或定时自动关闭,
+        # 否则 main 执行完 run() 进程结束, 后台线程服务器随进程消亡
+        print("按 Ctrl+C 停止 Web 监控面板")
+        try:
+            while manager.is_running():
+                time.sleep(1)
+        except KeyboardInterrupt:
+            print("\n收到退出信号, 正在停止...")
+            manager.stop()
+            cprint("Web 监控面板已停止", "yellow")
     elif mode == "env-check":
         # 系统环境检查: 采集内核/发行版/服务/SELINUX/网络等关键信息,
         # 展示当前环境状态, 便于评估加固预期是否适用
