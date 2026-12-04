@@ -1,0 +1,107 @@
+"""
+(c) 2024 - Copyright CTyunOS Inc
+
+Authors:
+  wukaishun <wuksh@chinatelecom.cn>
+
+"""
+
+# 加固操作审计日志: 记录每次加固/还原/修复操作的完整审计轨迹。
+#
+# 与 daemon_log(业务自动加固)和 logging(程序运行)的区别:
+#   本模块是**合规审计**视角, 记录"谁在何时对哪些加固项做了什么操作,
+#   结果如何", 供安全审计/合规检查追溯。
+#
+# 审计文件: /var/log/security-baseline/audit.log (JSON 行格式)
+# 每条记录:
+#   ts        时间戳
+#   action    fix / restore / recovery / reset
+#   item_id   加固项编号(0 表示批量/全部)
+#   operator  操作者(用户名@主机)
+#   result    success / failed / dry_run
+#   snapshot  相关快照 ID(若有)
+#   detail    附加说明
+import json
+import os
+import time
+import socket
+
+AUDIT_DIR = "/var/log/security-baseline"
+AUDIT_FILE = os.path.join(AUDIT_DIR, "audit.log")
+
+
+def _ensure_dir():
+    os.makedirs(AUDIT_DIR, exist_ok=True)
+
+
+def _operator():
+    """获取操作者标识: 用户名@主机名。"""
+    user = os.environ.get("SUDO_USER") or os.environ.get("USER") or "unknown"
+    return "%s@%s" % (user, socket.gethostname())
+
+
+def record(action, item_id=0, result="success", snapshot=None, detail=""):
+    """记录一条审计日志。
+
+    参数:
+      action    fix / restore / recovery / reset
+      item_id   加固项编号, 0 表示批量操作
+      result    success / failed / dry_run
+      snapshot  相关快照 ID
+      detail    附加说明
+    """
+    try:
+        _ensure_dir()
+        entry = {
+            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "action": action,
+            "item_id": item_id,
+            "operator": _operator(),
+            "result": result,
+            "snapshot": snapshot,
+            "detail": detail,
+        }
+        with open(AUDIT_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except (IOError, OSError):
+        pass  # 审计日志写失败不阻断主流程
+
+
+def read_log(limit=100, action=None, item_id=None):
+    """读取审计日志, 支持按 action/item_id 过滤。
+
+    参数:
+      limit    最多返回条数(倒序, 最新在前)
+      action   过滤动作类型
+      item_id  过滤加固项编号
+    返回:
+      list[dict] 审计记录列表
+    """
+    if not os.path.exists(AUDIT_FILE):
+        return []
+    with open(AUDIT_FILE, encoding="utf-8") as f:
+        lines = f.readlines()
+    result = []
+    for line in reversed(lines):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if action and entry.get("action") != action:
+            continue
+        if item_id is not None and entry.get("item_id") != item_id:
+            continue
+        result.append(entry)
+        if len(result) >= limit:
+            break
+    return result
+
+
+def log_size():
+    """返回审计文件大小(字节), 不存在返回 0。"""
+    if not os.path.exists(AUDIT_FILE):
+        return 0
+    return os.path.getsize(AUDIT_FILE)
