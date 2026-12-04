@@ -176,6 +176,16 @@ tr:hover { background: #f8f9fa; }
   </div>
 </div>
 
+<div class="modal" id="genericModal">
+  <div class="modal-content" style="max-width:700px">
+    <h3 id="modalTitle"></h3>
+    <div id="modalBody" style="max-height:500px;overflow:auto"></div>
+    <div style="display:flex;justify-content:flex-end;margin-top:15px">
+      <button class="btn" onclick="hideModal()">关闭</button>
+    </div>
+  </div>
+</div>
+
 <script>
 let allItems = [];
 
@@ -276,17 +286,96 @@ function runFixSelected() {
 
 function loadSnapshots() {
   api('/api/snapshots').then(d => {
-    let html = '<table><thead><tr><th>快照ID</th><th>创建时间</th><th>加固项</th><th>文件数</th><th>操作</th></tr></thead><tbody>';
-    if (d.snapshots.length === 0) html += '<tr><td colspan="5" style="text-align:center;color:#95a5a6">暂无快照</td></tr>';
+    let html = '<div class="actions" style="margin-bottom:10px">' +
+      '<button class="btn btn-warning btn-sm" onclick="loadSnapshots()">🔄 刷新</button>' +
+      '<button class="btn btn-primary btn-sm" onclick="showDiffModal()">🔍 对比快照</button></div>';
+    html += '<table><thead><tr><th>快照ID</th><th>创建时间</th><th>加固项</th><th>文件数</th><th>标签</th><th>操作</th></tr></thead><tbody>';
+    if (d.snapshots.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6">暂无快照</td></tr>';
     d.snapshots.forEach(s => {
       html += '<tr><td>' + s.snapshot_id + '</td><td>' + s.created_at + '</td>' +
         '<td>' + s.fix_ids.join(',') + '</td><td>' + s.file_count + '</td>' +
-        '<td><button class="btn btn-warning btn-sm" onclick="restoreSnap(\\'' + s.snapshot_id + '\\')">还原</button></td></tr>';
+        '<td>' + (s.tags.join(',') || '-') + '</td>' +
+        '<td>' +
+        '<button class="btn btn-primary btn-sm" onclick="viewSnapshot('' + s.snapshot_id + '')">详情</button> ' +
+        '<button class="btn btn-warning btn-sm" onclick="restoreSnap('' + s.snapshot_id + '')">还原</button> ' +
+        '<button class="btn btn-danger btn-sm" onclick="deleteSnap('' + s.snapshot_id + '')">删除</button>' +
+        '</td></tr>';
     });
     html += '</tbody></table>';
     document.getElementById('snapshotsTable').innerHTML = html;
   });
 }
+
+function viewSnapshot(sid) {
+  api('/api/snapshots/' + sid).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    let html = '<h3>快照详情: ' + d.snapshot_id + '</h3>' +
+      '<p><b>创建时间:</b> ' + d.created_at + ' <b>主机:</b> ' + d.hostname + '</p>' +
+      '<p><b>加固项:</b> ' + d.fix_ids.join(',') + ' <b>标签:</b> ' + (d.tags.join(',') || '-') + '</p>' +
+      '<p><b>环境指纹:</b> ' + (d.env_fingerprint || '-') + '</p>' +
+      '<h4>备份文件 (' + d.files.length + ' 个):</h4><ul>';
+    d.files.forEach(f => {
+      html += '<li><code>' + f.path + '</code> ' +
+        (f.dedup ? '<span class="badge low">去重</span>' : '<span class="badge medium">新备份</span>') + '</li>';
+    });
+    html += '</ul>';
+    showModal('快照详情', html);
+  });
+}
+
+function deleteSnap(sid) {
+  if (!confirm('确定删除快照 ' + sid + ' 吗? 将同时清理不再被引用的共享文件。')) return;
+  api('/api/snapshots/' + sid, {method: 'DELETE'}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast(d.message, 'success');
+    loadSnapshots();
+  });
+}
+
+function showDiffModal() {
+  api('/api/snapshots').then(d => {
+    if (d.snapshots.length < 2) { showToast('至少需要 2 个快照才能对比', 'error'); return; }
+    let options = d.snapshots.map(s => '<option value="' + s.snapshot_id + '">' + s.snapshot_id + '</option>').join('');
+    let html = '<div class="form-group"><label>快照 A</label><select id="diffA">' + options + '</select></div>' +
+      '<div class="form-group"><label>快照 B</label><select id="diffB">' + options + '</select></div>' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+      '<button class="btn" onclick="hideModal()">取消</button>' +
+      '<button class="btn btn-primary" onclick="runDiff()">对比</button></div>';
+    showModal('对比两个快照', html);
+  });
+}
+
+function runDiff() {
+  const a = document.getElementById('diffA').value;
+  const b = document.getElementById('diffB').value;
+  if (a === b) { showToast('请选择两个不同的快照', 'error'); return; }
+  hideModal();
+  showToast('正在对比...', 'info');
+  api('/api/snapshots-diff?a=' + a + '&b=' + b).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    let html = '<h3>快照对比: ' + d.a + ' vs ' + d.b + '</h3>';
+    let diffCount = 0;
+    d.entries.forEach(e => {
+      if (e.status === '有差异') {
+        diffCount++;
+        html += '<div style="margin-bottom:15px"><b>' + e.path + '</b><pre style="background:#f8f9fa;padding:10px;border-radius:4px;font-size:12px;max-height:200px;overflow:auto">' +
+          e.diff.join('
+') + '</pre></div>';
+      } else if (e.status !== '一致') {
+        html += '<div><b>' + e.path + '</b>: ' + e.status + '</div>';
+      }
+    });
+    if (diffCount === 0) html += '<p style="color:#27ae60">所有文件一致, 无差异。</p>';
+    showModal('快照对比结果', html);
+  });
+}
+
+function showModal(title, html) {
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalBody').innerHTML = html;
+  document.getElementById('genericModal').classList.add('show');
+}
+function hideModal() { document.getElementById('genericModal').classList.remove('show'); }
 
 function restoreSnap(sid) {
   if (!confirm('确定还原快照 ' + sid + ' 吗?')) return;

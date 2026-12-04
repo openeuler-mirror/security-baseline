@@ -250,12 +250,61 @@ def api_snapshots(request):
                 "fix_ids": s["fix_ids"],
                 "file_count": len(s.get("files", [])),
                 "tags": s.get("tags", []),
+                "env_fingerprint": s.get("env_fingerprint", ""),
             }
             for s in snaps
         ]
         return _json({"snapshots": result, "total": len(result)})
     except Exception as e:
         return _error("获取快照失败: %s" % e, 500)
+
+
+@route("GET", "/api/snapshots/")
+def api_snapshot_detail(request):
+    """单个快照详情(路径前缀匹配 /api/snapshots/{id})。"""
+    snap_id = request.path.rsplit("/", 1)[-1]
+    try:
+        from snapshot import get_snapshot
+        meta = get_snapshot(snap_id)
+        if meta is None:
+            return _error("快照 '%s' 不存在" % snap_id, 404)
+        return _json(meta)
+    except Exception as e:
+        return _error("获取快照详情失败: %s" % e, 500)
+
+
+@route("DELETE", "/api/snapshots/")
+def api_snapshot_delete(request):
+    """删除快照(路径前缀匹配 /api/snapshots/{id})。"""
+    snap_id = request.path.rsplit("/", 1)[-1]
+    try:
+        from snapshot import delete_snapshot
+        deleted, gc_removed = delete_snapshot(snap_id)
+        if deleted:
+            return _json({
+                "message": "快照 %s 已删除, 清理孤儿文件 %d 个" % (snap_id, gc_removed),
+                "gc_removed": gc_removed,
+            })
+        return _error("快照 '%s' 不存在" % snap_id, 404)
+    except Exception as e:
+        return _error("删除快照失败: %s" % e, 500)
+
+
+@route("GET", "/api/snapshots-diff")
+def api_snapshots_diff(request):
+    """两个快照间 diff 对比。"""
+    sid_a = request.query_get("a")
+    sid_b = request.query_get("b")
+    if not sid_a or not sid_b:
+        return _error("需要 a 和 b 两个快照 ID 参数", 400)
+    try:
+        from snapshot import diff_snapshots
+        entries = diff_snapshots(sid_a, sid_b)
+        if entries is None:
+            return _error("快照 '%s' 或 '%s' 不存在" % (sid_a, sid_b), 404)
+        return _json({"a": sid_a, "b": sid_b, "entries": entries})
+    except Exception as e:
+        return _error("对比失败: %s" % e, 500)
 
 
 @route("POST", "/api/restore")
