@@ -118,6 +118,37 @@ security-baseline --mode item-validate --validate <路径>   # 离线校验(CI �
 security-baseline --mode item-run --validate <路径>        # 单项试运行
 ```
 
+##### 加固分组
+
+加固项按用途/场景分组管理, 执行默认指令时只执行默认分组内容。
+内置分组: default(全部 48 项)/account/network/service/logging/filesystem/ssh/sysctl,
+支持自定义分组(/etc/security-baseline/groups.json)。
+
+```bash
+security-baseline --mode groups              # 查看分组列表
+security-baseline --mode fix --group ssh     # 按分组执行(只执行 ssh 组项)
+security-baseline --mode fix --group account # 按分组执行(只执行 account 组项)
+```
+
+##### 扩展加固项(ID 200~251)
+
+参考 Linux 安全加固标准(CIS/STIG/等保)新增的 26 个加固项,
+全部支持可回退(run/recovery 配对):
+
+- **账户与认证扩展(200~205)**: su 到 root 仅 wheel 组/密码历史(5 次)/
+  密码失败延迟(4s)/root 仅安全终端登录/账户锁定(10 分钟)/禁用 guest
+- **网络与协议扩展(220~227)**: 禁用 IP 转发/禁用 IPv6 路由通告/SYN Cookies/
+  禁用 ICMP 重定向/反向路径过滤/禁用源路由/记录火星包/禁用 BOOTP 中继
+- **服务与进程扩展(240~251)**: SSH 协议 v2/最大认证尝试(3)/最大会话数(4)/
+  空闲超时(300s)/禁用空密码/禁用用户环境变量/强制加密算法/强制 MAC 算法/
+  登录宽限(30s)/禁用 rpcbind/禁用 avahi/禁用 cups
+
+```bash
+security-baseline --mode check --opt 200 220 240   # 检测扩展项
+security-baseline --mode fix --opt 200 220 240     # 加固扩展项
+security-baseline --mode fix --group ssh           # 按分组执行(含扩展项)
+```
+
 ##### 双语与交互
 
 ```bash
@@ -137,8 +168,18 @@ security-baseline --mode web --web-stop               # 停止面板(跨进程)
 ```
 
 Web 面板功能: 状态统计卡片(总数/满足/未通过/高危未过)、加固项表格、
-检测/加固操作、快照管理、定时任务管理、30 秒自动刷新。
+检测/加固/恢复操作、快照管理、定时任务管理、加固日志查询、隔离环境、
+30 秒自动刷新。
 daemon 模式启动时自动开启 Web 面板(一直开, 随 daemon 生命周期)。
+
+##### Web 隔离环境
+
+临时生成隔离环境(默认 30 分钟自动销毁), 在网页中执行命令/读写文件,
+不影响真实系统。适用于: 验证加固项效果/测试配置变更/安全演练。
+
+- 创建: Web 面板 → 隔离环境 → 创建(浅层复制 /etc 前两层到临时目录)
+- 操作: 执行命令(cwd=隔离根, PATH 限制)/读取文件/写入文件(路径校验防逃逸)
+- 销毁: 手动销毁或超时自动销毁
 
 ##### 定时任务(定时取消/恢复加固)
 
