@@ -612,6 +612,57 @@ def run(items, config):
             print()
             print("满足项 %d 个未列出; 导出完整报告: --mode check --report html" % (len(rows_data) - len(failed_rows)))
         print_line()
+    elif mode == "item-run":
+        # 声明式模板单项试运行: 加载指定模板文件并执行 check/run/recovery,
+        # 供模板开发调试, 不依赖 items.d 目录
+        from item_template import load_templates
+        from template_schema import validate_all
+        from declarative_item import DeclarativeFix
+        from base_function import render_table
+        paths = getattr(config, "validate_paths", None)
+        if not paths:
+            cprint("错误: --mode item-run 需要 --validate <模板路径> 指定要试运行的模板", "red")
+            sys.exit(2)
+        templates, load_errors = load_templates(paths)
+        valid, schema_errors = validate_all(templates)
+        for err in load_errors + schema_errors:
+            cprint("  [错误] %s" % err, "red")
+        if not valid:
+            cprint("错误: 无合法模板可试运行", "red")
+            sys.exit(2)
+
+        dry_run = getattr(config, "dry_run", False)
+        print("声明式模板单项试运行")
+        print_line()
+        for tpl in valid:
+            item = DeclarativeFix(tpl["data"], tpl["name"])
+            print("模板: %s (id=%d, 危害=%s)" % (item.template_name, item.id, item.severity))
+            print("描述:", item.description)
+            print("目标:", item.path)
+            print_line(False)
+            # check 现状
+            satisfied = item.check()
+            print("当前状态: %s" % ("已满足" if satisfied else "未满足"))
+            print("配置摘要:", item.current_config())
+            if not satisfied and item.check_failures():
+                for f in item.check_failures():
+                    cprint("  未通过: %s" % f, "red")
+            print_line(False)
+            if dry_run:
+                print("[DRY-RUN] 将执行 actions, 不真正修改")
+            else:
+                if satisfied:
+                    print("配置已满足, 无需执行 actions")
+                else:
+                    print("执行 actions...")
+                    try:
+                        item.run()
+                        # 重新 check 验证效果
+                        now_ok = item.check()
+                        print("执行后状态: %s" % ("已满足 ✓" if now_ok else "仍未满足 ✗"))
+                    except Exception as e:
+                        cprint("执行失败: %s" % e, "red")
+            print_line()
     elif mode == "item-validate":
         # 离线校验声明式模板(不加载到加固项, 仅检查合法性), 供 CI 集成
         from item_template import load_templates
@@ -1035,7 +1086,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/schedule/fix-state/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/schedule/fix-state/show"
             % mode,
             "red",
         )
@@ -1051,7 +1102,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "schedule", "fix-state", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "schedule", "fix-state", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
