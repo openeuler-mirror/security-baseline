@@ -673,6 +673,35 @@ def api_templates(request):
         return _error("获取模板列表失败: %s" % e, 500)
 
 
+@route("GET", "/api/baseline-report")
+def api_baseline_report(request):
+    """基线报告数据(与 CLI --mode baseline-report 配套)。
+
+    返回 {rows: [...], summary: {...}}: 每项的 id/name/description/path/
+    satisfied/severity/current_config/suggestion/command; summary 为汇总统计。
+    支持 ?ids=1,2,3 限定范围, 缺省全部项。并行 check 提速。
+    """
+    try:
+        from report import collect_report_data, _summary
+        items = _get_items()
+        # 支持 ?ids=1,2,3 限定范围(query 是 {key: [values]} 结构)
+        ids_param = request.query_get("ids", "") if hasattr(request, "query_get") else ""
+        if ids_param:
+            target_ids = set()
+            for part in ids_param.split(","):
+                part = part.strip()
+                if part.isdigit():
+                    target_ids.add(int(part))
+            items = {k: v for k, v in items.items() if k in target_ids}
+        if not items:
+            return _json({"rows": [], "summary": {"total": 0, "passed": 0, "failed": 0, "high_risk": 0}})
+        check_results = _safe_check_batch(items, timeout=3, max_workers=8)
+        rows = collect_report_data(items, check_results)
+        return _json({"rows": rows, "summary": _summary(rows)})
+    except Exception as e:
+        return _error("生成基线报告失败: %s" % e, 500)
+
+
 @route("GET", "/api/env")
 def api_env(request):
     """系统环境采集(与 CLI --mode env-check 配套)。
