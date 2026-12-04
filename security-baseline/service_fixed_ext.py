@@ -1,0 +1,353 @@
+"""
+(c) 2024 - Copyright CTyunOS Inc
+
+Authors:
+  wukaishun <wuksh@chinatelecom.cn>
+
+"""
+
+# 服务与进程安全扩展加固项(ID 240~259)。
+# 参考 Linux 安全加固标准(CIS/STIG), 全部支持可回退。
+import os
+from base_function import (
+    grep_find,
+    sed_replace,
+    append_line,
+    remove_line,
+    cp_file,
+    backup_file,
+    reset_file,
+    BaseFix,
+)
+from do_shell import run_shell
+from config import fixed_config
+
+config = fixed_config()
+Initial_dir = config.Initial_dir
+SSHD_CONF = "/etc/ssh/sshd_config"
+
+
+def _sshd_set(key, value):
+    """设置 sshd_config 配置项(幂等)。"""
+    line = "%s %s" % (key, value)
+    flags = grep_find("^" + key, SSHD_CONF)
+    if flags:
+        for flag in flags:
+            if not flag.startswith("#"):
+                sed_replace(flag, line, SSHD_CONF)
+    else:
+        append_line(line, SSHD_CONF)
+    run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
+
+
+def _sshd_unset(key):
+    """删除 sshd_config 配置项(恢复默认)。"""
+    remove_line("^" + key, SSHD_CONF)
+    run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
+
+
+def _sshd_get(key):
+    """获取 sshd_config 生效值(含默认值推断)。"""
+    flags = grep_find("^" + key, SSHD_CONF)
+    for flag in flags:
+        if not flag.startswith("#"):
+            return flag.split(None, 1)[-1] if " " in flag else flag.split()[-1]
+    return None
+
+
+class SSH_PROTOCOL_2(BaseFix):  # 强制 SSH 协议版本 2
+    def __init__(self):
+        super().__init__()
+        self.id = 240
+        self.path = SSHD_CONF
+        self.description = "强制 SSH 协议版本 2(禁用不安全的 v1)"
+        self.severity = "high"
+        self.suggestion = "Protocol 2, 禁用已知存在漏洞的 SSHv1"
+
+    def run(self):
+        _sshd_set("Protocol", "2")
+
+    def recovery(self, backup_path=Initial_dir):
+        _sshd_unset("Protocol")
+
+    def check(self):
+        return _sshd_get("Protocol") == "2"
+
+    def current_config(self):
+        v = _sshd_get("Protocol")
+        return "Protocol %s" % (v if v else "(默认 2)")
+
+
+class SSH_MAX_AUTH_TRIES(BaseFix):  # SSH 最大认证尝试次数
+    def __init__(self):
+        super().__init__()
+        self.id = 241
+        self.path = SSHD_CONF
+        self.description = "SSH 最大认证尝试次数(3 次)"
+        self.severity = "medium"
+        self.suggestion = "MaxAuthTries 3, 限制认证尝试防暴力破解"
+
+    def run(self):
+        _sshd_set("MaxAuthTries", "3")
+
+    def recovery(self, backup_path=Initial_dir):
+        _sshd_unset("MaxAuthTries")
+
+    def check(self):
+        return _sshd_get("MaxAuthTries") == "3"
+
+    def current_config(self):
+        v = _sshd_get("MaxAuthTries")
+        return "MaxAuthTries %s" % (v if v else "(默认 6)")
+
+
+class SSH_MAX_SESSIONS(BaseFix):  # SSH 最大会话数
+    def __init__(self):
+        super().__init__()
+        self.id = 242
+        self.path = SSHD_CONF
+        self.description = "SSH 单连接最大会话数(4 个)"
+        self.severity = "medium"
+        self.suggestion = "MaxSessions 4, 限制单连接会话数防资源耗尽"
+
+    def run(self):
+        _sshd_set("MaxSessions", "4")
+
+    def recovery(self, backup_path=Initial_dir):
+        _sshd_unset("MaxSessions")
+
+    def check(self):
+        return _sshd_get("MaxSessions") == "4"
+
+    def current_config(self):
+        v = _sshd_get("MaxSessions")
+        return "MaxSessions %s" % (v if v else "(默认 10)")
+
+
+class SSH_IDLE_TIMEOUT(BaseFix):  # SSH 空闲超时断开
+    def __init__(self):
+        super().__init__()
+        self.id = 243
+        self.path = SSHD_CONF
+        self.description = "SSH 空闲超时断开(300 秒)"
+        self.severity = "medium"
+        self.suggestion = "ClientAliveInterval 300 + ClientAliveCountMax 0, 空闲 300s 断开"
+
+    def run(self):
+        _sshd_set("ClientAliveInterval", "300")
+        _sshd_set("ClientAliveCountMax", "0")
+
+    def recovery(self, backup_path=Initial_dir):
+        _sshd_unset("ClientAliveInterval")
+        _sshd_unset("ClientAliveCountMax")
+
+    def check(self):
+        return _sshd_get("ClientAliveInterval") == "300" and _sshd_get("ClientAliveCountMax") == "0"
+
+    def current_config(self):
+        interval = _sshd_get("ClientAliveInterval") or "默认"
+        count = _sshd_get("ClientAliveCountMax") or "默认"
+        return "ClientAliveInterval=%s, ClientAliveCountMax=%s" % (interval, count)
+
+
+class SSH_DISABLE_EMPTY_PASSWORD(BaseFix):  # SSH 禁用空密码登录
+    def __init__(self):
+        super().__init__()
+        self.id = 244
+        self.path = SSHD_CONF
+        self.description = "SSH 禁用空密码登录"
+        self.severity = "high"
+        self.suggestion = "PermitEmptyPasswords no, 禁止空密码账户 SSH 登录"
+
+    def run(self):
+        _sshd_set("PermitEmptyPasswords", "no")
+
+    def recovery(self, backup_path=Initial_dir):
+        _sshd_unset("PermitEmptyPasswords")
+
+    def check(self):
+        return _sshd_get("PermitEmptyPasswords") == "no"
+
+    def current_config(self):
+        v = _sshd_get("PermitEmptyPasswords")
+        return "PermitEmptyPasswords %s" % (v if v else "(默认 no)")
+
+
+class SSH_DISABLE_USER_ENV(BaseFix):  # SSH 禁用用户环境变量
+    def __init__(self):
+        super().__init__()
+        self.id = 245
+        self.path = SSHD_CONF
+        self.description = "SSH 禁用用户自定义环境变量"
+        self.severity = "medium"
+        self.suggestion = "PermitUserEnvironment no, 防止用户注入恶意环境变量"
+
+    def run(self):
+        _sshd_set("PermitUserEnvironment", "no")
+
+    def recovery(self, backup_path=Initial_dir):
+        _sshd_unset("PermitUserEnvironment")
+
+    def check(self):
+        return _sshd_get("PermitUserEnvironment") == "no"
+
+    def current_config(self):
+        v = _sshd_get("PermitUserEnvironment")
+        return "PermitUserEnvironment %s" % (v if v else "(默认 no)")
+
+
+class SSH_CIPHERS_STRONG(BaseFix):  # SSH 强制加密算法
+    def __init__(self):
+        super().__init__()
+        self.id = 246
+        self.path = SSHD_CONF
+        self.description = "SSH 强制加密算法(禁用弱加密)"
+        self.severity = "high"
+        self.suggestion = "Ciphers 限定 aes256-gcm/aes128-gcm/chacha20-poly1305, 禁用弱加密"
+
+    def run(self):
+        _sshd_set("Ciphers", "aes256-gcm@openssh.com,aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr")
+
+    def recovery(self, backup_path=Initial_dir):
+        _sshd_unset("Ciphers")
+
+    def check(self):
+        v = _sshd_get("Ciphers")
+        return v is not None and "gcm" in v
+
+    def current_config(self):
+        v = _sshd_get("Ciphers")
+        return "Ciphers %s" % (v[:40] + "..." if v and len(v) > 40 else (v or "(默认)"))
+
+
+class SSH_MAC_STRONG(BaseFix):  # SSH 强制 MAC 算法
+    def __init__(self):
+        super().__init__()
+        self.id = 247
+        self.path = SSHD_CONF
+        self.description = "SSH 强制 MAC 算法(禁用弱哈希)"
+        self.severity = "medium"
+        self.suggestion = "MACs 限定 hmac-sha2-512/hmac-sha2-256, 禁用 MD5/SHA1 弱哈希"
+
+    def run(self):
+        _sshd_set("MACs", "hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256")
+
+    def recovery(self, backup_path=Initial_dir):
+        _sshd_unset("MACs")
+
+    def check(self):
+        v = _sshd_get("MACs")
+        return v is not None and "sha2" in v
+
+    def current_config(self):
+        v = _sshd_get("MACs")
+        return "MACs %s" % (v[:40] + "..." if v and len(v) > 40 else (v or "(默认)"))
+
+
+class SSH_LOGIN_GRACE_TIME(BaseFix):  # SSH 登录宽限时间
+    def __init__(self):
+        super().__init__()
+        self.id = 248
+        self.path = SSHD_CONF
+        self.description = "SSH 登录宽限时间(30 秒)"
+        self.severity = "low"
+        self.suggestion = "LoginGraceTime 30, 限制登录宽限时间防资源占用"
+
+    def run(self):
+        _sshd_set("LoginGraceTime", "30")
+
+    def recovery(self, backup_path=Initial_dir):
+        _sshd_unset("LoginGraceTime")
+
+    def check(self):
+        return _sshd_get("LoginGraceTime") == "30"
+
+    def current_config(self):
+        v = _sshd_get("LoginGraceTime")
+        return "LoginGraceTime %s" % (v if v else "(默认 120)")
+
+
+class DISABLE_RPCBIND(BaseFix):  # 禁用 rpcbind 服务
+    def __init__(self):
+        super().__init__()
+        self.id = 249
+        self.path = "/etc/systemd/system/rpcbind.service"
+        self.description = "禁用 rpcbind 服务(非 NFS 环境)"
+        self.severity = "medium"
+        self.suggestion = "非 NFS 环境禁用 rpcbind, 减少 RPC 攻击面"
+
+    def run(self):
+        run_shell("systemctl stop rpcbind rpcbind.socket >/dev/null 2>&1", False)
+        run_shell("systemctl disable rpcbind rpcbind.socket >/dev/null 2>&1", False)
+        run_shell("systemctl mask rpcbind rpcbind.socket >/dev/null 2>&1", False)
+
+    def recovery(self, backup_path=Initial_dir):
+        run_shell("systemctl unmask rpcbind rpcbind.socket >/dev/null 2>&1", False)
+        run_shell("systemctl enable rpcbind rpcbind.socket >/dev/null 2>&1", False)
+
+    def check(self):
+        out = run_shell("systemctl is-enabled rpcbind 2>/dev/null", False)
+        return out and out[0] in ("masked", "disabled")
+
+    def current_config(self):
+        out = run_shell("systemctl is-active rpcbind 2>/dev/null", False)
+        status = out[0] if out else "unknown"
+        out2 = run_shell("systemctl is-enabled rpcbind 2>/dev/null", False)
+        enabled = out2[0] if out2 else "unknown"
+        return "active=%s, enabled=%s" % (status, enabled)
+
+
+class DISABLE_AVahi(BaseFix):  # 禁用 avahi 服务(mDNS)
+    def __init__(self):
+        super().__init__()
+        self.id = 250
+        self.path = "/etc/avahi/avahi-daemon.conf"
+        self.description = "禁用 avahi 服务(mDNS/Zeroconf)"
+        self.severity = "medium"
+        self.suggestion = "非必要禁用 avahi mDNS, 减少局域网信息泄漏"
+
+    def run(self):
+        run_shell("systemctl stop avahi-daemon avahi-daemon.socket >/dev/null 2>&1", False)
+        run_shell("systemctl disable avahi-daemon avahi-daemon.socket >/dev/null 2>&1", False)
+        run_shell("systemctl mask avahi-daemon avahi-daemon.socket >/dev/null 2>&1", False)
+
+    def recovery(self, backup_path=Initial_dir):
+        run_shell("systemctl unmask avahi-daemon avahi-daemon.socket >/dev/null 2>&1", False)
+        run_shell("systemctl enable avahi-daemon avahi-daemon.socket >/dev/null 2>&1", False)
+
+    def check(self):
+        out = run_shell("systemctl is-enabled avahi-daemon 2>/dev/null", False)
+        return out and out[0] in ("masked", "disabled")
+
+    def current_config(self):
+        out = run_shell("systemctl is-enabled avahi-daemon 2>/dev/null", False)
+        enabled = out[0] if out else "unknown"
+        return "enabled=%s" % enabled
+
+
+class DISABLE_CUPS(BaseFix):  # 禁用 cups 打印服务
+    def __init__(self):
+        super().__init__()
+        self.id = 251
+        self.path = "/etc/cups/cupsd.conf"
+        self.description = "禁用 cups 打印服务(无打印需求)"
+        self.severity = "medium"
+        self.suggestion = "无打印需求禁用 cups, 减少服务攻击面"
+
+    def run(self):
+        run_shell("systemctl stop cups >/dev/null 2>&1", False)
+        run_shell("systemctl disable cups >/dev/null 2>&1", False)
+        run_shell("systemctl mask cups >/dev/null 2>&1", False)
+
+    def recovery(self, backup_path=Initial_dir):
+        run_shell("systemctl unmask cups >/dev/null 2>&1", False)
+        run_shell("systemctl enable cups >/dev/null 2>&1", False)
+
+    def check(self):
+        out = run_shell("systemctl is-enabled cups 2>/dev/null", False)
+        return out and out[0] in ("masked", "disabled")
+
+    def current_config(self):
+        out = run_shell("systemctl is-enabled cups 2>/dev/null", False)
+        enabled = out[0] if out else "unknown"
+        return "enabled=%s" % enabled

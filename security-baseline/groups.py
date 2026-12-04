@@ -35,35 +35,56 @@ DEFAULT_GROUP = "default"
 # 内置分组定义: 分组名 -> (描述, 加固项 ID 列表, 父分组)
 BUILTIN_GROUPS = {
     "default": {
-        "description": "默认加固分组(现有全部内置加固项)",
+        "description": "默认加固分组(内置 22 项 + 扩展 26 项, 共 48 项)",
         "items": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
-                  21, 22, 23, 24, 25, 26, 27, 28],
+                  21, 22, 23, 24, 25, 26, 27, 28,
+                  # 账户与认证扩展(200~205)
+                  200, 201, 202, 203, 204, 205,
+                  # 网络与协议扩展(220~227)
+                  220, 221, 222, 223, 224, 225, 226, 227,
+                  # 服务与进程扩展(240~251)
+                  240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251],
         "parent": None,
     },
     "account": {
-        "description": "账户与认证安全",
-        "items": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14],
+        "description": "账户与认证安全(内置 12 项 + 扩展 6 项)",
+        "items": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14,
+                  200, 201, 202, 203, 204, 205],
         "parent": "default",
     },
     "network": {
-        "description": "网络与协议安全",
-        "items": [21, 22, 23, 24, 25],
+        "description": "网络与协议安全(内置 5 项 + 扩展 8 项)",
+        "items": [21, 22, 23, 24, 25,
+                  220, 221, 222, 223, 224, 225, 226, 227],
         "parent": "default",
     },
     "service": {
-        "description": "服务与进程安全",
-        "items": [21, 22, 23, 28],
+        "description": "服务与进程安全(内置 4 项 + 扩展 12 项)",
+        "items": [21, 22, 23, 28,
+                  240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251],
         "parent": "default",
     },
     "logging": {
-        "description": "日志与审计安全",
+        "description": "日志与审计安全(内置 4 项)",
         "items": [11, 12, 26, 27],
         "parent": "default",
     },
     "filesystem": {
-        "description": "文件系统与权限安全",
+        "description": "文件系统与权限安全(内置 4 项)",
         "items": [7, 8, 9, 24],
         "parent": "default",
+    },
+    "ssh": {
+        "description": "SSH 服务安全(内置 2 项 + 扩展 9 项)",
+        "items": [22, 23,
+                  240, 241, 242, 243, 244, 245, 246, 247, 248],
+        "parent": "service",
+    },
+    "sysctl": {
+        "description": "内核参数安全(内置 1 项 + 扩展 8 项)",
+        "items": [25,
+                  220, 221, 222, 223, 224, 225, 226, 227],
+        "parent": "network",
     },
 }
 
@@ -110,15 +131,22 @@ def get_group(name):
     return _load_custom_groups().get(name)
 
 
-def group_items(name, include_parent=True):
-    """获取分组的加固项 ID 列表(支持父分组包含)。
+def group_items(name, include_parent=False):
+    """获取分组的加固项 ID 列表。
 
     参数:
       name           分组名
-      include_parent True 时包含父分组的项(递归到顶层)
+      include_parent True 时包含父分组的项(递归到顶层);
+                     False 时只取本组直接定义的项(默认, 用于执行过滤,
+                     避免 ssh->service->default 递归导致按组执行失效)
 
     返回:
       list[int] 加固项 ID 列表(去重排序); 分组不存在返回 None
+
+    说明:
+      parent 字段的语义是"分组归属参考"而非"执行时包含";
+      执行过滤(--group)应只取本组直接定义的项, 否则任何带 parent
+      的分组都会递归到 default 失去筛选意义。
     """
     groups = _load_custom_groups()
     if name not in groups:

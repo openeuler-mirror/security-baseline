@@ -15,6 +15,15 @@ import service_fixed
 # 显式导入 BaseFix, 不依赖 star-import 是否重导出
 from base_function import BaseFix
 
+# 扩展加固项模块(网络/系统/服务, ID 200+ 与内置项隔离)
+try:
+    import account_fixed_ext
+    import network_fixed_ext
+    import service_fixed_ext
+    _EXT_MODULES = (account_fixed_ext, network_fixed_ext, service_fixed_ext)
+except ImportError:
+    _EXT_MODULES = ()
+
 # catch_items 结果缓存: 加固项类在进程生命周期内不会变, 重复反射
 # 实例化纯属浪费; daemon 模式每轮调用 main.run() 都会走到这里。
 # 返回的是同一组实例的引用, 调用方不应就地修改实例属性。
@@ -147,7 +156,11 @@ def catch_items(refresh=False):
         return _CATCH_ITEMS_CACHE
 
     fix_items = {}
-    for module in (account_fixed, service_fixed):
+    # 内置模块(1~28)
+    builtin_modules = (account_fixed, service_fixed)
+    # 扩展模块(200+), 与内置项隔离
+    all_modules = builtin_modules + _EXT_MODULES
+    for module in all_modules:
         for name in dir(module):
             cls = getattr(module, name, None)
             if not (isinstance(cls, type) and issubclass(cls, BaseFix)):
