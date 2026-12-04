@@ -1125,6 +1125,34 @@ def run(items, config):
         print_line()
         print(fh.format_diff_report(entries, "配置变化(%d 个文件)" % len(entries)))
         print_line()
+    elif mode == "mark-baseline":
+        # 给快照打/移除 baseline 标签(轮转时保留, 供 fix-history-diff 历史对比)
+        from snapshot import mark_baseline, unmark_baseline
+        snap_id = getattr(config, "snapshot", None)
+        unmark = getattr(config, "unmark", False)
+        if not snap_id:
+            # 缺省标记最近一次快照
+            from snapshot import list_snapshots
+            snaps = list_snapshots()
+            if not snaps:
+                cprint("错误: 无快照可标记, 执行 --mode fix 创建快照", "red")
+                sys.exit(2)
+            snap_id = snaps[-1]["snapshot_id"]
+        if unmark:
+            ok, msg = unmark_baseline(snap_id)
+            if ok:
+                cprint(msg, "yellow")
+            else:
+                cprint(msg, "red")
+                sys.exit(2)
+        else:
+            ok, msg = mark_baseline(snap_id)
+            if ok:
+                cprint(msg, "green")
+            else:
+                cprint(msg, "red")
+                sys.exit(2)
+        print_line()
     elif mode == "verify-rollback":
         # 回滚完整性验证: 对每个加固项执行 fix -> check -> recovery -> check,
         # 验证 recovery 后 check 是否真的回到不满足状态(回滚真的还原了配置)
@@ -2202,7 +2230,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/web/groups/schedule/fix-state/verify-rollback/export-items/import-items/fix-history-diff/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/web/groups/schedule/fix-state/verify-rollback/export-items/import-items/fix-history-diff/mark-baseline/show"
             % mode,
             "red",
         )
@@ -2218,7 +2246,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "groups", "schedule", "fix-state", "verify-rollback", "export-items", "import-items", "fix-history-diff", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "groups", "schedule", "fix-state", "verify-rollback", "export-items", "import-items", "fix-history-diff", "mark-baseline", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
@@ -2413,6 +2441,13 @@ if __name__ == "__main__":
         metavar="DIR",
         help="模板目录, 配合 --mode import-items 使用(语义明确, 推荐)",
         default=None,
+    )
+    parser.add_argument(
+        "--unmark",
+        dest="unmark",
+        action="store_true",
+        help="移除快照的 baseline 标签(恢复参与轮转), 配合 --mode mark-baseline 使用",
+        default=False,
     )
     parser.add_argument(
         "--pre-hook",
