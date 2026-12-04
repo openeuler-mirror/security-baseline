@@ -27,11 +27,18 @@ def _suggestion_of(item):
 
 
 def _current_config_of(item):
-    """获取当前配置内容; 加固项可覆写 current_config() 提供精确值。"""
+    """获取当前配置内容; 加固项可覆写 current_config() 提供精确值。
+
+    返回值强制转 str 并截断, 防止加固项返回非字符串类型
+    (如 MagicMock/自定义对象)导致报告 JSON 序列化失败。
+    """
     fn = getattr(item, "current_config", None)
     if callable(fn):
         try:
-            return fn()
+            value = fn()
+            if not isinstance(value, str):
+                value = str(value)
+            return value[:500]  # 截断防止超长
         except Exception as e:  # 报告生成不应被单个加固项的读取错误拖死
             return "(读取失败: %s)" % e
     return "-"
