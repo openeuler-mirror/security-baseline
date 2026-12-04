@@ -74,6 +74,37 @@ def items_all_ids():
 VERSION = "0.1.1-8"
 
 
+def _parse_time(text):
+    """解析时间字符串为 epoch 秒。
+
+    支持:
+      +3600 / +1h / +30m / +60s  相对当前时间的偏移
+      '2026-12-03 15:00:00'      绝对时间
+    解析失败返回 None。
+    """
+    text = text.strip()
+    # 相对时间
+    if text.startswith("+"):
+        body = text[1:]
+        try:
+            if body.endswith("h"):
+                return time.time() + float(body[:-1]) * 3600
+            if body.endswith("m"):
+                return time.time() + float(body[:-1]) * 60
+            if body.endswith("s"):
+                return time.time() + float(body[:-1])
+            return time.time() + float(body)  # 纯数字按秒
+        except ValueError:
+            return None
+    # 绝对时间
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return time.mktime(time.strptime(text, fmt))
+        except ValueError:
+            continue
+    return None
+
+
 def _run_checks(items, keys):
     """串行执行 check 并返回结果, 输出捕获后由调用方按编号顺序回放。
 
@@ -511,6 +542,100 @@ def run(items, config):
             print()
             print("满足项 %d 个未列出; 导出完整报告: --mode check --report html" % (len(rows_data) - len(failed_rows)))
         print_line()
+    elif mode == "schedule":
+        # 定时任务管理: add(新增)/list(列表)/cancel(取消)/remove(删除)/run(立即执行到期)
+        import schedule_store as store
+        from base_function import render_table
+
+        sub = getattr(config, "schedule_action", "list")
+
+        if sub == "add":
+            # --schedule-add cancel|restore --at <时间> [--opt ids] [--snapshot id] [--repeat 秒]
+            action = getattr(config, "schedule_type", None)
+            at_str = getattr(config, "schedule_at", None)
+            if not action or not at_str:
+                cprint("错误: --schedule-add 需要 --schedule-type cancel|restore 和 --at <时间>", "red")
+                sys.exit(2)
+            run_at = _parse_time(at_str)
+            if run_at is None:
+                cprint("错误: 无法解析时间 '%s', 支持: +3600/+1h/+30m 或 '2026-12-03 15:00:00'" % at_str, "red")
+                sys.exit(2)
+            job = store.add_job(
+                action,
+                fix_things or [],
+                run_at,
+                snapshot=getattr(config, "snapshot", None),
+                repeat=getattr(config, "repeat", 0),
+            )
+            cprint("定时任务已创建: %s" % job["job_id"], "green")
+            print("  动作: %s, 执行时间: %s" % (job["action"], time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(job["run_at"]))))
+            if job["item_ids"]:
+                print("  加固项: %s" % ",".join(str(i) for i in job["item_ids"]))
+            if job["snapshot"]:
+                print("  快照: %s" % job["snapshot"])
+            if job["repeat"]:
+                print("  重复间隔: %ds" % job["repeat"])
+            print_line()
+
+        elif sub == "cancel":
+            job_id = getattr(config, "job_id", None)
+            if not job_id:
+                cprint("错误: --schedule-cancel 需要 --job-id <任务ID>", "red")
+                sys.exit(2)
+            if store.cancel_job(job_id):
+                cprint("任务 %s 已取消" % job_id, "yellow")
+            else:
+                cprint("错误: 任务 '%s' 不存在或已非待执行状态" % job_id, "red")
+                sys.exit(2)
+
+        elif sub == "remove":
+            job_id = getattr(config, "job_id", None)
+            if not job_id:
+                cprint("错误: --schedule-remove 需要 --job-id <任务ID>", "red")
+                sys.exit(2)
+            if store.remove_job(job_id):
+                cprint("任务 %s 已删除" % job_id, "yellow")
+            else:
+                cprint("错误: 任务 '%s' 不存在" % job_id, "red")
+                sys.exit(2)
+
+        elif sub == "run":
+            # 立即执行所有到期任务(--dry-run 只打印)
+            import schedule_runner as runner
+            dry_run = getattr(config, "dry_run", False)
+            results = runner.run_due_jobs(items, dry_run=dry_run)
+            if not results:
+                print("无到期待执行任务。")
+            for job, ok, msg in results:
+                mark = "✓" if ok else "✗"
+                print("%s %s [%s]: %s" % (mark, job["job_id"], job["action"], msg))
+            print_line()
+
+        else:  # list
+            jobs = store.load_jobs()
+            print("定时任务列表 (共 %d 个)" % len(jobs))
+            print_line()
+            if not jobs:
+                print("暂无定时任务, 用 --mode schedule --schedule-add 创建。")
+            else:
+                rows = []
+                for j in jobs:
+                    rows.append([
+                        j["job_id"],
+                        j["action"],
+                        time.strftime("%m-%d %H:%M", time.localtime(j["run_at"])),
+                        ",".join(str(i) for i in j["item_ids"]) or "全部",
+                        j.get("snapshot") or "-",
+                        j["status"],
+                    ])
+                print(render_table(
+                    ["任务ID", "动作", "执行时间", "加固项", "快照", "状态"], rows))
+                print()
+                print("创建: --mode schedule --schedule-add cancel|restore --at <时间> [--opt ids] [--snapshot id] [--repeat 秒]")
+                print("取消: --mode schedule --schedule-cancel --job-id <id>")
+                print("删除: --mode schedule --schedule-remove --job-id <id>")
+                print("执行到期: --mode schedule --schedule-run [--dry-run]")
+            print_line()
     elif mode == "item-templates":
         # 列出声明式加固项模板(items.d)及其加载/校验状态
         from item_template import load_templates, TEMPLATE_DIRS
@@ -932,11 +1057,62 @@ if __name__ == "__main__":
         default=None,
     )
     parser.add_argument(
-        "--snapshot-max",
-        dest="snapshot_max",
+        "--schedule-add",
+        dest="schedule_action",
+        action="store_const",
+        const="add",
+        help="创建定时任务, 配合 --mode schedule 使用",
+        default=None,
+    )
+    parser.add_argument(
+        "--schedule-cancel",
+        dest="schedule_action",
+        action="store_const",
+        const="cancel",
+        help="取消定时任务, 配合 --job-id 使用",
+    )
+    parser.add_argument(
+        "--schedule-remove",
+        dest="schedule_action",
+        action="store_const",
+        const="remove",
+        help="删除定时任务, 配合 --job-id 使用",
+    )
+    parser.add_argument(
+        "--schedule-run",
+        dest="schedule_action",
+        action="store_const",
+        const="run",
+        help="立即执行所有到期定时任务",
+    )
+    parser.add_argument(
+        "--schedule-type",
+        dest="schedule_type",
+        type=str,
+        choices=["cancel", "restore"],
+        help="定时任务动作类型: cancel(取消加固) 或 restore(恢复加固)",
+        default=None,
+    )
+    parser.add_argument(
+        "--at",
+        dest="schedule_at",
+        type=str,
+        help="定时任务执行时间: +3600/+1h/+30m 相对偏移 或 '2026-12-03 15:00:00' 绝对时间",
+        default=None,
+    )
+    parser.add_argument(
+        "--repeat",
+        dest="repeat",
         type=int,
-        help="快照轮转保留数量, 超过后删除最旧快照; 默认 10",
-        default=10,
+        help="定时任务重复间隔秒数, 0 表示一次性",
+        default=0,
+    )
+    parser.add_argument(
+        "--job-id",
+        dest="job_id",
+        type=str,
+        help="定时任务 ID, 配合 --schedule-cancel/--schedule-remove 使用",
+        default=None,
     )
     parser.add_argument(
         "--template",
