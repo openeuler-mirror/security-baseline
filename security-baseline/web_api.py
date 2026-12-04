@@ -673,6 +673,47 @@ def api_templates(request):
         return _error("获取模板列表失败: %s" % e, 500)
 
 
+@route("GET", "/api/preview")
+def api_preview(request):
+    """加固改动预览(与 CLI --mode preview 配套, 只读不修改系统)。
+
+    返回 {items: [...], total}: 每项的 id/description/severity/path/
+    kind(builtin/declarative)/action_desc/操作原语明细(声明式项)。
+    支持 ?ids=1,2,3 限定范围, 缺省全部项。
+    """
+    try:
+        from declarative_item import DeclarativeFix
+        items = _get_items()
+        ids_param = request.query_get("ids", "") if hasattr(request, "query_get") else ""
+        if ids_param:
+            target_ids = {int(p.strip()) for p in ids_param.split(",") if p.strip().isdigit()}
+            items = {k: v for k, v in items.items() if k in target_ids}
+        result = []
+        for fid in sorted(items.keys()):
+            item = items[fid][0]
+            entry = {
+                "id": fid,
+                "description": item.description,
+                "severity": getattr(item, "severity", "medium"),
+                "path": item.path or "(动态)",
+            }
+            if isinstance(item, DeclarativeFix):
+                entry["kind"] = "declarative"
+                entry["action_desc"] = "%d 个操作原语" % len(item._actions)
+                entry["actions"] = [
+                    {"type": a.get("type"),
+                     "params": {k: v for k, v in a.items() if k != "type"}}
+                    for a in item._actions
+                ]
+            else:
+                entry["kind"] = "builtin"
+                entry["action_desc"] = "内置加固逻辑"
+            result.append(entry)
+        return _json({"items": result, "total": len(result)})
+    except Exception as e:
+        return _error("生成预览失败: %s" % e, 500)
+
+
 @route("GET", "/api/baseline-report")
 def api_baseline_report(request):
     """基线报告数据(与 CLI --mode baseline-report 配套)。
