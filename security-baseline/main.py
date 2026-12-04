@@ -1202,15 +1202,15 @@ def run(items, config):
         baseline_id = getattr(config, "baseline", None)
         if not snap_id:
             # 缺省对比最近一次加固快照与前一个快照;
-            # list_snapshots() 按时间正序(最早在前), snaps[-1] 是最近(加固后),
-            # snaps[-2] 是前一个(基线)
+            # list_snapshots() 按时间倒序(最新在前), snaps[0] 是最近(加固后),
+            # snaps[1] 是前一个(基线)
             from snapshot import list_snapshots
             snaps = list_snapshots()
             if len(snaps) < 2:
                 cprint("错误: 至少需要 2 个快照才能对比, 执行 --mode fix 创建快照", "red")
                 sys.exit(2)
-            snap_id = snaps[-1]["snapshot_id"]      # 最近(加固后)
-            baseline_id = snaps[-2]["snapshot_id"]  # 前一个(基线)
+            snap_id = snaps[0]["snapshot_id"]      # 最近(加固后)
+            baseline_id = snaps[1]["snapshot_id"]  # 前一个(基线)
         entries, baseline_meta, snapshot_meta = fh.diff_fix_with_baseline(snap_id, baseline_id)
         if entries is None:
             cprint("错误: 快照 '%s' 或基线 '%s' 不存在" % (snap_id, baseline_id), "red")
@@ -1225,13 +1225,13 @@ def run(items, config):
         snap_id = getattr(config, "snapshot", None)
         unmark = getattr(config, "unmark", False)
         if not snap_id:
-            # 缺省标记最近一次快照
+            # 缺省标记最近一次快照(list_snapshots 倒序, snaps[0] 是最新)
             from snapshot import list_snapshots
             snaps = list_snapshots()
             if not snaps:
                 cprint("错误: 无快照可标记, 执行 --mode fix 创建快照", "red")
                 sys.exit(2)
-            snap_id = snaps[-1]["snapshot_id"]
+            snap_id = snaps[0]["snapshot_id"]  # 最近一次(倒序第一个)
         if unmark:
             ok, msg = unmark_baseline(snap_id)
             if ok:
