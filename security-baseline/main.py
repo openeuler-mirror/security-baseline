@@ -777,6 +777,26 @@ def run(items, config):
             else:
                 cprint("报告导出失败: %s" % msg, "red")
 
+        # post-check: 加固后立即重新 check 验证配置真的改对了,
+        # 防"执行了但没生效"的静默失败(如 sed 替换没匹配到目标行)
+        if not dry_run and sb is None and done_ids and getattr(config, "post_check", True):
+            post_failed = []
+            for key in done_ids:
+                try:
+                    if not items[key][0].check():
+                        post_failed.append(key)
+                except Exception:
+                    post_failed.append(key)
+            if post_failed:
+                cprint(
+                    "警告: %d 个加固项执行后仍未满足(post-check 未通过): %s"
+                    % (len(post_failed), ",".join(str(i) for i in post_failed)),
+                    "yellow",
+                )
+                cprint("可能原因: 配置格式不兼容/目标行不存在/命令未生效, 请检查", "yellow")
+            else:
+                cprint("post-check 验证通过: %d 个加固项全部生效" % len(done_ids), "green")
+
         # 通知钩子: fix 完成后调用外部通知脚本(配置 notify_script 或环境变量)
         if not dry_run and sb is None and (done_ids or failed_items):
             try:
@@ -2090,6 +2110,13 @@ if __name__ == "__main__":
         action="store_false",
         help="daemon 模式禁用自动开启 Web 监控面板(默认开启)",
         default=None,
+    )
+    parser.add_argument(
+        "--no-post-check",
+        dest="post_check",
+        action="store_false",
+        help="禁用加固后 post-check 验证(默认启用, 验证配置真的改对了)",
+        default=True,
     )
     parser.add_argument(
         "--group",
