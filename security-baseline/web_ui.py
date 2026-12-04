@@ -121,6 +121,7 @@ tr:hover { background: #f8f9fa; }
       <div class="actions">
         <button class="btn btn-primary" onclick="runCheck()">🔍 检测全部</button>
         <button class="btn btn-success" onclick="runFixSelected()">🛠️ 加固选中</button>
+        <label style="margin-left:10px;font-size:13px"><input type="checkbox" id="parallelFix"> 并行执行</label>
         <button class="btn btn-warning" onclick="loadItems()">🔄 刷新</button>
       </div>
       <div id="itemsTable"><div class="loading">加载中...</div></div>
@@ -276,7 +277,7 @@ function runFixSelected() {
   if (!confirm('确定加固选中的 ' + ids.length + ' 项吗? 将自动创建快照。')) return;
   showToast('正在加固...', 'info');
   api('/api/fix', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ids: ids})}).then(d => {
+    body: JSON.stringify({ids: ids, parallel: document.getElementById('parallelFix')?.checked || false})}).then(d => {
     if (d.error) { showToast(d.error, 'error'); return; }
     showToast('加固完成: ' + d.done + ' 成功 / ' + d.failed + ' 失败' +
       (d.snapshot_id ? ', 快照: ' + d.snapshot_id : ''), 'success');
@@ -284,6 +285,33 @@ function runFixSelected() {
   });
 }
 
+
+// 并行执行进度轮询
+let progressTimer = null;
+function startProgressWatch() {
+  if (progressTimer) clearInterval(progressTimer);
+  progressTimer = setInterval(() => {
+    api('/api/fix-progress').then(d => {
+      if (!d.running) {
+        clearInterval(progressTimer);
+        progressTimer = null;
+        if (d.percent === 100) showToast('并行执行完成', 'success');
+        return;
+      }
+      // 显示进度(如果有进度条容器)
+      const container = document.getElementById('fixProgress');
+      if (container) {
+        container.style.display = 'block';
+        container.innerHTML = '<div style="background:#ecf0f1;border-radius:4px;height:20px;overflow:hidden">' +
+          '<div style="background:#3498db;height:100%;width:' + d.percent + '%;transition:width 0.3s"></div></div>' +
+          '<div style="font-size:12px;color:#7f8c8d;margin-top:5px">并行执行中: ' + d.completed + '/' + d.total + ' (' + d.percent + '%), 第 ' + d.current_layer + '/' + d.total_layers + ' 层</div>';
+      }
+    });
+  }, 1000);
+}
+
+// 在 runFixSelected 中启用进度监控
+const originalRunFix = runFixSelected;
 function loadSnapshots() {
   api('/api/snapshots').then(d => {
     let html = '<div class="actions" style="margin-bottom:10px">' +
