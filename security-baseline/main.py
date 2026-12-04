@@ -1144,6 +1144,86 @@ def run(items, config):
                 print("删除: --mode schedule --schedule-remove --job-id <id>")
                 print("执行到期: --mode schedule --schedule-run [--dry-run]")
             print_line()
+    elif mode == "item-install":
+        # 安装扩展加固项: 校验通过后复制到 items.d
+        from extension_manager import install_extension, ExtensionError
+        from item_validator import validate_extension
+        src = getattr(config, "ext_file", None)
+        if not src:
+            cprint("错误: --mode item-install 需要 --file <扩展文件路径>", "red")
+            sys.exit(2)
+        # 先校验, 不符合语法规范拒绝安装
+        valid, errors = validate_extension(src)
+        if not valid:
+            cprint("校验失败, 拒绝安装:", "red")
+            for err in errors:
+                cprint("  %s" % err, "red")
+            sys.exit(2)
+        try:
+            dest = install_extension(src)
+            cprint("扩展已安装: %s" % dest, "green")
+            print("校验通过, 已加载到加固项列表; 用 --mode list 查看")
+        except ExtensionError as e:
+            cprint("安装失败: %s" % e, "red")
+            sys.exit(2)
+    elif mode == "item-uninstall":
+        # 卸载扩展加固项: 从 items.d 移除
+        from extension_manager import uninstall_extension, ExtensionError
+        name = getattr(config, "ext_name", None)
+        if not name:
+            cprint("错误: --mode item-uninstall 需要 --name <扩展名>", "red")
+            sys.exit(2)
+        try:
+            removed = uninstall_extension(name)
+            for path in removed:
+                cprint("已卸载: %s" % path, "yellow")
+            print("共卸载 %d 个扩展文件" % len(removed))
+        except ExtensionError as e:
+            cprint("卸载失败: %s" % e, "red")
+            sys.exit(2)
+    elif mode == "item-modify":
+        # 修改已安装扩展: 校验通过后替换
+        from extension_manager import modify_extension, ExtensionError
+        from item_validator import validate_extension
+        name = getattr(config, "ext_name", None)
+        src = getattr(config, "ext_file", None)
+        if not name or not src:
+            cprint("错误: --mode item-modify 需要 --name <扩展名> 和 --file <新文件路径>", "red")
+            sys.exit(2)
+        valid, errors = validate_extension(src)
+        if not valid:
+            cprint("校验失败, 拒绝修改:", "red")
+            for err in errors:
+                cprint("  %s" % err, "red")
+            sys.exit(2)
+        try:
+            dest = modify_extension(name, src)
+            cprint("扩展已修改: %s" % dest, "green")
+        except ExtensionError as e:
+            cprint("修改失败: %s" % e, "red")
+            sys.exit(2)
+    elif mode == "item-list":
+        # 列出已安装扩展文件
+        from extension_manager import installed_extensions
+        from base_function import render_table
+        import time as _time
+        exts = installed_extensions()
+        print("已安装扩展加固项 (共 %d 个)" % len(exts))
+        print_line()
+        if not exts:
+            print("暂无扩展, 用 --mode item-install --file <路径> 安装。")
+        else:
+            rows = [
+                [e["name"], e["type"], e["size"],
+                 _time.strftime("%m-%d %H:%M", _time.localtime(e["mtime"]))]
+                for e in exts
+            ]
+            print(render_table(["文件名", "类型", "大小", "修改时间"], rows))
+            print()
+            print("安装: --mode item-install --file <路径>")
+            print("卸载: --mode item-uninstall --name <名>")
+            print("修改: --mode item-modify --name <名> --file <新文件>")
+        print_line()
     elif mode == "item-templates":
         # 列出声明式加固项模板(items.d)及其加载/校验状态
         from item_template import load_templates, TEMPLATE_DIRS
@@ -1438,7 +1518,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/preview/audit/deps/baseline-report/env-check/schedule/fix-state/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/schedule/fix-state/show"
             % mode,
             "red",
         )
@@ -1454,7 +1534,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "preview", "audit", "deps", "baseline-report", "env-check", "schedule", "fix-state", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "schedule", "fix-state", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
@@ -1597,6 +1677,21 @@ if __name__ == "__main__":
         action="store_true",
         help="fix 前验证已有备份完整性, 列出无备份/备份不可读的项",
         default=False,
+    )
+    parser.add_argument(
+        "--file",
+        dest="ext_file",
+        type=str,
+        metavar="PATH",
+        help="扩展文件路径(.json/.sh/.py), 配合 item-install/item-modify 使用",
+        default=None,
+    )
+    parser.add_argument(
+        "--name",
+        dest="ext_name",
+        type=str,
+        help="扩展名, 配合 item-uninstall/item-modify 使用",
+        default=None,
     )
     parser.add_argument(
         "--snapshot-max",
