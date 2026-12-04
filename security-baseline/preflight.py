@@ -73,6 +73,42 @@ def check_filesystem_rw(path="/etc"):
     return None
 
 
+def check_backup_system(backup_dir="/etc/._initialbak",
+                        snapshot_root="/var/lib/security-baseline/snapshots"):
+    """检查备份/快照系统可用性(fix 的安全网必须能正常工作)。
+
+    验证:
+      1. 备份目录可创建可写
+      2. 快照根目录可创建可写
+      3. 快照 meta 文件可写(JSON 序列化可用)
+    返回 (level, msg) 或 None。
+    """
+    # 备份目录
+    try:
+        os.makedirs(backup_dir, exist_ok=True)
+        test_file = os.path.join(backup_dir, ".preflight-test")
+        with open(test_file, "w") as f:
+            f.write("test")
+        os.remove(test_file)
+    except (IOError, OSError) as e:
+        return (LEVEL_ERROR, "备份目录不可用: %s (%s)" % (backup_dir, e))
+
+    # 快照根目录
+    try:
+        os.makedirs(snapshot_root, exist_ok=True)
+        test_dir = os.path.join(snapshot_root, ".preflight-test")
+        os.makedirs(test_dir, exist_ok=True)
+        test_file = os.path.join(test_dir, "meta.json")
+        import json
+        with open(test_file, "w") as f:
+            json.dump({"test": True}, f)
+        import shutil
+        shutil.rmtree(test_dir, ignore_errors=True)
+    except (IOError, OSError, TypeError) as e:
+        return (LEVEL_ERROR, "快照系统不可用: %s (%s)" % (snapshot_root, e))
+    return None
+
+
 def run_preflight(snapshot_root="/var/lib/security-baseline/snapshots"):
     """执行全部前置检查。
 
@@ -89,6 +125,7 @@ def run_preflight(snapshot_root="/var/lib/security-baseline/snapshots"):
         check_dir_writable("/etc"),
         check_dir_writable("/var/log"),
         check_filesystem_rw("/etc"),
+        check_backup_system(),  # 备份/快照系统可用性(安全网)
         check_command("systemctl", required=True),
         check_command("grep", required=True),
         check_command("sed", required=True),
