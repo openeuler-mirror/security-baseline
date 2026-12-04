@@ -296,7 +296,8 @@ def _run_daemon_once(items, should_skip):
 def _run_daemon_loop(items, should_skip, interval, fix_things=None, once=False):
     """daemon 模式主循环: 单轮执行 + 间隔调度, 支持 Ctrl+C 优雅退出。
 
-    once=True 时只执行单轮巡检即返回, 便于 cron/脚本集成与手动触发。"""
+    once=True 时只执行单轮巡检即返回, 便于 cron/脚本集成与手动触发。
+    daemon 启动时自动开启 Web 监控面板(一直开模式), 随 daemon 生命周期。"""
     # 启动时打印本次维护的加固项清单
     maintained = [k for k in items.keys() if not should_skip(k)]
     print("守护模式启动, 维护加固项 %d 个: %s" % (
@@ -305,6 +306,24 @@ def _run_daemon_loop(items, should_skip, interval, fix_things=None, once=False):
     ))
     if fix_things:
         print("(由 --opt/--template 指定; 危险项 22/23 仍受护栏拦截)")
+
+    # daemon 启动时自动开启 Web 监控面板(一直开, 随 daemon 生命周期)
+    web_manager = None
+    if not once:
+        try:
+            import web_lifecycle
+            import web_api  # noqa: F401
+            import web_ui  # noqa: F401
+            web_manager = web_lifecycle.get_manager()
+            if not web_manager.is_running():
+                def _on_web_started(server):
+                    host, port = server.server_address
+                    print("Web 监控面板已随 daemon 启动: http://%s:%d" % (host, port))
+                web_manager.start(host="127.0.0.1", port=8080, mode="always",
+                                  on_started=_on_web_started)
+        except Exception as e:
+            print("Web 监控面板启动失败(不影响 daemon): %s" % e)
+
     if once:
         print("单轮巡检模式(--once): 执行一轮后退出")
     else:
@@ -319,6 +338,13 @@ def _run_daemon_loop(items, should_skip, interval, fix_things=None, once=False):
             time.sleep(interval)
     except KeyboardInterrupt:
         print("\n收到退出信号, 守护模式已停止。")
+        # daemon 退出时停止 Web 监控面板(随 daemon 生命周期)
+        if web_manager is not None:
+            try:
+                if web_manager.stop():
+                    print("Web 监控面板已随 daemon 停止。")
+            except Exception:
+                pass
 
 
 def run(items, config):
