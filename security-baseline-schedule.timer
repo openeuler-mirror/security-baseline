@@ -1,0 +1,12 @@
+[Unit]
+Description=CTyunOS Security Baseline Scheduled Tasks Timer
+Documentation=https://gitlab.ctyun.cn/org-ctyunos/security-baseline
+
+[Timer]
+# 每分钟检查一次到期定时任务
+OnCalendar=*:0/1
+# 错过执行(如休眠)开机后立即补一次
+Persistent=true
+
+[Install]
+WantedBy=timers.target

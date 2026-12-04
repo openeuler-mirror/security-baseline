@@ -49,6 +49,8 @@ install -m 755 %{_builddir}/%{name}/security-baseline $RPM_BUILD_ROOT/usr/bin/se
 install -m 644 %{_builddir}/%{name}/security-baseline.service $RPM_BUILD_ROOT%{_unitdir}/security-baseline.service
 install -m 644 %{_builddir}/%{name}/security-baseline-check.service $RPM_BUILD_ROOT%{_unitdir}/security-baseline-check.service
 install -m 644 %{_builddir}/%{name}/security-baseline-check.timer $RPM_BUILD_ROOT%{_unitdir}/security-baseline-check.timer
+install -m 644 %{_builddir}/%{name}/security-baseline-schedule.service $RPM_BUILD_ROOT%{_unitdir}/security-baseline-schedule.service
+install -m 644 %{_builddir}/%{name}/security-baseline-schedule.timer $RPM_BUILD_ROOT%{_unitdir}/security-baseline-schedule.timer
 # 声明式模板目录(用户放置自定义加固项)与示例模板
 install -d -m 755 $RPM_BUILD_ROOT/etc/security-baseline/items.d
 install -d -m 755 $RPM_BUILD_ROOT/usr/share/security-baseline/examples
@@ -64,6 +66,8 @@ install -m 644 %{_builddir}/%{name}/README.md $RPM_BUILD_ROOT/usr/share/doc/secu
 %{_unitdir}/security-baseline.service
 %{_unitdir}/security-baseline-check.service
 %{_unitdir}/security-baseline-check.timer
+%{_unitdir}/security-baseline-schedule.service
+%{_unitdir}/security-baseline-schedule.timer
 %dir /etc/security-baseline/items.d
 /usr/share/security-baseline/examples/
 /usr/share/doc/security-baseline/
@@ -73,11 +77,13 @@ install -m 644 %{_builddir}/%{name}/README.md $RPM_BUILD_ROOT/usr/share/doc/secu
 # 安装/升级后让 systemd 识别 unit 文件
 %systemd_post security-baseline.service
 %systemd_post security-baseline-check.timer
+%systemd_post security-baseline-schedule.timer
 
 %preun
 # 卸载前停止并禁用服务
 %systemd_preun security-baseline.service
 %systemd_preun security-baseline-check.timer
+%systemd_preun security-baseline-schedule.timer
 
 %postun
 if [ $1 == 0 ]; then             
@@ -86,6 +92,7 @@ if [ $1 == 0 ]; then
 fi
 %systemd_postun_with_restart security-baseline.service
 %systemd_postun security-baseline-check.timer
+%systemd_postun security-baseline-schedule.timer
 
 %changelog
 * Thu Mar 06 2025 wuksh <wuksh@chinatelecom.com> - 0.1.1-9
