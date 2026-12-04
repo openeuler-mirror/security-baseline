@@ -781,6 +781,32 @@ def api_verify_rollback(request):
     })
 
 
+@route("GET", "/api/daemon-log")
+def api_daemon_log(request):
+    """daemon 模式修改日志(与 CLI --mode daemon-log 配套)。
+
+    查询参数 ?limit=N(缺省 100, 最大 1000)。
+    返回 {entries, total, state}: entries 为日志条目(auto_fix/round_summary),
+    state 为 daemon 当前状态(最近一轮 checked/fixed/failed)。
+    """
+    try:
+        import daemon_log
+        limit = 100
+        if hasattr(request, "query_get"):
+            raw = request.query_get("limit")
+            if raw and str(raw).isdigit():
+                limit = min(int(raw), 1000)
+        entries = daemon_log.read_log(limit=limit)
+        state = daemon_log.read_state()
+        return _json({
+            "entries": entries,
+            "total": len(entries),
+            "state": state,
+        })
+    except Exception as e:
+        return _error("读取 daemon 日志失败: %s" % e, 500)
+
+
 @route("GET", "/api/fix-history-diff")
 def api_fix_history_diff(request):
     """加固项执行历史对比(与 CLI --mode fix-history-diff 配套)。
