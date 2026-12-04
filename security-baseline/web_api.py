@@ -781,6 +781,54 @@ def api_verify_rollback(request):
     })
 
 
+@route("GET", "/api/fix-history-diff")
+def api_fix_history_diff(request):
+    """加固项执行历史对比(与 CLI --mode fix-history-diff 配套)。
+
+    查询参数 ?snapshot=<id>&baseline=<id>: snapshot 缺省最近一次快照,
+    baseline 缺省该快照前一个。返回 {entries, baseline, snapshot} 差异对比。
+    快照不足 2 个或不存在返回 400/404。
+    """
+    try:
+        import fix_history as fh
+        import snapshot as ss
+        snap_id = request.query_get("snapshot") if hasattr(request, "query_get") else None
+        baseline_id = request.query_get("baseline") if hasattr(request, "query_get") else None
+        if not snap_id:
+            snaps = ss.list_snapshots()
+            if len(snaps) < 2:
+                return _error("至少需要 2 个快照才能对比, 先执行 fix 创建快照", 400)
+            # list_snapshots() 按时间倒序(最新在前): [0] 最近(加固后), [1] 前一个(基线)
+            snap_id = snaps[0]["snapshot_id"]
+            baseline_id = baseline_id or snaps[1]["snapshot_id"]
+        entries, baseline_meta, snapshot_meta = fh.diff_fix_with_baseline(snap_id, baseline_id)
+        if entries is None:
+            return _error("快照 '%s' 或基线 '%s' 不存在" % (snap_id, baseline_id), 404)
+        # entries 序列化: 实际结构 {path, status, diff[list[str]]}
+        # diff 行数太多时截断(防响应体过大), 并附截断标记
+        serializable = []
+        max_diff_lines = 200
+        for e in entries:
+            diff_lines = e.get("diff", [])
+            serializable.append({
+                "path": e.get("path", ""),
+                "status": e.get("status", ""),
+                "diff": diff_lines[:max_diff_lines],
+                "diff_total": len(diff_lines),
+                "diff_truncated": len(diff_lines) > max_diff_lines,
+            })
+        return _json({
+            "entries": serializable,
+            "baseline": {"snapshot_id": baseline_meta["snapshot_id"],
+                         "created_at": baseline_meta.get("created_at", "")},
+            "snapshot": {"snapshot_id": snapshot_meta["snapshot_id"],
+                         "created_at": snapshot_meta.get("created_at", "")},
+            "changed_files": len(serializable),
+        })
+    except Exception as e:
+        return _error("生成历史对比失败: %s" % e, 500)
+
+
 @route("GET", "/api/preview")
 def api_preview(request):
     """加固改动预览(与 CLI --mode preview 配套, 只读不修改系统)。
