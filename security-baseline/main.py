@@ -430,6 +430,51 @@ def run(items, config):
             items[key][0].recovery(backup_path=backup_path)
             print("修复编号为", items[key][0].id, "的加固项")
         print_line()
+    elif mode == "restore-fix":
+        # 恢复加固: 找出"有加固记录但当前 check 不满足"的项(被还原过的),
+        # 重新执行 run() 恢复加固, 成功后清除该条状态记录
+        import state_tracker
+        dry_run = getattr(config, "dry_run", False)
+        if dry_run:
+            cprint("[DRY-RUN] 只打印将恢复的加固项, 不真正执行", "yellow")
+        print("恢复加固")
+        print_line()
+
+        # 恢复候选: 有加固记录的项(--opt 限定范围), 结合当前 check 过滤
+        recorded = state_tracker.items_needing_restore(fix_things or None)
+        candidates = []
+        for iid in recorded:
+            if iid not in items:
+                continue
+            if _should_skip(iid):
+                continue
+            if items[iid][0].check():
+                # 当前已满足(可能手动恢复过), 直接清除状态记录
+                state_tracker.clear_item_state(iid)
+                continue
+            candidates.append(iid)
+
+        if not candidates:
+            print("无待恢复的加固项(被还原过且当前不满足的项)。")
+        else:
+            print("发现 %d 个待恢复的加固项:" % len(candidates))
+            for iid in candidates:
+                item = items[iid][0]
+                state = state_tracker.get_item_state(iid)
+                snap = (state or {}).get("last_snapshot") or "-"
+                print_line()
+                print("编号 %d, 名称: %s (最近快照: %s)" % (iid, item.description, snap))
+                print_line(False)
+                if dry_run:
+                    print("[DRY-RUN] 将重新执行加固并清除状态记录")
+                    continue
+                try:
+                    item.run()
+                    state_tracker.clear_item_state(iid)
+                    print("恢复加固完成, 状态记录已清除。")
+                except Exception as e:
+                    cprint("恢复加固失败: %s" % e, "red")
+        print_line()
     elif mode == "check":
         print("执行加固状态检测")
         print_line()
@@ -962,7 +1007,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/schedule/fix-state/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/schedule/fix-state/show"
             % mode,
             "red",
         )
@@ -978,7 +1023,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "schedule", "fix-state", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "schedule", "fix-state", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
