@@ -49,6 +49,14 @@ install -m 755 %{_builddir}/%{name}/security-baseline $RPM_BUILD_ROOT/usr/bin/se
 install -m 644 %{_builddir}/%{name}/security-baseline.service $RPM_BUILD_ROOT%{_unitdir}/security-baseline.service
 install -m 644 %{_builddir}/%{name}/security-baseline-check.service $RPM_BUILD_ROOT%{_unitdir}/security-baseline-check.service
 install -m 644 %{_builddir}/%{name}/security-baseline-check.timer $RPM_BUILD_ROOT%{_unitdir}/security-baseline-check.timer
+# 声明式模板目录(用户放置自定义加固项)与示例模板
+install -d -m 755 $RPM_BUILD_ROOT/etc/security-baseline/items.d
+install -d -m 755 $RPM_BUILD_ROOT/usr/share/security-baseline/examples
+install -m 644 %{_builddir}/%{name}/doc/examples/items.d/*.json $RPM_BUILD_ROOT/usr/share/security-baseline/examples/
+# 文档
+install -d -m 755 $RPM_BUILD_ROOT/usr/share/doc/security-baseline
+install -m 644 %{_builddir}/%{name}/doc/declarative-template.md $RPM_BUILD_ROOT/usr/share/doc/security-baseline/
+install -m 644 %{_builddir}/%{name}/README.md $RPM_BUILD_ROOT/usr/share/doc/security-baseline/
 
 %files
 #/usr/share/security-baseline/*
@@ -56,6 +64,9 @@ install -m 644 %{_builddir}/%{name}/security-baseline-check.timer $RPM_BUILD_ROO
 %{_unitdir}/security-baseline.service
 %{_unitdir}/security-baseline-check.service
 %{_unitdir}/security-baseline-check.timer
+%dir /etc/security-baseline/items.d
+/usr/share/security-baseline/examples/
+/usr/share/doc/security-baseline/
 
 
 %post
