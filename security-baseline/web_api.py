@@ -247,6 +247,29 @@ def api_status(request):
     })
 
 
+@route("GET", "/api/version")
+def api_version(request):
+    """版本与系统信息(与 CLI --version 配套)。
+
+    返回 {version, items_total, python, platform, uptime_hint}:
+    版本号/加固项总数/Python版本/平台信息/服务运行状态。
+    """
+    try:
+        import platform
+        import main as _main
+        items = _get_items()
+        return _json({
+            "version": _main.VERSION,
+            "items_total": len(items),
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+            "hostname": platform.node(),
+            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        })
+    except Exception as e:
+        return _error("获取版本信息失败: %s" % e, 500)
+
+
 @route("POST", "/api/dry-run")
 def api_dry_run(request):
     """加固预演(与 CLI --dry-run 配套): 只列出将执行的计划, 不修改系统。
