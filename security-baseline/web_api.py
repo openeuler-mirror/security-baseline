@@ -247,6 +247,56 @@ def api_status(request):
     })
 
 
+@route("POST", "/api/dry-run")
+def api_dry_run(request):
+    """加固预演(与 CLI --dry-run 配套): 只列出将执行的计划, 不修改系统。
+
+    请求体与 /api/fix 一致({"ids": [...]} 或 {"group": "ssh"}),
+    返回 {plan: [...], total, dangerous}: 每项的 id/description/severity/path/
+    当前状态(satisfied), 危险项单独列出(不预演)。
+    """
+    items = _get_items()
+    body = request.json() or {}
+    group_name = body.get("group") or request.query_get("group")
+    if group_name:
+        try:
+            import groups as _groups
+            group_ids = _groups.group_items(group_name)
+            if group_ids is None:
+                return _error("分组 '%s' 不存在, 用 --mode groups 查看可用分组" % group_name, 404)
+            ids = group_ids
+        except Exception as e:
+            return _error("解析分组失败: %s" % e, 500)
+    else:
+        ids = _parse_ids(request, items)
+    targets = [fid for fid in ids if fid in items]
+    if not targets:
+        return _error("无有效加固项", 400)
+    dangerous = [fid for fid in targets if fid in DANGEROUS_ITEMS]
+    safe_targets = [fid for fid in targets if fid not in DANGEROUS_ITEMS]
+    # 并行 check 当前状态(预演展示用, 不修改系统)
+    check_results = _safe_check_batch(items, timeout=3, max_workers=8)
+    plan = []
+    for fid in safe_targets:
+        item = items[fid][0]
+        plan.append({
+            "id": fid,
+            "description": item.description,
+            "severity": getattr(item, "severity", "medium"),
+            "path": item.path or "(动态)",
+            "currently_satisfied": check_results.get(fid, False),
+            "would_fix": not check_results.get(fid, False),
+        })
+    return _json({
+        "plan": plan,
+        "total": len(plan),
+        "would_fix_count": sum(1 for p in plan if p["would_fix"]),
+        "dangerous": [{"id": fid, "reason": DANGEROUS_ITEMS[fid]} for fid in dangerous],
+        "dry_run": True,
+        "message": "预演完成, 未修改系统; 实际执行: POST /api/fix",
+    })
+
+
 @route("POST", "/api/fix")
 def api_fix(request):
     """执行加固(自动创建快照), 返回执行结果; 支持 parallel=true 并行执行,
