@@ -1047,33 +1047,41 @@ def run(items, config):
                         cprint("执行失败: %s" % e, "red")
             print_line()
     elif mode == "item-validate":
-        # 离线校验声明式模板(不加载到加固项, 仅检查合法性), 供 CI 集成
-        from item_template import load_templates
-        from template_schema import validate_all
+        # 离线校验扩展加固项(不加载到加固项, 仅检查合法性), 供 CI 集成。
+        # 统一走 item_validator 按文件类型分发(json/sh/py 各自校验器)。
+        from item_validator import validate_extension
+        from extension_manager import installed_extensions
         from base_function import render_table
         paths = getattr(config, "validate_paths", None)
-        templates, load_errors = load_templates(paths)
-        valid, schema_errors = validate_all(templates)
-        print("声明式模板离线校验")
+
+        # 收集要校验的文件: --validate 指定路径 或 扫描 items.d 全部扩展
+        if paths:
+            targets = list(paths)
+        else:
+            targets = [e["path"] for e in installed_extensions()]
+
+        print("扩展加固项离线校验")
         print_line()
-        if templates:
-            valid_paths = {t["path"] for t in valid}
-            rows = []
-            for tpl in templates:
-                status = "合法" if tpl["path"] in valid_paths else "失败"
-                rows.append([tpl["name"], tpl["path"], status])
-            print(render_table(["模板名", "路径", "状态"], rows))
-        for err in load_errors + schema_errors:
+        results = []
+        all_errors = []
+        for path in targets:
+            valid, errors = validate_extension(path)
+            results.append((path, valid))
+            if not valid:
+                all_errors.extend(errors)
+        if results:
+            rows = [[p, "合法" if v else "失败"] for p, v in results]
+            print(render_table(["路径", "状态"], rows))
+        for err in all_errors:
             cprint("  [错误] %s" % err, "red")
         print_line()
-        total_err = len(load_errors) + len(schema_errors)
-        if total_err:
-            cprint("校验失败: %d 个错误" % total_err, "red")
-            sys.exit(1)
-        if not templates:
-            print("未找到模板文件, 用 --validate <路径...> 指定或放入 items.d")
+        if not results:
+            print("未找到扩展文件, 用 --validate <路径...> 指定或放入 items.d")
             return
-        cprint("全部 %d 个模板校验通过" % len(valid), "green")
+        if all_errors:
+            cprint("校验失败: %d 个错误" % len(all_errors), "red")
+            sys.exit(1)
+        cprint("全部 %d 个扩展校验通过" % len(results), "green")
     elif mode == "fix-state":
         # 查看加固状态追踪: 每项的加固历史(何时/快照/次数/结果)
         import state_tracker
