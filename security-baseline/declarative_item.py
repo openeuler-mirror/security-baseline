@@ -37,6 +37,7 @@ class DeclarativeFix(BaseFix):
         self._actions = data.get("actions", [])
         self._checks = data.get("checks", [])
         self._recover = data.get("recover", [])
+        self._depends = data.get("depends", [])  # 依赖的加固项 ID 列表
         self._check_failures = []
 
     def run(self):
