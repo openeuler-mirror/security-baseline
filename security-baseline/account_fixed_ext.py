@@ -1,0 +1,242 @@
+"""
+(c) 2024 - Copyright CTyunOS Inc
+
+Authors:
+  wukaishun <wuksh@chinatelecom.cn>
+
+"""
+
+# 账户与认证安全扩展加固项(ID 200~219), 与现有内置项(1~28)隔离。
+# 参考 Linux 安全加固标准(CIS/STIG/等保), 全部支持可回退。
+import os
+from base_function import (
+    split_file_by_line,
+    grep_find,
+    sed_replace,
+    append_line,
+    remove_line,
+    cp_file,
+    rm_file,
+    backup_file,
+    reset_file,
+    BaseFix,
+    comment_out_line,
+    replace_line,
+    check_file_permission,
+)
+from do_shell import run_shell
+from config import fixed_config
+
+config = fixed_config()
+Initial_dir = config.Initial_dir
+
+
+class SECURE_SU_ROOT(BaseFix):  # 限制 su 到 root 的权限(仅 wheel 组)
+    def __init__(self):
+        super().__init__()
+        self.id = 200
+        self.path = "/etc/pam.d/su"
+        self.description = "限制 su 到 root 仅 wheel 组可用"
+        self.severity = "high"
+        self.suggestion = "配置 pam_wheel.so 限制 su 到 root 仅 wheel 组, 防止普通账户提权"
+
+    def run(self):
+        # 取消 pam_wheel.so 行的注释(启用 wheel 限制)
+        flags = grep_find("^#.*pam_wheel.so", self.path)
+        if flags:
+            for flag in flags:
+                comment_out_line(flag, self.path, enable=True)
+        else:
+            # 已有生效行则不动
+            pass
+        run_shell("grep -q '^auth.*required.*pam_wheel.so' %s || echo 'auth required pam_wheel.so use_uid' >> %s" % (self.path, self.path), False)
+
+    def recovery(self, backup_path=Initial_dir):
+        # 恢复: 注释掉 pam_wheel.so 行
+        flags = grep_find("^auth.*required.*pam_wheel.so", self.path)
+        for flag in flags:
+            comment_out_line(flag, self.path)
+        run_shell("systemctl restart systemd-logind >/dev/null 2>&1 || true", False)
+
+    def check(self):
+        flags = grep_find("^auth.*required.*pam_wheel.so", self.path)
+        for flag in flags:
+            if not flag.startswith("#"):
+                return True
+        return False
+
+    def current_config(self):
+        flags = grep_find("pam_wheel.so", self.path)
+        if not flags:
+            return "(未配置 pam_wheel 限制)"
+        return flags[-1]
+
+
+class PASSWORD_HISTORY(BaseFix):  # 密码历史记录(禁止使用最近 N 次密码)
+    def __init__(self):
+        super().__init__()
+        self.id = 201
+        self.path = "/etc/pam.d/system-auth"
+        self.description = "密码历史记录(禁止使用最近 5 次密码)"
+        self.severity = "medium"
+        self.suggestion = "配置 pam_pwhistory.so remember=5, 防止密码重复使用"
+
+    def run(self):
+        line = "password required pam_pwhistory.so remember=5"
+        flags = grep_find("pam_pwhistory.so", self.path)
+        if not flags:
+            append_line(line, self.path)
+        else:
+            for flag in flags:
+                if "remember=5" not in flag:
+                    sed_replace(flag, line, self.path)
+
+    def recovery(self, backup_path=Initial_dir):
+        remove_line("pam_pwhistory.so", self.path)
+
+    def check(self):
+        flags = grep_find("pam_pwhistory.so.*remember=5", self.path)
+        return flags != []
+
+    def current_config(self):
+        flags = grep_find("pam_pwhistory.so", self.path)
+        if not flags:
+            return "(未配置密码历史)"
+        return flags[-1]
+
+
+class PASSWORD_FAILEDDELAY(BaseFix):  # 密码失败延迟(防暴力破解)
+    def __init__(self):
+        super().__init__()
+        self.id = 202
+        self.path = "/etc/pam.d/system-auth"
+        self.description = "密码失败延迟(失败后延迟 4 秒)"
+        self.severity = "medium"
+        self.suggestion = "配置 pam_faildelay.so delay=4000000, 失败后延迟 4 秒防暴力破解"
+
+    def run(self):
+        line = "auth optional pam_faildelay.so delay=4000000"
+        flags = grep_find("pam_faildelay.so", self.path)
+        if not flags:
+            append_line(line, self.path)
+        else:
+            for flag in flags:
+                if "delay=4000000" not in flag:
+                    sed_replace(flag, line, self.path)
+
+    def recovery(self, backup_path=Initial_dir):
+        remove_line("pam_faildelay.so", self.path)
+
+    def check(self):
+        flags = grep_find("pam_faildelay.so.*delay=4000000", self.path)
+        return flags != []
+
+    def current_config(self):
+        flags = grep_find("pam_faildelay.so", self.path)
+        if not flags:
+            return "(未配置失败延迟)"
+        return flags[-1]
+
+
+class SECURE_CONSOLE(BaseFix):  # 限制 root 仅在安全终端登录
+    def __init__(self):
+        super().__init__()
+        self.id = 203
+        self.path = "/etc/securetty"
+        self.description = "限制 root 仅在安全终端(tty1)登录"
+        self.severity = "high"
+        self.suggestion = "/etc/securetty 只保留 tty1, 禁止 root 从网络终端直接登录"
+
+    def run(self):
+        # 备份后只保留 tty1
+        cp_file(self.path, self.path + ".bak", False)
+        run_shell("echo 'tty1' > %s" % self.path, False)
+
+    def recovery(self, backup_path=Initial_dir):
+        if reset_file(backup_path, self.path):
+            pass
+        else:
+            # 恢复常见终端
+            run_shell("printf 'tty1\\ntty2\\ntty3\\ntty4\\ntty5\\ntty6\\n' > %s" % self.path, False)
+
+    def check(self):
+        content = run_shell("cat %s | grep -v '^#' | grep -v '^$' | wc -l" % self.path, False)[0]
+        return content == "1"
+
+    def current_config(self):
+        content = run_shell("cat %s | grep -v '^#' | grep -v '^$'" % self.path, False)
+        return ",".join(content) if content else "(空)"
+
+
+class ACCOUNT_LOCK_TIME(BaseFix):  # 账户锁定时间(失败后锁定 10 分钟)
+    def __init__(self):
+        super().__init__()
+        self.id = 204
+        self.path = "/etc/pam.d/system-auth"
+        self.description = "账户锁定时间(失败后锁定 10 分钟)"
+        self.severity = "medium"
+        self.suggestion = "配置 pam_faillock.so unlock_time=600, 失败后锁定 10 分钟"
+
+    def run(self):
+        line = "auth required pam_faillock.so preauth silent deny=5 unlock_time=600"
+        flags = grep_find("pam_faillock.so.*preauth", self.path)
+        if not flags:
+            append_line(line, self.path)
+        else:
+            for flag in flags:
+                if "unlock_time=600" not in flag:
+                    sed_replace(flag, line, self.path)
+
+    def recovery(self, backup_path=Initial_dir):
+        remove_line("pam_faillock.so", self.path)
+
+    def check(self):
+        flags = grep_find("pam_faillock.so.*unlock_time=600", self.path)
+        return flags != []
+
+    def current_config(self):
+        flags = grep_find("pam_faillock.so", self.path)
+        if not flags:
+            return "(未配置账户锁定)"
+        return flags[-1]
+
+
+class DISABLE_GUEST(BaseFix):  # 禁用 guest 账户
+    def __init__(self):
+        super().__init__()
+        self.id = 205
+        self.path = "/etc/lightdm/lightdm.conf"
+        self.description = "禁用 guest 访客账户"
+        self.severity = "medium"
+        self.suggestion = "禁用 lightdm guest 访客账户, 防止未授权访问"
+
+    def run(self):
+        if not os.path.exists(self.path):
+            # 无 lightdm 视为已满足(无 guest 可禁)
+            return
+        line = "allow-guest=false"
+        flags = grep_find("^allow-guest", self.path)
+        if flags:
+            for flag in flags:
+                sed_replace(flag, line, self.path)
+        else:
+            append_line(line, self.path)
+
+    def recovery(self, backup_path=Initial_dir):
+        if not os.path.exists(self.path):
+            return
+        remove_line("^allow-guest", self.path)
+
+    def check(self):
+        if not os.path.exists(self.path):
+            return True  # 无 lightdm 视为满足
+        flags = grep_find("^allow-guest=false", self.path)
+        return flags != []
+
+    def current_config(self):
+        if not os.path.exists(self.path):
+            return "(无 lightdm, guest 不可用)"
+        flags = grep_find("^allow-guest", self.path)
+        if not flags:
+            return "(未禁用 guest)"
+        return flags[-1]
