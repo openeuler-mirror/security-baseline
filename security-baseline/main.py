@@ -384,6 +384,30 @@ def run(items, config):
                 raise
             print_line()
 
+        # fix 执行结果导出: --report html/xlsx/json/csv --output <path>
+        # 加固完成后逐项重新 check, 生成"加固后状态"报告
+        report_fmt = getattr(config, "report", None)
+        if report_fmt and not dry_run and sb is None and done_ids:
+            from report import collect_report_data, export_report
+            output = getattr(config, "output", None)
+            if not output:
+                output = "security-baseline-fix-report." + report_fmt
+            post_check = {}
+            for key in done_ids:
+                try:
+                    post_check[key] = bool(items[key][0].check())
+                except Exception:
+                    post_check[key] = False
+            rows = collect_report_data(
+                {k: v for k, v in items.items() if k in post_check},
+                post_check,
+            )
+            ok, msg = export_report(rows, report_fmt, output, title="加固执行结果报告")
+            if ok:
+                cprint("加固结果报告已导出: %s" % msg, "green")
+            else:
+                cprint("报告导出失败: %s" % msg, "red")
+
         # sandbox 模式执行后: 逐项打印 diff, 展示"如果真实执行会改什么"
         if sb is not None:
             print_line()
