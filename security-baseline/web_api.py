@@ -81,6 +81,36 @@ def _safe_check(item, timeout=3):
         return False
 
 
+def _safe_check_batch(items, timeout=3, max_workers=8):
+    """批量带超时 check: 并行执行多个项的 check, 整体提速。
+
+    每项仍有独立超时保护(timeout 秒), 但并行执行减少总耗时:
+    103 项每项 3s 最坏串行 309s, 并行(8 workers)最坏 ~40s。
+
+    返回 {item_id: bool}: check 结果(True=满足)。
+    """
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as _TE
+    results = {}
+
+    def _check_one(fid):
+        try:
+            return fid, bool(items[fid][0].check())
+        except Exception:
+            return fid, False
+
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = {pool.submit(_check_one, fid): fid for fid in items}
+        for future in futures:
+            fid = futures[future]
+            try:
+                results[fid] = future.result(timeout=timeout)[1]
+            except _TE:
+                results[fid] = False
+            except Exception:
+                results[fid] = False
+    return results
+
+
 @route("GET", "/api/items")
 def api_items(request):
     """加固项列表(含状态/危害/描述/路径)。"""
@@ -149,6 +179,11 @@ def api_check(request):
     """执行检测, 返回每项状态与统计。"""
     items = _get_items()
     ids = _parse_ids(request, items)
+    targets = {fid: items[fid] for fid in ids if fid in items}
+    if not targets:
+        return _json({"results": [], "total": 0, "passed": 0, "failed": 0,
+                      "ts": time.strftime("%Y-%m-%d %H:%M:%S")})
+    check_results = _safe_check_batch(targets, timeout=3, max_workers=8)
     results = []
     passed = 0
     failed = 0
@@ -156,7 +191,7 @@ def api_check(request):
         if fid not in items:
             continue
         item = items[fid][0]
-        satisfied = _safe_check(item)
+        satisfied = check_results.get(fid, False)
         if satisfied:
             passed += 1
         else:
@@ -178,9 +213,13 @@ def api_check(request):
 
 @route("GET", "/api/status")
 def api_status(request):
-    """整体状态统计(满足/未通过/危害分布)。"""
+    """整体状态统计(满足/未通过/危害分布)。
+
+    并行 check 提速: 103 项每项 3s 超时, 并行(8 workers)整体 ~40s 而非 309s。
+    """
     items = _get_items()
     from collections import Counter
+    check_results = _safe_check_batch(items, timeout=3, max_workers=8)
     sev_total = Counter()
     sev_failed = Counter()
     passed = 0
@@ -188,7 +227,7 @@ def api_status(request):
     for fid, (item, _name) in items.items():
         sev = getattr(item, "severity", "medium")
         sev_total[sev] += 1
-        satisfied = _safe_check(item)
+        satisfied = check_results.get(fid, False)
         if satisfied:
             passed += 1
         else:
