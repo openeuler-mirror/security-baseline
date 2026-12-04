@@ -673,6 +673,30 @@ def api_templates(request):
         return _error("获取模板列表失败: %s" % e, 500)
 
 
+@route("GET", "/api/deps")
+def api_deps(request):
+    """加固项依赖关系(硬编码 + 路径推断 + 服务推断合并)。
+
+    返回 {deps: {item_id: [dep_ids]}, topo_order: [...], cycles: [...]},
+    topo_order 为拓扑排序后的执行顺序(依赖项在前), cycles 为循环依赖警告。
+    """
+    try:
+        from item_deps import get_all_deps, topo_sort
+        items = _get_items()
+        deps = get_all_deps(items)
+        all_ids = list(items.keys())
+        topo_order, cycles = topo_sort(all_ids, deps)
+        return _json({
+            "deps": {str(k): v for k, v in deps.items()},
+            "topo_order": topo_order,
+            "cycles": cycles,
+            "total_items": len(all_ids),
+            "dep_count": sum(len(v) for v in deps.values()),
+        })
+    except Exception as e:
+        return _error("获取依赖关系失败: %s" % e, 500)
+
+
 @route("GET", "/api/groups")
 def api_groups_list(request):
     """加固分组列表(内置+自定义)。"""
