@@ -398,6 +398,35 @@ def api_snapshots_diff(request):
         return _error("对比失败: %s" % e, 500)
 
 
+@route("POST", "/api/mark-baseline")
+def api_mark_baseline(request):
+    """标记/取消基线快照(与 CLI --mode mark-baseline 配套)。
+
+    请求体 {"snapshot": "<id>", "unmark": false}: snapshot 缺省最近快照,
+    unmark=True 取消基线标签(恢复参与轮转)。基线快照轮转时保留不删。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    from snapshot import mark_baseline, unmark_baseline, list_snapshots
+    snap_id = body.get("snapshot")
+    unmark = bool(body.get("unmark", False))
+    if not snap_id:
+        snaps = list_snapshots()
+        if not snaps:
+            return _error("无快照可标记, 先执行 fix 创建快照", 400)
+        snap_id = snaps[0]["snapshot_id"]  # 倒序第一个是最新
+    if unmark:
+        ok, msg = unmark_baseline(snap_id)
+    else:
+        ok, msg = mark_baseline(snap_id)
+    if ok:
+        return _json({"success": True, "snapshot": snap_id,
+                      "unmark": unmark, "message": msg})
+    return _error(msg, 404)
+
+
 @route("POST", "/api/restore")
 def api_restore(request):
     """还原快照。"""
