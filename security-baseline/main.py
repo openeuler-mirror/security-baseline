@@ -265,9 +265,21 @@ def run(items, config):
         _, blocked_ids = filter_dangerous(fix_things, config)
 
     def _should_skip(key):
-        """统一判断某个加固项是否应该被执行。"""
+        """统一判断某个加固项是否应该被执行。
+
+        过滤条件(任一命中即跳过):
+          1. 危险项护栏拦截
+          2. --opt 显式指定范围之外的项
+          3. --severity 指定时, 危害等级不匹配的项
+        """
         if key in blocked_ids:
             return True
+        # severity 过滤: 指定 --severity 时只保留该危害等级的项
+        sev_filter = getattr(config, "severity", None)
+        if sev_filter and key in items:
+            item_sev = getattr(items[key][0], "severity", "medium")
+            if item_sev != sev_filter:
+                return True
         if fix_things == []:
             return False
         return key not in fix_things
