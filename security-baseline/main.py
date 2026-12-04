@@ -397,11 +397,12 @@ def run(items, config):
             print_line()
 
         # fix 前自动创建快照(非 dry-run 且非 sandbox 时): 备份所有将修改的文件,
-        # 支持 --mode restore --snapshot <id> 精确还原到本次加固前状态
+        # 支持 --mode restore --snapshot <id> 精确还原到本次加固前状态;
+        # 自动打标签 ["pre-fix", "auto"], 便于追溯快照来源
         snap_id = None
         if not dry_run and not sandbox_dir and to_fix:
             from snapshot import create_snapshot, rotate_snapshots
-            snap_id, backed = create_snapshot(items, to_fix)
+            snap_id, backed = create_snapshot(items, to_fix, tags=["pre-fix", "auto"])
             dedup_count = sum(1 for b in backed if b.get("dedup"))
             cprint(
                 "已创建快照 %s (备份 %d 个文件, 去重 %d 个), 可用 --mode restore --snapshot %s 还原"

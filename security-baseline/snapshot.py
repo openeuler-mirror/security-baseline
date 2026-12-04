@@ -83,13 +83,14 @@ def new_snapshot_id():
     return time.strftime("%Y%m%d-%H%M%S")
 
 
-def create_snapshot(items, fix_ids, snapshot_id=None):
+def create_snapshot(items, fix_ids, snapshot_id=None, tags=None):
     """为即将执行的加固项创建快照。
 
     参数:
       items       catch_items() 返回的加固项字典
       fix_ids     本次将执行的加固项 id 列表
       snapshot_id 指定快照 ID, 默认按当前时间生成
+      tags        快照标签列表(如 ["pre-fix", "manual"]), 便于追溯与筛选
 
     返回:
       (snapshot_id, backed_files): 快照 ID 与备份文件信息列表;
@@ -126,6 +127,7 @@ def create_snapshot(items, fix_ids, snapshot_id=None):
         "hostname": socket.gethostname(),
         "fix_ids": fix_ids,
         "files": backed_files,
+        "tags": tags or [],
     }
     with open(_meta_path(snapshot_id), "w") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
@@ -205,8 +207,11 @@ def _gc_shared_files():
     return removed
 
 
-def list_snapshots():
-    """列出所有快照, 按创建时间倒序返回 meta 字典列表。"""
+def list_snapshots(tag=None):
+    """列出所有快照, 按创建时间倒序返回 meta 字典列表。
+
+    参数 tag: 只返回包含指定标签的快照(缺省返回全部)。
+    """
     if not os.path.exists(SNAPSHOT_ROOT):
         return []
     result = []
@@ -215,9 +220,12 @@ def list_snapshots():
         if os.path.exists(meta_file):
             try:
                 with open(meta_file) as f:
-                    result.append(json.load(f))
+                    meta = json.load(f)
             except (json.JSONDecodeError, IOError):
                 continue
+            if tag is not None and tag not in meta.get("tags", []):
+                continue
+            result.append(meta)
     return result
 
 
