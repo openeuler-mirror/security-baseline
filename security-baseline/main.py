@@ -359,6 +359,16 @@ def run(items, config):
                 if sorted_ids != to_fix:
                     print("按依赖关系调整执行顺序: %s" % ",".join(str(i) for i in sorted_ids))
                 to_fix = sorted_ids + cycles
+
+            # --check-deps: 执行前校验依赖顺序(校验通过才继续, 否则拒绝)
+            if getattr(config, "check_deps", False) and deps:
+                valid, violations = item_deps.validate_order(to_fix, deps)
+                if not valid:
+                    cprint("依赖顺序校验失败:", "red")
+                    for v in violations:
+                        cprint("  %s" % v, "red")
+                    sys.exit(2)
+                cprint("依赖顺序校验通过 (%d 项)" % len(to_fix), "green")
         except Exception:
             pass  # 依赖排序失败不影响主流程
 
@@ -1517,6 +1527,13 @@ if __name__ == "__main__":
         metavar="SECONDS",
         help="单个加固项执行超时秒数, 超时中断防止卡死; 0 表示不限制(默认)",
         default=0,
+    )
+    parser.add_argument(
+        "--check-deps",
+        dest="check_deps",
+        action="store_true",
+        help="fix 前校验加固项依赖顺序, 校验失败拒绝执行",
+        default=False,
     )
     parser.add_argument(
         "--snapshot-max",
