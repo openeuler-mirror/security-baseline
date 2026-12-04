@@ -499,6 +499,16 @@ def run(items, config):
                         if corrupted:
                             cprint("  备份不可读的项(%d): %s" % (len(corrupted), ",".join(str(i) for i in corrupted)), "red")
                         print_line()
+                # 配置版本兼容性校验: 多版本配置(PAM/OpenSSH/rsyslog/sysctl)
+                # 检测当前系统实际配置文件路径与格式是否支持
+                compat_errors, compat_warnings, compat_details = preflight.check_config_compat(items)
+                if compat_errors or compat_warnings:
+                    print("配置版本兼容性检查:")
+                    for msg in compat_warnings:
+                        cprint("  [提示] %s" % msg, "yellow")
+                    for msg in compat_errors:
+                        cprint("  [错误] %s" % msg, "red")
+                    print_line()
             except ImportError:
                 pass  # preflight 模块缺失不影响主流程
 
