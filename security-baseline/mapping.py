@@ -20,7 +20,17 @@ try:
     import account_fixed_ext
     import network_fixed_ext
     import service_fixed_ext
-    _EXT_MODULES = (account_fixed_ext, network_fixed_ext, service_fixed_ext)
+    import filesystem_fixed_ext
+    import kernel_fixed_ext
+    import audit_fixed_ext
+    _EXT_MODULES = (
+        account_fixed_ext,
+        network_fixed_ext,
+        service_fixed_ext,
+        filesystem_fixed_ext,
+        kernel_fixed_ext,
+        audit_fixed_ext,
+    )
 except ImportError:
     _EXT_MODULES = ()
 
