@@ -145,6 +145,47 @@ def _env_fingerprint():
         return ""
 
 
+def mark_baseline(snapshot_id):
+    """给快照打 baseline 标签(轮转时保留不删, 供 fix-history-diff 历史对比)。
+
+    返回 (success, message)。
+    """
+    meta_file = _meta_path(snapshot_id)
+    if not os.path.exists(meta_file):
+        return False, "快照 '%s' 不存在" % snapshot_id
+    try:
+        with open(meta_file, encoding="utf-8") as f:
+            meta = json.load(f)
+        tags = meta.get("tags", [])
+        if "baseline" not in tags:
+            tags.append("baseline")
+            meta["tags"] = tags
+            with open(meta_file, "w", encoding="utf-8") as f:
+                json.dump(meta, f, ensure_ascii=False, indent=2)
+        return True, "快照 %s 已标记为基线(轮转时保留)" % snapshot_id
+    except (json.JSONDecodeError, IOError, OSError) as e:
+        return False, "标记失败: %s" % e
+
+
+def unmark_baseline(snapshot_id):
+    """移除快照的 baseline 标签(恢复参与轮转)。"""
+    meta_file = _meta_path(snapshot_id)
+    if not os.path.exists(meta_file):
+        return False, "快照 '%s' 不存在" % snapshot_id
+    try:
+        with open(meta_file, encoding="utf-8") as f:
+            meta = json.load(f)
+        tags = meta.get("tags", [])
+        if "baseline" in tags:
+            tags.remove("baseline")
+            meta["tags"] = tags
+            with open(meta_file, "w", encoding="utf-8") as f:
+                json.dump(meta, f, ensure_ascii=False, indent=2)
+        return True, "快照 %s 已移除基线标签(恢复参与轮转)" % snapshot_id
+    except (json.JSONDecodeError, IOError, OSError) as e:
+        return False, "移除失败: %s" % e
+
+
 def rotate_snapshots(max_keep=DEFAULT_MAX_SNAPSHOTS, max_age_days=None):
     """快照轮转: 保留最近 max_keep 个快照, 删除更旧的;
     可选按时间清理超过 max_age_days 天的快照; 并清理共享区孤儿文件。
@@ -155,6 +196,10 @@ def rotate_snapshots(max_keep=DEFAULT_MAX_SNAPSHOTS, max_age_days=None):
 
     返回删除的快照 ID 列表。快照目录只含 meta.json, 物理文件
     全部在共享区, 删除快照目录不影响其他快照。
+
+    保留规则:
+      带 "baseline" 标签的快照永远不被轮转删除(供 fix-history-diff
+      历史对比保留基线), 其余按 max_keep/max_age_days 清理。
     """
     if not os.path.exists(SNAPSHOT_ROOT):
         return []
@@ -162,29 +207,43 @@ def rotate_snapshots(max_keep=DEFAULT_MAX_SNAPSHOTS, max_age_days=None):
         d for d in sorted(os.listdir(SNAPSHOT_ROOT))
         if d != "_shared" and os.path.exists(_meta_path(d))
     ]
+    # 分离带 baseline 标签的快照(保留不删)与普通快照(参与轮转)
+    baseline_ids = []
+    normal_ids = []
+    for sid in all_ids:
+        meta_file = _meta_path(sid)
+        try:
+            with open(meta_file) as f:
+                meta = json.load(f)
+            if "baseline" in meta.get("tags", []):
+                baseline_ids.append(sid)
+            else:
+                normal_ids.append(sid)
+        except (json.JSONDecodeError, IOError):
+            normal_ids.append(sid)
     deleted = []
 
-    # 时间维度: 清理超过 max_age_days 的快照
+    # 时间维度: 清理超过 max_age_days 的普通快照(baseline 标签的不清理)
     if max_age_days is not None:
         cutoff = time.time() - max_age_days * 86400
         expired = []
-        for sid in all_ids:
+        for sid in normal_ids:  # 只清理普通快照, baseline 标签的保留
             ts = _snapshot_timestamp(sid)
             if ts is not None and ts < cutoff:
                 expired.append(sid)
         for sid in expired:
             shutil.rmtree(_snapshot_dir(sid), ignore_errors=True)
             deleted.append(sid)
-        all_ids = [s for s in all_ids if s not in expired]
+        normal_ids = [s for s in normal_ids if s not in expired]
 
-    # 数量维度: 保留最近 max_keep 个
-    if len(all_ids) > max_keep:
-        to_delete = all_ids[: len(all_ids) - max_keep]
+    # 数量维度: 保留最近 max_keep 个普通快照(baseline 标签的不参与计数)
+    if len(normal_ids) > max_keep:
+        to_delete = normal_ids[: len(normal_ids) - max_keep]
         for sid in to_delete:
             shutil.rmtree(_snapshot_dir(sid), ignore_errors=True)
             deleted.append(sid)
 
-    # 清理共享区孤儿文件: 收集剩余快照的全部引用后比对
+    # 清理共享区孤儿文件: 收集剩余快照(含 baseline 标签)的全部引用后比对
     if deleted:
         _gc_shared_files()
     return deleted
