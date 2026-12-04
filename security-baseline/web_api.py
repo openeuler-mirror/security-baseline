@@ -648,6 +648,31 @@ def api_check_state(request):
         return _error("读取状态失败: %s" % e, 500)
 
 
+@route("GET", "/api/templates")
+def api_templates(request):
+    """声明式模板列表(items.d 目录下的所有 JSON 模板)。"""
+    try:
+        from item_template import load_templates
+        templates, errors = load_templates()
+        result = []
+        for tpl in templates:
+            data = tpl.get("data", {})
+            result.append({
+                "name": tpl.get("name", ""),
+                "file": tpl.get("path", ""),
+                "id": data.get("id"),
+                "description": data.get("description", ""),
+                "severity": data.get("severity", "medium"),
+                "path": data.get("path", ""),
+                "action_count": len(data.get("actions", [])),
+                "check_count": len(data.get("checks", [])),
+            })
+        return _json({"templates": result, "total": len(result),
+                      "load_errors": errors})
+    except Exception as e:
+        return _error("获取模板列表失败: %s" % e, 500)
+
+
 @route("GET", "/api/groups")
 def api_groups_list(request):
     """加固分组列表(内置+自定义)。"""
