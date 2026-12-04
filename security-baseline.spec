@@ -47,20 +47,26 @@ ls
 #install -m 755 %{_builddir}/%{name}/* $RPM_BUILD_ROOT/usr/share/security-baseline/scripts/
 install -m 755 %{_builddir}/%{name}/security-baseline $RPM_BUILD_ROOT/usr/bin/security-baseline
 install -m 644 %{_builddir}/%{name}/security-baseline.service $RPM_BUILD_ROOT%{_unitdir}/security-baseline.service
+install -m 644 %{_builddir}/%{name}/security-baseline-check.service $RPM_BUILD_ROOT%{_unitdir}/security-baseline-check.service
+install -m 644 %{_builddir}/%{name}/security-baseline-check.timer $RPM_BUILD_ROOT%{_unitdir}/security-baseline-check.timer
 
 %files
 #/usr/share/security-baseline/*
 /usr/bin/security-baseline
 %{_unitdir}/security-baseline.service
+%{_unitdir}/security-baseline-check.service
+%{_unitdir}/security-baseline-check.timer
 
 
 %post
 # 安装/升级后让 systemd 识别 unit 文件
 %systemd_post security-baseline.service
+%systemd_post security-baseline-check.timer
 
 %preun
 # 卸载前停止并禁用服务
 %systemd_preun security-baseline.service
+%systemd_preun security-baseline-check.timer
 
 %postun
 if [ $1 == 0 ]; then             
@@ -68,6 +74,7 @@ if [ $1 == 0 ]; then
         rm -rf /usr/share/security-baseline/
 fi
 %systemd_postun_with_restart security-baseline.service
+%systemd_postun security-baseline-check.timer
 
 %changelog
 * Thu Mar 06 2025 wuksh <wuksh@chinatelecom.com> - 0.1.1-9
