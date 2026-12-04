@@ -41,14 +41,17 @@ class SECURE_SU_ROOT(BaseFix):  # 限制 su 到 root 的权限(仅 wheel 组)
         self.suggestion = "配置 pam_wheel.so 限制 su 到 root 仅 wheel 组, 防止普通账户提权"
 
     def run(self):
-        # 取消 pam_wheel.so 行的注释(启用 wheel 限制)
+        # 取消 pam_wheel.so 行的注释(启用 wheel 限制):
+        # comment_out_line 只能注释掉行, 没有取消注释的反向操作,
+        # 改用 sed_replace 把注释行替换为生效行
         flags = grep_find("^#.*pam_wheel.so", self.path)
-        if flags:
-            for flag in flags:
-                comment_out_line(flag, self.path, enable=True)
-        else:
-            # 已有生效行则不动
-            pass
+        for flag in flags:
+            # 去掉行首 # 与空格, 恢复为生效行
+            uncommented = flag.lstrip("#").strip()
+            if uncommented and "use_uid" not in uncommented:
+                uncommented = uncommented + " use_uid"
+            sed_replace(flag, uncommented, self.path)
+        # 无注释行时追加生效行(幂等)
         run_shell("grep -q '^auth.*required.*pam_wheel.so' %s || echo 'auth required pam_wheel.so use_uid' >> %s" % (self.path, self.path), False)
 
     def recovery(self, backup_path=Initial_dir):

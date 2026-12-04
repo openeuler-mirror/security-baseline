@@ -116,6 +116,7 @@ tr:hover { background: #f8f9fa; }
       <button class="tab" data-tab="snapshots">快照管理</button>
       <button class="tab" data-tab="schedule">定时任务</button>
       <button class="tab" data-tab="logs">加固日志</button>
+      <button class="tab" data-tab="sandbox">隔离环境</button>
     </div>
 
     <div id="tab-items" class="tab-content active">
@@ -151,6 +152,32 @@ tr:hover { background: #f8f9fa; }
         <button class="btn btn-primary" onclick="loadLogs()">🔍 查询</button>
         <button class="btn btn-warning" onclick="loadLogs()">🔄 刷新</button>
       </div>
+    <div id="tab-sandbox" class="tab-content">
+      <div class="actions">
+        <button class="btn btn-primary" onclick="createSandbox()">➕ 创建隔离环境</button>
+        <button class="btn btn-warning" onclick="loadSandboxes()">🔄 刷新</button>
+      </div>
+      <div id="sandboxesTable"><div class="loading">加载中...</div></div>
+      <div id="sandboxExec" style="display:none;margin-top:20px">
+        <h3>隔离环境操作: <span id="currentSandbox"></span></h3>
+        <div class="form-group">
+          <label>执行命令</label>
+          <div style="display:flex;gap:10px">
+            <input id="execCommand" placeholder="如: cat /etc/passwd" style="flex:1">
+            <button class="btn btn-primary" onclick="execInSandbox()">执行</button>
+          </div>
+        </div>
+        <div id="execResult" style="background:#2c3e50;color:#ecf0f1;padding:15px;border-radius:5px;font-family:monospace;font-size:13px;max-height:300px;overflow:auto;display:none"></div>
+        <div class="form-group" style="margin-top:15px">
+          <label>读取文件</label>
+          <div style="display:flex;gap:10px">
+            <input id="readFilePath" placeholder="如: /etc/passwd" style="flex:1">
+            <button class="btn btn-primary" onclick="readSandboxFile()">读取</button>
+          </div>
+        </div>
+        <div id="fileContent" style="background:#f8f9fa;padding:15px;border-radius:5px;font-family:monospace;font-size:13px;max-height:200px;overflow:auto;display:none"></div>
+      </div>
+    </div>
       <div id="logsTable"><div class="loading">加载中...</div></div>
     </div>
       <div id="scheduleTable"><div class="loading">加载中...</div></div>
@@ -504,6 +531,81 @@ function loadLogs() {
     document.getElementById('logsTable').innerHTML = html;
   });
 }
+
+function loadSandboxes() {
+  api('/api/sandbox').then(d => {
+    let html = '<table><thead><tr><th>隔离环境ID</th><th>创建时间</th><th>TTL</th><th>剩余</th><th>镜像目录</th><th>操作</th></tr></thead><tbody>';
+    if (d.sandboxes.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6">暂无隔离环境, 点击上方创建</td></tr>';
+    d.sandboxes.forEach(s => {
+      html += '<tr><td>' + s.sandbox_id + '</td><td>' + s.created_at + '</td>' +
+        '<td>' + (s.ttl / 60) + '分钟</td><td>' + s.remaining + '秒</td>' +
+        '<td>' + s.mirrored.join(',') + '</td>' +
+        '<td><button class="btn btn-primary btn-sm" onclick="selectSandbox('' + s.sandbox_id + '')">操作</button> ' +
+        '<button class="btn btn-danger btn-sm" onclick="destroySandbox('' + s.sandbox_id + '')">销毁</button></td></tr>';
+    });
+    html += '</tbody></table>';
+    document.getElementById('sandboxesTable').innerHTML = html;
+  });
+}
+
+function createSandbox() {
+  showToast('正在创建隔离环境...', 'info');
+  api('/api/sandbox', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ttl: 1800})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast('隔离环境已创建: ' + d.sandbox_id, 'success');
+    loadSandboxes();
+    selectSandbox(d.sandbox_id);
+  });
+}
+
+function selectSandbox(sid) {
+  document.getElementById('currentSandbox').textContent = sid;
+  document.getElementById('sandboxExec').style.display = 'block';
+}
+
+function destroySandbox(sid) {
+  if (!confirm('确定销毁隔离环境 ' + sid + ' 吗?')) return;
+  api('/api/sandbox?sandbox_id=' + sid, {method: 'DELETE'}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast(d.message, 'success');
+    loadSandboxes();
+    if (document.getElementById('currentSandbox').textContent === sid) {
+      document.getElementById('sandboxExec').style.display = 'none';
+    }
+  });
+}
+
+function execInSandbox() {
+  const sid = document.getElementById('currentSandbox').textContent;
+  const cmd = document.getElementById('execCommand').value.trim();
+  if (!cmd) { showToast('请输入命令', 'error'); return; }
+  showToast('正在执行...', 'info');
+  api('/api/sandbox/exec', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({sandbox_id: sid, command: cmd})}).then(d => {
+    const result = document.getElementById('execResult');
+    result.style.display = 'block';
+    result.textContent = '$ ' + cmd + '
+' +
+      (d.stdout || '') + (d.stderr ? '
+[stderr] ' + d.stderr : '') +
+      '
+[exit: ' + d.exit_code + ']';
+    showToast('执行完成(exit: ' + d.exit_code + ')', d.exit_code === 0 ? 'success' : 'error');
+  });
+}
+
+function readSandboxFile() {
+  const sid = document.getElementById('currentSandbox').textContent;
+  const path = document.getElementById('readFilePath').value.trim();
+  if (!path) { showToast('请输入文件路径', 'error'); return; }
+  api('/api/sandbox/file?sandbox_id=' + sid + '&path=' + encodeURIComponent(path)).then(d => {
+    const content = document.getElementById('fileContent');
+    content.style.display = 'block';
+    content.textContent = d.content || d.error || '(空)';
+    showToast(d.error ? d.error : '文件读取成功', d.error ? 'error' : 'success');
+  });
+}
 function showScheduleModal() { document.getElementById('scheduleModal').classList.add('show'); }
 function hideScheduleModal() { document.getElementById('scheduleModal').classList.remove('show'); }
 
@@ -541,6 +643,7 @@ document.querySelectorAll('.tab').forEach(tab => {
     if (tab.dataset.tab === 'snapshots') loadSnapshots();
     if (tab.dataset.tab === 'schedule') loadSchedule();
     if (tab.dataset.tab === 'logs') loadLogs();
+    if (tab.dataset.tab === 'sandbox') loadSandboxes();
   });
 });
 
