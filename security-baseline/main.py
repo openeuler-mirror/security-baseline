@@ -612,6 +612,34 @@ def run(items, config):
             print()
             print("满足项 %d 个未列出; 导出完整报告: --mode check --report html" % (len(rows_data) - len(failed_rows)))
         print_line()
+    elif mode == "item-validate":
+        # 离线校验声明式模板(不加载到加固项, 仅检查合法性), 供 CI 集成
+        from item_template import load_templates
+        from template_schema import validate_all
+        from base_function import render_table
+        paths = getattr(config, "validate_paths", None)
+        templates, load_errors = load_templates(paths)
+        valid, schema_errors = validate_all(templates)
+        print("声明式模板离线校验")
+        print_line()
+        if templates:
+            valid_paths = {t["path"] for t in valid}
+            rows = []
+            for tpl in templates:
+                status = "合法" if tpl["path"] in valid_paths else "失败"
+                rows.append([tpl["name"], tpl["path"], status])
+            print(render_table(["模板名", "路径", "状态"], rows))
+        for err in load_errors + schema_errors:
+            cprint("  [错误] %s" % err, "red")
+        print_line()
+        total_err = len(load_errors) + len(schema_errors)
+        if total_err:
+            cprint("校验失败: %d 个错误" % total_err, "red")
+            sys.exit(1)
+        if not templates:
+            print("未找到模板文件, 用 --validate <路径...> 指定或放入 items.d")
+            return
+        cprint("全部 %d 个模板校验通过" % len(valid), "green")
     elif mode == "fix-state":
         # 查看加固状态追踪: 每项的加固历史(何时/快照/次数/结果)
         import state_tracker
@@ -1007,7 +1035,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/schedule/fix-state/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/schedule/fix-state/show"
             % mode,
             "red",
         )
@@ -1023,7 +1051,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "schedule", "fix-state", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "schedule", "fix-state", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
@@ -1209,6 +1237,14 @@ if __name__ == "__main__":
         dest="job_id",
         type=str,
         help="定时任务 ID, 配合 --schedule-cancel/--schedule-remove 使用",
+        default=None,
+    )
+    parser.add_argument(
+        "--validate",
+        dest="validate_paths",
+        nargs="+",
+        metavar="PATH",
+        help="指定要校验的模板文件路径, 配合 --mode item-validate 使用; 缺省扫描 items.d",
         default=None,
     )
     parser.add_argument(
