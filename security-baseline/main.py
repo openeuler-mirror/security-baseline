@@ -567,6 +567,33 @@ def run(items, config):
             print()
             print("满足项 %d 个未列出; 导出完整报告: --mode check --report html" % (len(rows_data) - len(failed_rows)))
         print_line()
+    elif mode == "fix-state":
+        # 查看加固状态追踪: 每项的加固历史(何时/快照/次数/结果)
+        import state_tracker
+        from base_function import render_table
+        state = state_tracker.load_state()
+        print("加固状态追踪 (共 %d 项有记录)" % len(state))
+        print_line()
+        if not state:
+            print("暂无加固记录, 执行 --mode fix 后自动记录。")
+        else:
+            rows = []
+            for iid in sorted(state.keys()):
+                entry = state[iid]
+                desc = items[iid][0].description if iid in items else "(已移除)"
+                rows.append([
+                    iid,
+                    desc[:24],
+                    entry.get("last_fix_at", "-"),
+                    entry.get("last_snapshot") or "-",
+                    entry.get("fix_count", 0),
+                    entry.get("last_result", "-"),
+                ])
+            print(render_table(
+                ["编号", "加固项", "最近加固时间", "快照", "次数", "结果"], rows))
+            print()
+            print("清除某条状态: 恢复加固后自动清除")
+        print_line()
     elif mode == "schedule":
         # 定时任务管理: add(新增)/list(列表)/cancel(取消)/remove(删除)/run(立即执行到期)
         import schedule_store as store
@@ -935,7 +962,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/schedule/fix-state/show"
             % mode,
             "red",
         )
@@ -951,7 +978,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "schedule", "fix-state", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
