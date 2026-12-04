@@ -825,6 +825,7 @@ def run(items, config):
             print("无待恢复的加固项(被还原过且当前不满足的项)。")
         else:
             print("发现 %d 个待恢复的加固项:" % len(candidates))
+            # 先展示待恢复项信息
             for iid in candidates:
                 item = items[iid][0]
                 state = state_tracker.get_item_state(iid)
@@ -834,13 +835,37 @@ def run(items, config):
                 print_line(False)
                 if dry_run:
                     print("[DRY-RUN] 将重新执行加固并清除状态记录")
-                    continue
-                try:
-                    item.run()
-                    state_tracker.clear_item_state(iid)
-                    print("恢复加固完成, 状态记录已清除。")
-                except Exception as e:
-                    cprint("恢复加固失败: %s" % e, "red")
+            if not dry_run:
+                # 并行恢复(多于 1 项时)
+                if len(candidates) > 1:
+                    try:
+                        from parallel_fix import parallel_fix
+                        print_line()
+                        print("并行恢复 %d 个加固项..." % len(candidates))
+                        pf_result = parallel_fix(items, candidates, max_workers=4)
+                        for fid, elapsed in pf_result.done:
+                            state_tracker.clear_item_state(fid)
+                            print("  [%3d] %s 恢复完成 (%.1fs)" % (fid, items[fid][0].description, elapsed))
+                        for fid, error, elapsed in pf_result.failed:
+                            cprint("  [%3d] %s 恢复失败: %s" % (fid, items[fid][0].description, error), "red")
+                    except Exception as e:
+                        cprint("并行恢复异常, 回退串行: %s" % e, "yellow")
+                        for iid in candidates:
+                            try:
+                                items[iid][0].run()
+                                state_tracker.clear_item_state(iid)
+                                print("恢复加固完成, 状态记录已清除。")
+                            except Exception as e2:
+                                cprint("恢复加固失败: %s" % e2, "red")
+                else:
+                    # 单项直接串行
+                    iid = candidates[0]
+                    try:
+                        items[iid][0].run()
+                        state_tracker.clear_item_state(iid)
+                        print("恢复加固完成, 状态记录已清除。")
+                    except Exception as e:
+                        cprint("恢复加固失败: %s" % e, "red")
         print_line()
     elif mode == "check":
         from cli_style import section, badge
