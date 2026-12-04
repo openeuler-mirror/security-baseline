@@ -247,6 +247,31 @@ def api_status(request):
     })
 
 
+@route("GET", "/api/health")
+def api_health(request):
+    """轻量健康检查(供负载均衡/监控探活)。
+
+    与 /api/status 的区别: 不执行任何 check(避免 103 项 check 耗时),
+    只确认 Web 服务存活 + 关键模块可导入。始终快速返回(<100ms)。
+    返回 {status: "ok"/"degraded", checks: {模块: 是否正常}}。
+    """
+    module_checks = {}
+    degraded = False
+    for mod_name in ("snapshot", "groups", "state_tracker", "daemon_log",
+                     "audit_log", "item_deps", "report", "env_check"):
+        try:
+            __import__(mod_name)
+            module_checks[mod_name] = True
+        except ImportError:
+            module_checks[mod_name] = False
+            degraded = True
+    return _json({
+        "status": "degraded" if degraded else "ok",
+        "checks": module_checks,
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }, status=503 if degraded else 200)
+
+
 @route("GET", "/api/version")
 def api_version(request):
     """版本与系统信息(与 CLI --version 配套)。
