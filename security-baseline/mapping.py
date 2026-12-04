@@ -23,6 +23,8 @@ try:
     import filesystem_fixed_ext
     import kernel_fixed_ext
     import audit_fixed_ext
+    import access_fixed_ext
+    import service_security_ext
     _EXT_MODULES = (
         account_fixed_ext,
         network_fixed_ext,
@@ -30,6 +32,8 @@ try:
         filesystem_fixed_ext,
         kernel_fixed_ext,
         audit_fixed_ext,
+        access_fixed_ext,
+        service_security_ext,
     )
 except ImportError:
     _EXT_MODULES = ()
