@@ -559,6 +559,139 @@ def api_sandbox_destroy(request):
         return _error("销毁隔离环境失败: %s" % e, 500)
 
 
+@route("GET", "/api/groups")
+def api_groups_list(request):
+    """加固分组列表(内置+自定义)。"""
+    try:
+        import groups as _groups
+        result = []
+        for name, desc, count, ids, parent in _groups.list_groups():
+            result.append({
+                "name": name,
+                "description": desc,
+                "item_count": count,
+                "items": ids,
+                "parent": parent,
+                "builtin": name in _groups.BUILTIN_GROUPS,
+            })
+        return _json({"groups": result, "total": len(result)})
+    except Exception as e:
+        return _error("获取分组失败: %s" % e, 500)
+
+
+@route("GET", "/api/groups/")
+def api_group_detail(request):
+    """单个分组详情(路径前缀匹配 /api/groups/{name})。"""
+    name = request.path.rsplit("/", 1)[-1]
+    try:
+        import groups as _groups
+        group = _groups.get_group(name)
+        if group is None:
+            return _error("分组 '%s' 不存在" % name, 404)
+        ids = _groups.group_items(name)
+        return _json({
+            "name": name,
+            "description": group["description"],
+            "items": ids,
+            "parent": group.get("parent"),
+            "builtin": name in _groups.BUILTIN_GROUPS,
+        })
+    except Exception as e:
+        return _error("获取分组详情失败: %s" % e, 500)
+
+
+@route("POST", "/api/groups")
+def api_group_create(request):
+    """创建自定义分组。"""
+    body = request.json() or {}
+    name = body.get("name", "").strip()
+    if not name:
+        return _error("需要 name 参数", 400)
+    try:
+        import groups as _groups
+        ok, msg = _groups.create_group(
+            name,
+            description=body.get("description", ""),
+            items=body.get("items", []),
+            parent=body.get("parent"),
+        )
+        if ok:
+            return _json({"message": msg}, 201)
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("创建分组失败: %s" % e, 500)
+
+
+@route("PUT", "/api/groups/")
+def api_group_update(request):
+    """修改自定义分组(路径前缀匹配 /api/groups/{name})。"""
+    name = request.path.rsplit("/", 1)[-1]
+    body = request.json() or {}
+    try:
+        import groups as _groups
+        ok, msg = _groups.update_group(
+            name,
+            description=body.get("description"),
+            items=body.get("items"),
+            parent=body.get("parent"),
+        )
+        if ok:
+            return _json({"message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("修改分组失败: %s" % e, 500)
+
+
+@route("DELETE", "/api/groups/")
+def api_group_delete(request):
+    """删除自定义分组(路径前缀匹配 /api/groups/{name})。"""
+    name = request.path.rsplit("/", 1)[-1]
+    try:
+        import groups as _groups
+        ok, msg = _groups.delete_group(name)
+        if ok:
+            return _json({"message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("删除分组失败: %s" % e, 500)
+
+
+@route("POST", "/api/groups/add-items")
+def api_group_add_items(request):
+    """向分组添加加固项。"""
+    body = request.json() or {}
+    name = body.get("group", "").strip()
+    item_ids = body.get("item_ids", [])
+    if not name or not item_ids:
+        return _error("需要 group 和 item_ids 参数", 400)
+    try:
+        import groups as _groups
+        ok, msg = _groups.add_items_to_group(name, item_ids)
+        if ok:
+            return _json({"message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("添加加固项失败: %s" % e, 500)
+
+
+@route("POST", "/api/groups/remove-items")
+def api_group_remove_items(request):
+    """从分组移除加固项。"""
+    body = request.json() or {}
+    name = body.get("group", "").strip()
+    item_ids = body.get("item_ids", [])
+    if not name or not item_ids:
+        return _error("需要 group 和 item_ids 参数", 400)
+    try:
+        import groups as _groups
+        ok, msg = _groups.remove_items_from_group(name, item_ids)
+        if ok:
+            return _json({"message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("移除加固项失败: %s" % e, 500)
+
+
 @route("GET", "/api/schedule")
 def api_schedule_list(request):
     """定时任务列表。"""

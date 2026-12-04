@@ -117,6 +117,7 @@ tr:hover { background: #f8f9fa; }
       <button class="tab" data-tab="schedule">定时任务</button>
       <button class="tab" data-tab="logs">加固日志</button>
       <button class="tab" data-tab="sandbox">隔离环境</button>
+      <button class="tab" data-tab="groups">分组管理</button>
     </div>
 
     <div id="tab-items" class="tab-content active">
@@ -157,6 +158,28 @@ tr:hover { background: #f8f9fa; }
         <button class="btn btn-primary" onclick="createSandbox()">➕ 创建隔离环境</button>
         <button class="btn btn-warning" onclick="loadSandboxes()">🔄 刷新</button>
       </div>
+    <div id="tab-groups" class="tab-content">
+      <div class="actions">
+        <button class="btn btn-primary" onclick="showGroupModal()">➕ 创建分组</button>
+        <button class="btn btn-warning" onclick="loadGroups()">🔄 刷新</button>
+      </div>
+      <div id="groupsTable"><div class="loading">加载中...</div></div>
+      <div id="groupEdit" style="display:none;margin-top:20px">
+        <h3>编辑分组: <span id="editGroupName"></span></h3>
+        <div class="form-group">
+          <label>描述</label>
+          <input id="editGroupDesc" style="width:100%">
+        </div>
+        <div class="form-group">
+          <label>加固项(勾选)</label>
+          <div id="editGroupItems" style="max-height:300px;overflow:auto;border:1px solid #ddd;padding:10px;border-radius:4px"></div>
+        </div>
+        <div style="display:flex;gap:10px;justify-content:flex-end">
+          <button class="btn" onclick="hideGroupEdit()">取消</button>
+          <button class="btn btn-primary" onclick="saveGroup()">保存</button>
+        </div>
+      </div>
+    </div>
       <div id="sandboxesTable"><div class="loading">加载中...</div></div>
       <div id="sandboxExec" style="display:none;margin-top:20px">
         <h3>隔离环境操作: <span id="currentSandbox"></span></h3>
@@ -548,6 +571,107 @@ function loadSandboxes() {
   });
 }
 
+
+let allItemsForGroup = [];
+let editingGroup = null;
+
+function loadGroups() {
+  Promise.all([api('/api/groups'), api('/api/items')]).then(([g, i]) => {
+    allItemsForGroup = i.items;
+    renderGroups(g.groups);
+  });
+}
+
+function renderGroups(groups) {
+  let html = '<table><thead><tr><th>分组名</th><th>描述</th><th>项数</th><th>父分组</th><th>类型</th><th>操作</th></tr></thead><tbody>';
+  if (groups.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6">暂无分组</td></tr>';
+  groups.forEach(g => {
+    html += '<tr><td>' + g.name + '</td><td>' + g.description + '</td>' +
+      '<td>' + g.item_count + '</td><td>' + (g.parent || '-') + '</td>' +
+      '<td>' + (g.builtin ? '<span class="badge medium">内置</span>' : '<span class="badge low">自定义</span>') + '</td>' +
+      '<td>' +
+      '<button class="btn btn-primary btn-sm" onclick="editGroup('' + g.name + '')">编辑</button> ' +
+      (g.builtin ? '' : '<button class="btn btn-danger btn-sm" onclick="deleteGroup('' + g.name + '')">删除</button>') +
+      '</td></tr>';
+  });
+  html += '</tbody></table>';
+  document.getElementById('groupsTable').innerHTML = html;
+}
+
+function showGroupModal() {
+  editingGroup = null;
+  document.getElementById('editGroupName').textContent = '新分组(输入名称)';
+  document.getElementById('editGroupDesc').value = '';
+  renderGroupItems([]);
+  document.getElementById('groupEdit').style.display = 'block';
+  // 显示名称输入框(创建模式)
+  const nameSpan = document.getElementById('editGroupName');
+  nameSpan.innerHTML = '<input id="newGroupName" placeholder="分组名" style="width:200px">';
+}
+
+function editGroup(name) {
+  api('/api/groups/' + name).then(g => {
+    if (g.error) { showToast(g.error, 'error'); return; }
+    editingGroup = name;
+    document.getElementById('editGroupName').textContent = name;
+    document.getElementById('editGroupDesc').value = g.description;
+    renderGroupItems(g.items);
+    document.getElementById('groupEdit').style.display = 'block';
+  });
+}
+
+function renderGroupItems(selectedIds) {
+  let html = '';
+  allItemsForGroup.forEach(it => {
+    const checked = selectedIds.includes(it.id) ? 'checked' : '';
+    html += '<label style="display:block;padding:4px 0"><input type="checkbox" class="group-item-check" value="' + it.id + '" ' + checked + '> ' +
+      '[' + it.id + '] ' + it.description + '</label>';
+  });
+  document.getElementById('editGroupItems').innerHTML = html;
+}
+
+function hideGroupEdit() {
+  document.getElementById('groupEdit').style.display = 'none';
+  editingGroup = null;
+}
+
+function saveGroup() {
+  const selectedIds = [];
+  document.querySelectorAll('.group-item-check:checked').forEach(c => selectedIds.push(parseInt(c.value)));
+  const desc = document.getElementById('editGroupDesc').value.trim();
+
+  if (editingGroup) {
+    // 修改模式
+    api('/api/groups/' + editingGroup, {method: 'PUT', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({description: desc, items: selectedIds})}).then(d => {
+      if (d.error) { showToast(d.error, 'error'); return; }
+      showToast(d.message, 'success');
+      hideGroupEdit();
+      loadGroups();
+    });
+  } else {
+    // 创建模式
+    const nameInput = document.getElementById('newGroupName');
+    const name = nameInput ? nameInput.value.trim() : '';
+    if (!name) { showToast('请输入分组名', 'error'); return; }
+    api('/api/groups', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: name, description: desc, items: selectedIds})}).then(d => {
+      if (d.error) { showToast(d.error, 'error'); return; }
+      showToast(d.message, 'success');
+      hideGroupEdit();
+      loadGroups();
+    });
+  }
+}
+
+function deleteGroup(name) {
+  if (!confirm('确定删除分组 ' + name + ' 吗?')) return;
+  api('/api/groups/' + name, {method: 'DELETE'}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast(d.message, 'success');
+    loadGroups();
+  });
+}
 function createSandbox() {
   showToast('正在创建隔离环境...', 'info');
   api('/api/sandbox', {method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -644,6 +768,7 @@ document.querySelectorAll('.tab').forEach(tab => {
     if (tab.dataset.tab === 'schedule') loadSchedule();
     if (tab.dataset.tab === 'logs') loadLogs();
     if (tab.dataset.tab === 'sandbox') loadSandboxes();
+    if (tab.dataset.tab === 'groups') loadGroups();
   });
 });
 
