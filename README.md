@@ -26,17 +26,20 @@ make install
 
 #### 使用说明
 
-1.  加固项检测(不附加任何参数时默认执行加固检测)
+##### 基本操作
+
+1.  加固项检测(不附加任何参数时默认执行加固检测; 有未通过项时退出码为 1)
 ```
 security-baseline
 ```
-2.  加固项加固
+2.  加固项加固(fix 前自动创建快照, 可用 restore 还原)
 ```
 security-baseline --mode fix
 ```
-3.  加固项还原
+3.  加固项还原(统一入口, 支持快照/滚动备份两种来源)
 ```
-security-baseline --mode reset
+security-baseline --mode restore --snapshot latest
+security-baseline --mode restore --source backup
 ```
 4.  加固项备份
 ```
@@ -46,16 +49,89 @@ security-baseline --mode backup
 ```
 security-baseline --mode recovery
 ```
-5.  加固项检测
+6.  指定加固项目(默认操作全部)
 ```
-security-baseline --mode check
-```
-
-6.  默认操作1-5会操作所有加固项，可以指定加固项目
-```
-security-baseline --mode {fix/check/backup/recovery/check} --opt 1,2,3....
+security-baseline --mode fix --opt 1 4 7
 ```
 
+##### 安全护栏
+
+- 高危项(22 禁root SSH / 23 改SSH端口)默认被护栏拦截,
+  防止误操作导致管理通道中断; 显式 `--allow-dangerous` 才放行
+- `--dry-run`: fix/recovery/reset/restore 演练模式, 只打印不执行
+- `--atomic`: fix 事务模式, 任一项失败自动用本轮快照回滚
+- `--sandbox DIR`: 模拟加固, 改动只发生在副本上, 执行后打印 diff
+
+##### 快照与备份
+
+```bash
+security-baseline --mode snapshot                      # 快照列表
+security-baseline --mode snapshot --snapshot <id>      # 快照详情
+security-baseline --mode snapshot --delete <id>        # 删除快照
+security-baseline --mode snapshot --diff <idA> <idB>   # 两快照对比
+security-baseline --mode restore --snapshot <id|latest>  # 还原快照
+```
+快照采用内容寻址存储(CAS)自动去重, 默认保留最近 10 个自动轮转。
+
+##### 报告导出
+
+```bash
+security-baseline --mode check --report html --output report.html
+security-baseline --mode check --report xlsx --output report.xlsx
+security-baseline --mode check --report json --output report.json
+security-baseline --mode check --report csv  --output report.csv
+security-baseline --mode diff                # 未通过项差异视图
+```
+报告含: 是否满足/危害等级/当前配置/加固建议/命令建议。
+
+##### 加固模板
+
+```bash
+security-baseline --mode templates                     # 内置模板列表(minimal/standard/strict)
+security-baseline --mode fix --template standard       # 按模板加固
+security-baseline --mode template-save --save-name my  # 保存当前组合为模板
+```
+自定义模板: `/etc/security-baseline/templates.json` 或 `~/.security-baseline/templates.json`
+
+##### 声明式加固项(零编码定义新加固项)
+
+在 `/etc/security-baseline/items.d/*.json` 放置模板文件即可定义新加固项,
+无需编写 Python 代码。详见 [声明式模板语法参考](doc/declarative-template.md)。
+
+```bash
+security-baseline --mode item-templates   # 查看声明式模板状态
+security-baseline --mode check --opt 100  # 检测声明式项(id>=100)
+security-baseline --mode fix --opt 100    # 加固声明式项
+```
+
+##### 定时任务(定时取消/恢复加固)
+
+```bash
+security-baseline --mode schedule                                      # 任务列表
+security-baseline --mode schedule --schedule-add cancel --at +1h       # 1小时后取消加固
+security-baseline --mode schedule --schedule-add restore --at "2026-12-04 02:00:00"
+security-baseline --mode schedule --schedule-cancel --job-id <id>      # 取消任务
+security-baseline --mode schedule --schedule-run                       # 立即执行到期任务
+```
+daemon 守护模式下, 每轮巡检自动执行到期的定时任务。
+
+##### 守护进程
+
+```bash
+security-baseline --daemon                     # 守护模式(默认每 3600s 巡检)
+security-baseline --daemon --once              # 单轮巡检即退出
+security-baseline --daemon --opt 1 4 7         # 只维护指定项
+security-baseline --mode daemon-status         # 最近一轮巡检状态
+security-baseline --mode daemon-log            # 自动加固日志
+security-baseline --mode fix-state             # 加固状态追踪
+security-baseline --mode restore-fix           # 恢复被还原的加固项
+```
+
+##### 配置文件
+
+`/etc/security-baseline.conf` 与 `~/.security-baseline.conf` 提供默认值,
+命令行显式参数始终优先。格式 `key = value`, 支持 mode/interval/
+backup_path/snapshot_max/template/severity/report/output/sandbox。
 
 #### 参与贡献
 
