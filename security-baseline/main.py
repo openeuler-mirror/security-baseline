@@ -10,7 +10,7 @@ Authors:
 import argparse
 import sys
 from mapping import catch_items
-from base_function import print_config, print_desc, print_line, cprint
+from base_function import print_config, print_desc, print_line, cprint, print_progress
 from i18n import T, init_language, get_language
 import time
 
