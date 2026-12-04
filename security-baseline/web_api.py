@@ -351,6 +351,48 @@ def api_restore(request):
         return _error("还原失败: %s" % e, 500)
 
 
+@route("POST", "/api/restore-fix")
+def api_restore_fix(request):
+    """恢复加固(单项或多项): 重新执行 run() 恢复加固, 成功后清除状态记录。"""
+    items = _get_items()
+    body = request.json() or {}
+    ids = body.get("ids") or _parse_ids(request, items)
+    targets = [fid for fid in ids if fid in items]
+    if not targets:
+        return _error("无有效加固项", 400)
+
+    import state_tracker
+    results = []
+    done = 0
+    failed = 0
+    for fid in targets:
+        item = items[fid][0]
+        # 当前已满足则直接清除状态记录
+        try:
+            if item.check():
+                state_tracker.clear_item_state(fid)
+                results.append({"id": fid, "status": "already_satisfied", "message": "已满足, 清除状态记录"})
+                continue
+        except Exception:
+            pass
+        # 恢复加固
+        try:
+            item.run()
+            state_tracker.clear_item_state(fid)
+            done += 1
+            results.append({"id": fid, "status": "success", "message": "恢复加固完成"})
+        except Exception as e:
+            failed += 1
+            results.append({"id": fid, "status": "failed", "message": str(e)})
+
+    return _json({
+        "done": done,
+        "failed": failed,
+        "results": results,
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    })
+
+
 @route("GET", "/api/fix-progress")
 def api_fix_progress(request):
     """查询最近一次并行执行的实时进度。"""

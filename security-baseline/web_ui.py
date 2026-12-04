@@ -221,7 +221,7 @@ function loadItems() {
 
 function renderItems(items) {
   let html = '<table><thead><tr><th><input type="checkbox" id="selectAll" onchange="toggleAll(this)"></th>' +
-    '<th>编号</th><th>加固项</th><th>危害</th><th>类型</th></tr></thead><tbody>';
+    '<th>编号</th><th>加固项</th><th>危害</th><th>类型</th><th>操作</th></tr></thead><tbody>';
   items.forEach(it => {
     html += '<tr>' +
       '<td><input type="checkbox" class="item-check" data-id="' + it.id + '"></td>' +
@@ -229,6 +229,8 @@ function renderItems(items) {
       '<td>' + it.description + '</td>' +
       '<td><span class="badge ' + it.severity + '">' + it.severity + '</span></td>' +
       '<td>' + (it.type === 'declarative' ? '声明式' : '内置') + '</td>' +
+        '<td><button class="btn btn-success btn-sm" onclick="fixItem('' + it.id + '')">加固</button> ' +
+        '<button class="btn btn-warning btn-sm" onclick="recoverItem('' + it.id + '')">恢复</button></td>' +
       '</tr>';
   });
   html += '</tbody></table>';
@@ -288,6 +290,29 @@ function runFixSelected() {
 
 // 并行执行进度轮询
 let progressTimer = null;
+
+// 单项加固/恢复操作
+function fixItem(id) {
+  if (!confirm('确定加固编号 ' + id + ' 吗? 将自动创建快照。')) return;
+  showToast('正在加固编号 ' + id + '...', 'info');
+  api('/api/fix', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ids: [parseInt(id)]})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast('加固完成: ' + d.done + ' 成功' + (d.snapshot_id ? ', 快照: ' + d.snapshot_id : ''), 'success');
+    runCheck();
+  });
+}
+
+function recoverItem(id) {
+  if (!confirm('确定恢复编号 ' + id + ' 吗? 将还原到加固前状态。')) return;
+  showToast('正在恢复编号 ' + id + '...', 'info');
+  api('/api/restore-fix', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ids: [parseInt(id)]})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast(d.message || '恢复完成', 'success');
+    runCheck();
+  });
+}
 function startProgressWatch() {
   if (progressTimer) clearInterval(progressTimer);
   progressTimer = setInterval(() => {
