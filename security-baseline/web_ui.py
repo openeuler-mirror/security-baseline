@@ -1,0 +1,376 @@
+"""
+(c) 2024 - Copyright CTyunOS Inc
+
+Authors:
+  wukaishun <wuksh@chinatelecom.cn>
+
+"""
+
+# Web 前端: 监控面板 HTML/CSS/JS(内置, 无外部文件依赖)。
+#
+# 单页应用结构:
+#   顶部: 标题 + 状态统计卡片(总数/满足/未通过/高危未过)
+#   中部: 加固项表格(编号/描述/危害/状态/操作按钮)
+#   侧边: 操作面板(检测/加固/快照/定时任务)
+#   自动刷新: 每 30s 拉取 /api/status 更新统计
+from web_server import route, Response
+
+_HTML = """<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>security-baseline 安全基线监控</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+       background: #f5f7fa; color: #2c3e50; padding: 20px; }
+.container { max-width: 1200px; margin: 0 auto; }
+.header { display: flex; justify-content: space-between; align-items: center;
+          margin-bottom: 20px; }
+.header h1 { font-size: 24px; color: #2c3e50; }
+.header .meta { color: #7f8c8d; font-size: 13px; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px;
+         margin-bottom: 20px; }
+.stat-card { background: #fff; border-radius: 8px; padding: 20px;
+             box-shadow: 0 2px 4px rgba(0,0,0,0.06); text-align: center; }
+.stat-card .num { font-size: 32px; font-weight: bold; margin-bottom: 5px; }
+.stat-card .label { font-size: 13px; color: #7f8c8d; }
+.stat-card.total .num { color: #3498db; }
+.stat-card.passed .num { color: #27ae60; }
+.stat-card.failed .num { color: #e67e22; }
+.stat-card.high .num { color: #c0392b; }
+.panel { background: #fff; border-radius: 8px; padding: 20px;
+         box-shadow: 0 2px 4px rgba(0,0,0,0.06); margin-bottom: 20px; }
+.panel h2 { font-size: 18px; margin-bottom: 15px; padding-bottom: 10px;
+            border-bottom: 2px solid #ecf0f1; }
+.actions { display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap; }
+.btn { padding: 8px 16px; border: none; border-radius: 5px; cursor: pointer;
+       font-size: 14px; transition: all 0.2s; }
+.btn-primary { background: #3498db; color: #fff; }
+.btn-primary:hover { background: #2980b9; }
+.btn-success { background: #27ae60; color: #fff; }
+.btn-success:hover { background: #229954; }
+.btn-warning { background: #e67e22; color: #fff; }
+.btn-warning:hover { background: #d35400; }
+.btn-danger { background: #c0392b; color: #fff; }
+.btn-danger:hover { background: #a93226; }
+.btn-sm { padding: 4px 10px; font-size: 12px; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 10px; text-align: left; border-bottom: 1px solid #ecf0f1; }
+th { background: #f8f9fa; font-weight: 600; font-size: 13px; }
+tr:hover { background: #f8f9fa; }
+.badge { padding: 3px 8px; border-radius: 3px; font-size: 12px; color: #fff; }
+.badge.ok { background: #27ae60; }
+.badge.fail { background: #c0392b; }
+.badge.high { background: #c0392b; }
+.badge.medium { background: #e67e22; }
+.badge.low { background: #27ae60; }
+.loading { text-align: center; padding: 40px; color: #7f8c8d; }
+.toast { position: fixed; top: 20px; right: 20px; padding: 15px 20px;
+         border-radius: 5px; color: #fff; z-index: 1000; display: none; }
+.toast.success { background: #27ae60; }
+.toast.error { background: #c0392b; }
+.toast.info { background: #3498db; }
+.tabs { display: flex; gap: 5px; margin-bottom: 15px; border-bottom: 2px solid #ecf0f1; }
+.tab { padding: 10px 20px; cursor: pointer; border: none; background: none;
+       font-size: 14px; color: #7f8c8d; border-bottom: 2px solid transparent;
+       margin-bottom: -2px; }
+.tab.active { color: #3498db; border-bottom-color: #3498db; }
+.tab-content { display: none; }
+.tab-content.active { display: block; }
+.modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+         background: rgba(0,0,0,0.5); z-index: 999; }
+.modal.show { display: flex; justify-content: center; align-items: center; }
+.modal-content { background: #fff; border-radius: 8px; padding: 30px;
+                 max-width: 500px; width: 90%; }
+.modal-content h3 { margin-bottom: 20px; }
+.form-group { margin-bottom: 15px; }
+.form-group label { display: block; margin-bottom: 5px; font-size: 13px; }
+.form-group input, .form-group select { width: 100%; padding: 8px;
+       border: 1px solid #ddd; border-radius: 4px; font-size: 14px; }
+.refresh-info { font-size: 12px; color: #95a5a6; text-align: right; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <div>
+      <h1>🛡️ security-baseline</h1>
+      <div class="meta">安全基线监控面板</div>
+    </div>
+    <div class="meta" id="lastUpdate">最后更新: -</div>
+  </div>
+
+  <div class="stats">
+    <div class="stat-card total"><div class="num" id="statTotal">-</div><div class="label">总项数</div></div>
+    <div class="stat-card passed"><div class="num" id="statPassed">-</div><div class="label">满足</div></div>
+    <div class="stat-card failed"><div class="num" id="statFailed">-</div><div class="label">未通过</div></div>
+    <div class="stat-card high"><div class="num" id="statHigh">-</div><div class="label">高危未过</div></div>
+  </div>
+
+  <div class="panel">
+    <div class="tabs">
+      <button class="tab active" data-tab="items">加固项监控</button>
+      <button class="tab" data-tab="snapshots">快照管理</button>
+      <button class="tab" data-tab="schedule">定时任务</button>
+    </div>
+
+    <div id="tab-items" class="tab-content active">
+      <div class="actions">
+        <button class="btn btn-primary" onclick="runCheck()">🔍 检测全部</button>
+        <button class="btn btn-success" onclick="runFixSelected()">🛠️ 加固选中</button>
+        <button class="btn btn-warning" onclick="loadItems()">🔄 刷新</button>
+      </div>
+      <div id="itemsTable"><div class="loading">加载中...</div></div>
+    </div>
+
+    <div id="tab-snapshots" class="tab-content">
+      <div class="actions">
+        <button class="btn btn-warning" onclick="loadSnapshots()">🔄 刷新快照</button>
+      </div>
+      <div id="snapshotsTable"><div class="loading">加载中...</div></div>
+    </div>
+
+    <div id="tab-schedule" class="tab-content">
+      <div class="actions">
+        <button class="btn btn-primary" onclick="showScheduleModal()">➕ 创建任务</button>
+        <button class="btn btn-warning" onclick="loadSchedule()">🔄 刷新</button>
+      </div>
+      <div id="scheduleTable"><div class="loading">加载中...</div></div>
+    </div>
+  </div>
+
+  <div class="refresh-info">自动刷新: 每 30 秒</div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="modal" id="scheduleModal">
+  <div class="modal-content">
+    <h3>创建定时任务</h3>
+    <div class="form-group">
+      <label>动作类型</label>
+      <select id="schedAction">
+        <option value="cancel">取消加固(cancel)</option>
+        <option value="restore">恢复加固(restore)</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>加固项 ID(逗号分隔, 空表示全部)</label>
+      <input id="schedIds" placeholder="如: 1,4,7">
+    </div>
+    <div class="form-group">
+      <label>延迟执行(秒, 0 表示立即)</label>
+      <input id="schedDelay" type="number" value="60">
+    </div>
+    <div class="form-group">
+      <label>重复间隔(秒, 0 表示一次性)</label>
+      <input id="schedRepeat" type="number" value="0">
+    </div>
+    <div style="display:flex;gap:10px;justify-content:flex-end">
+      <button class="btn" onclick="hideScheduleModal()">取消</button>
+      <button class="btn btn-primary" onclick="createSchedule()">创建</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let allItems = [];
+
+function showToast(msg, type) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast ' + (type || 'info');
+  t.style.display = 'block';
+  setTimeout(() => t.style.display = 'none', 3000);
+}
+
+function api(path, opts) {
+  return fetch(path, opts).then(r => r.json());
+}
+
+function loadStatus() {
+  api('/api/status').then(d => {
+    document.getElementById('statTotal').textContent = d.total;
+    document.getElementById('statPassed').textContent = d.passed;
+    document.getElementById('statFailed').textContent = d.failed;
+    document.getElementById('statHigh').textContent = d.by_severity.high.failed;
+    document.getElementById('lastUpdate').textContent = '最后更新: ' + d.ts;
+  });
+}
+
+function loadItems() {
+  api('/api/items').then(d => {
+    allItems = d.items;
+    renderItems(d.items);
+  });
+}
+
+function renderItems(items) {
+  let html = '<table><thead><tr><th><input type="checkbox" id="selectAll" onchange="toggleAll(this)"></th>' +
+    '<th>编号</th><th>加固项</th><th>危害</th><th>类型</th></tr></thead><tbody>';
+  items.forEach(it => {
+    html += '<tr>' +
+      '<td><input type="checkbox" class="item-check" data-id="' + it.id + '"></td>' +
+      '<td>' + it.id + '</td>' +
+      '<td>' + it.description + '</td>' +
+      '<td><span class="badge ' + it.severity + '">' + it.severity + '</span></td>' +
+      '<td>' + (it.type === 'declarative' ? '声明式' : '内置') + '</td>' +
+      '</tr>';
+  });
+  html += '</tbody></table>';
+  document.getElementById('itemsTable').innerHTML = html;
+}
+
+function toggleAll(cb) {
+  document.querySelectorAll('.item-check').forEach(c => c.checked = cb.checked);
+}
+
+function getSelectedIds() {
+  const ids = [];
+  document.querySelectorAll('.item-check:checked').forEach(c => ids.push(parseInt(c.dataset.id)));
+  return ids;
+}
+
+function runCheck() {
+  showToast('正在检测...', 'info');
+  api('/api/check', {method: 'POST'}).then(d => {
+    showToast('检测完成: ' + d.passed + ' 通过 / ' + d.failed + ' 未通过', 'success');
+    renderCheckResults(d.results);
+  });
+}
+
+function renderCheckResults(results) {
+  const map = {};
+  results.forEach(r => map[r.id] = r);
+  let html = '<table><thead><tr><th></th><th>编号</th><th>加固项</th><th>危害</th><th>状态</th></tr></thead><tbody>';
+  results.forEach(r => {
+    html += '<tr>' +
+      '<td><input type="checkbox" class="item-check" data-id="' + r.id + '"></td>' +
+      '<td>' + r.id + '</td>' +
+      '<td>' + r.description + '</td>' +
+      '<td><span class="badge ' + r.severity + '">' + r.severity + '</span></td>' +
+      '<td><span class="badge ' + (r.satisfied ? 'ok' : 'fail') + '">' +
+      (r.satisfied ? '满足' : '未通过') + '</span></td>' +
+      '</tr>';
+  });
+  html += '</tbody></table>';
+  document.getElementById('itemsTable').innerHTML = html;
+}
+
+function runFixSelected() {
+  const ids = getSelectedIds();
+  if (ids.length === 0) { showToast('请先勾选加固项', 'error'); return; }
+  if (!confirm('确定加固选中的 ' + ids.length + ' 项吗? 将自动创建快照。')) return;
+  showToast('正在加固...', 'info');
+  api('/api/fix', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ids: ids})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast('加固完成: ' + d.done + ' 成功 / ' + d.failed + ' 失败' +
+      (d.snapshot_id ? ', 快照: ' + d.snapshot_id : ''), 'success');
+    runCheck();
+  });
+}
+
+function loadSnapshots() {
+  api('/api/snapshots').then(d => {
+    let html = '<table><thead><tr><th>快照ID</th><th>创建时间</th><th>加固项</th><th>文件数</th><th>操作</th></tr></thead><tbody>';
+    if (d.snapshots.length === 0) html += '<tr><td colspan="5" style="text-align:center;color:#95a5a6">暂无快照</td></tr>';
+    d.snapshots.forEach(s => {
+      html += '<tr><td>' + s.snapshot_id + '</td><td>' + s.created_at + '</td>' +
+        '<td>' + s.fix_ids.join(',') + '</td><td>' + s.file_count + '</td>' +
+        '<td><button class="btn btn-warning btn-sm" onclick="restoreSnap(\\'' + s.snapshot_id + '\\')">还原</button></td></tr>';
+    });
+    html += '</tbody></table>';
+    document.getElementById('snapshotsTable').innerHTML = html;
+  });
+}
+
+function restoreSnap(sid) {
+  if (!confirm('确定还原快照 ' + sid + ' 吗?')) return;
+  api('/api/restore', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({snapshot_id: sid})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast('还原完成: ' + d.restored + ' 个文件', 'success');
+  });
+}
+
+function loadSchedule() {
+  api('/api/schedule').then(d => {
+    let html = '<table><thead><tr><th>任务ID</th><th>动作</th><th>执行时间</th><th>加固项</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+    if (d.jobs.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6">暂无任务</td></tr>';
+    d.jobs.forEach(j => {
+      const dt = new Date(j.run_at * 1000).toLocaleString();
+      html += '<tr><td>' + j.job_id.substring(0, 18) + '...</td><td>' + j.action + '</td>' +
+        '<td>' + dt + '</td><td>' + (j.item_ids.join(',') || '全部') + '</td>' +
+        '<td>' + j.status + '</td>' +
+        '<td>' + (j.status === 'pending' ?
+          '<button class="btn btn-danger btn-sm" onclick="cancelJob(\\'' + j.job_id + '\\')">取消</button>' : '-') +
+        '</td></tr>';
+    });
+    html += '</tbody></table>';
+    document.getElementById('scheduleTable').innerHTML = html;
+  });
+}
+
+function showScheduleModal() { document.getElementById('scheduleModal').classList.add('show'); }
+function hideScheduleModal() { document.getElementById('scheduleModal').classList.remove('show'); }
+
+function createSchedule() {
+  const ids = document.getElementById('schedIds').value.split(',').map(s => parseInt(s.trim())).filter(n => !isNaN(n));
+  const body = {
+    action: document.getElementById('schedAction').value,
+    item_ids: ids,
+    delay_seconds: parseInt(document.getElementById('schedDelay').value) || 0,
+    repeat: parseInt(document.getElementById('schedRepeat').value) || 0,
+  };
+  api('/api/schedule', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body)}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast('任务已创建', 'success');
+    hideScheduleModal();
+    loadSchedule();
+  });
+}
+
+function cancelJob(jid) {
+  api('/api/schedule/' + jid, {method: 'DELETE'}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    loadSchedule();
+  });
+}
+
+// Tab 切换
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+    tab.classList.add('active');
+    document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
+    if (tab.dataset.tab === 'snapshots') loadSnapshots();
+    if (tab.dataset.tab === 'schedule') loadSchedule();
+  });
+});
+
+// 初始化 + 自动刷新
+loadStatus();
+loadItems();
+setInterval(() => { loadStatus(); }, 30000);
+</script>
+</body>
+</html>
+"""
+
+
+@route("GET", "/")
+def ui_index(request):
+    """监控面板首页。"""
+    return Response(200, _HTML, "text/html; charset=utf-8")
+
+
+@route("GET", "/health")
+def ui_health(request):
+    """健康检查(监控/负载均衡探活)。"""
+    return Response(200, '{"status": "ok"}', "application/json; charset=utf-8")
