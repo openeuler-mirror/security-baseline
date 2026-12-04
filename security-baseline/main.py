@@ -383,6 +383,7 @@ def run(items, config):
 
         atomic = getattr(config, "atomic", False)
         done_ids = []
+        failed_items = []
         for key in to_fix:
             if dry_run:
                 print(
@@ -427,6 +428,7 @@ def run(items, config):
                 except Exception:
                     pass
             except Exception as e:
+                failed_items.append(key)
                 # 失败也记录结果
                 if snap_id is not None:
                     try:
@@ -484,6 +486,16 @@ def run(items, config):
                 cprint("加固结果报告已导出: %s" % msg, "green")
             else:
                 cprint("报告导出失败: %s" % msg, "red")
+
+        # 通知钩子: fix 完成后调用外部通知脚本(配置 notify_script 或环境变量)
+        if not dry_run and sb is None and (done_ids or failed_items):
+            try:
+                import notify
+                sent, nmsg = notify.notify_fix_results(done_ids, failed_items, action="fix")
+                if sent:
+                    cprint("通知已发送: %s" % nmsg, "blue")
+            except Exception:
+                pass  # 通知失败不影响主流程
 
         # sandbox 模式执行后: 逐项打印 diff, 展示"如果真实执行会改什么"
         if sb is not None:
