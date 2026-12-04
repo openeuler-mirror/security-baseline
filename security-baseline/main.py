@@ -1407,6 +1407,21 @@ def run(items, config):
             cprint("错误: 快照 '%s' 不存在, 用 --mode snapshot 查看可用快照" % snap_id, "red")
             sys.exit(2)
         print("还原快照 %s (创建于 %s)" % (meta["snapshot_id"], meta["created_at"]))
+        # 环境指纹对比: 快照创建时的环境与当前环境是否一致,
+        # 不一致时警告(还原的配置可能不适用于已变化的系统)
+        try:
+            import env_check
+            snap_fp = meta.get("env_fingerprint", "")
+            if snap_fp:
+                current_fp = env_check.env_fingerprint(env_check.collect_env())
+                if current_fp != snap_fp:
+                    cprint(
+                        "警告: 当前环境指纹(%s)与快照创建时(%s)不一致, "
+                        "系统环境已变化, 还原的配置可能不适用" % (current_fp, snap_fp),
+                        "yellow",
+                    )
+        except Exception:
+            pass  # 环境对比失败不影响还原主流程
         print_line()
         if dry_run:
             print("[DRY-RUN] 将还原 %d 个文件, 跳过 %d 个" % (restored, skipped))
