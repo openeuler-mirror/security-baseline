@@ -1048,6 +1048,31 @@ def run(items, config):
         print("导入完成: %d 个模板已导入到 %s" % (imported, dest_dir))
         print("用 --mode item-templates 查看, 用 --mode check/fix --opt <id> 执行")
         print_line()
+    elif mode == "fix-history-diff":
+        # 加固项执行历史对比: 对比某次加固快照与基线(加固前)的配置变化
+        import fix_history as fh
+        from base_function import render_table
+        snap_id = getattr(config, "snapshot", None)
+        baseline_id = getattr(config, "baseline", None)
+        if not snap_id:
+            # 缺省对比最近一次加固快照与前一个快照;
+            # list_snapshots() 按时间正序(最早在前), snaps[-1] 是最近(加固后),
+            # snaps[-2] 是前一个(基线)
+            from snapshot import list_snapshots
+            snaps = list_snapshots()
+            if len(snaps) < 2:
+                cprint("错误: 至少需要 2 个快照才能对比, 执行 --mode fix 创建快照", "red")
+                sys.exit(2)
+            snap_id = snaps[-1]["snapshot_id"]      # 最近(加固后)
+            baseline_id = snaps[-2]["snapshot_id"]  # 前一个(基线)
+        entries, baseline_meta, snapshot_meta = fh.diff_fix_with_baseline(snap_id, baseline_id)
+        if entries is None:
+            cprint("错误: 快照 '%s' 或基线 '%s' 不存在" % (snap_id, baseline_id), "red")
+            sys.exit(2)
+        print("加固历史对比: %s -> %s" % (baseline_meta["snapshot_id"], snapshot_meta["snapshot_id"]))
+        print_line()
+        print(fh.format_diff_report(entries, "配置变化(%d 个文件)" % len(entries)))
+        print_line()
     elif mode == "verify-rollback":
         # 回滚完整性验证: 对每个加固项执行 fix -> check -> recovery -> check,
         # 验证 recovery 后 check 是否真的回到不满足状态(回滚真的还原了配置)
@@ -2111,7 +2136,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/web/groups/schedule/fix-state/verify-rollback/export-items/import-items/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/web/groups/schedule/fix-state/verify-rollback/export-items/import-items/fix-history-diff/show"
             % mode,
             "red",
         )
@@ -2127,7 +2152,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "groups", "schedule", "fix-state", "verify-rollback", "export-items", "import-items", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "groups", "schedule", "fix-state", "verify-rollback", "export-items", "import-items", "fix-history-diff", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
@@ -2307,6 +2332,13 @@ if __name__ == "__main__":
         action="store_false",
         help="禁用加固前影响评估(默认启用, 分析加固会影响什么服务/进程)",
         default=True,
+    )
+    parser.add_argument(
+        "--baseline",
+        dest="baseline",
+        type=str,
+        help="基线快照 ID, 配合 --mode fix-history-diff 使用; 缺省用该快照前一个",
+        default=None,
     )
     parser.add_argument(
         "--group",
