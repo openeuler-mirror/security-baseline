@@ -186,6 +186,17 @@ def _run_daemon_once(items, should_skip):
         "daemon 巡检完成: 检测 %d, 加固 %d, 失败 %d, 维护 %d 项",
         checked, fixed, failed, len(maintained),
     )
+
+    # 顺带执行到期的定时任务(取消加固/恢复加固)
+    try:
+        import schedule_runner as runner
+        results = runner.run_due_jobs(items)
+        for job, ok, msg in results:
+            mark = "成功" if ok else "失败"
+            print("定时任务 %s [%s] 执行%s: %s" % (job["job_id"], job["action"], mark, msg))
+    except Exception as e:
+        logger.error("定时任务执行异常: %s", e)
+
     print_line()
     print("本轮巡检完成: 检测 %d 项, 自动加固 %d 项, 失败 %d 项" % (checked, fixed, failed))
     print("详细日志: --mode daemon-log 或 %s" % daemon_log.LOG_FILE)
