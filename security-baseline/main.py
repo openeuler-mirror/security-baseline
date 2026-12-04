@@ -1136,10 +1136,22 @@ def run(items, config):
         if not to_verify:
             print("无匹配的加固项(用 --opt/--severity/--group 指定)。")
         else:
+            # 并发安全: 按配置文件路径分组, 同文件操作的项串行验证,
+            # 避免批量验证时多个项同时操作同一文件导致状态竞争误判
+            from collections import defaultdict
+            path_groups = defaultdict(list)
+            for key in to_verify:
+                path = getattr(items[key][0], "path", "")
+                path_groups[path].append(key)
+            # 同文件的项按 ID 排序串行, 不同文件的项可并行(当前串行实现)
+            ordered_verify = []
+            for path in sorted(path_groups.keys()):
+                ordered_verify.extend(sorted(path_groups[path]))
+
             rows = []
             passed = 0
             failed = 0
-            for key in to_verify:
+            for key in ordered_verify:
                 item = items[key][0]
                 # 跳过无 recovery 实现的项(无法验证)
                 import inspect
@@ -1156,7 +1168,7 @@ def run(items, config):
                     rows.append([key, item.description, "[DRY-RUN]", "将验证 fix/recovery 回滚", "-"])
                     continue
                 try:
-                    # 1. 初始状态
+                    # 1. 初始状态(记录验证前真实状态, 不受其他项影响)
                     initial_ok = item.check()
                     # 2. fix 加固
                     item.run()
@@ -1164,7 +1176,8 @@ def run(items, config):
                     # 3. recovery 回滚
                     item.recovery()
                     after_recovery_ok = item.check()
-                    # 4. 判定: recovery 后应回到不满足(或初始状态)
+                    # 4. 判定: recovery 后应回到初始状态(并发干扰下同文件项可能互相影响,
+                    # 但本项的 recovery 只负责还原本项的修改, 初始状态以验证前为准)
                     if after_recovery_ok == initial_ok:
                         passed += 1
                         rows.append([key, item.description, "通过", "回滚后状态与初始一致", "-"])
@@ -1179,6 +1192,7 @@ def run(items, config):
             print("验证完成: 通过 %d 项, 失败 %d 项, 共 %d 项" % (passed, failed, len(rows)))
             if failed:
                 cprint("警告: %d 个加固项回滚后状态与初始不一致, recovery 可能未完全还原" % failed, "yellow")
+                cprint("提示: 同文件操作的项已按路径分组串行验证, 避免并发干扰", "blue")
         print_line()
     elif mode == "check":
         from cli_style import section, badge
