@@ -48,10 +48,34 @@ def _shared_dir():
 
 
 def _shared_path(path):
-    """计算文件在共享区的路径: <md5内容>_<basename>。"""
+    """计算文件在共享区的路径。
+
+    命名策略: <内容md5>_<basename>。内容相同但 basename 不同的文件
+    各存一份(保留可读性); 同 basename 同内容的重复备份天然去重。
+    同内容不同 basename 的跨文件去重由硬链接在写入时完成
+    (_copy_dedup), 磁盘上只占一份数据块。
+    """
     return os.path.join(
         _shared_dir(), _file_md5(path) + "_" + os.path.basename(path)
     )
+
+
+def _copy_dedup(src, dest):
+    """把 src 复制到 dest, 若共享区已存在同内容(同 md5 前缀)的文件
+    则用硬链接代替真实拷贝, 实现跨文件内容去重(节省磁盘块)。"""
+    md5_prefix = os.path.basename(dest).split("_")[0]
+    shared = _shared_dir()
+    if os.path.exists(shared):
+        for name in os.listdir(shared):
+            if name.startswith(md5_prefix + "_"):
+                existing = os.path.join(shared, name)
+                if existing != dest and os.path.isfile(existing):
+                    try:
+                        os.link(existing, dest)
+                        return
+                    except OSError:
+                        break  # 跨文件系统不支持硬链接, 回退真实拷贝
+    shutil.copy2(src, dest)
 
 
 def new_snapshot_id():
@@ -93,7 +117,7 @@ def create_snapshot(items, fix_ids, snapshot_id=None):
             # 同内容文件已在共享区, 去重不复制
             backed_files.append({"path": path, "snapshot_file": dest, "dedup": True})
             continue
-        shutil.copy2(path, dest)
+        _copy_dedup(path, dest)
         backed_files.append({"path": path, "snapshot_file": dest, "dedup": False})
 
     meta = {
