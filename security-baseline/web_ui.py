@@ -115,6 +115,7 @@ tr:hover { background: #f8f9fa; }
       <button class="tab active" data-tab="items">加固项监控</button>
       <button class="tab" data-tab="snapshots">快照管理</button>
       <button class="tab" data-tab="schedule">定时任务</button>
+      <button class="tab" data-tab="logs">加固日志</button>
     </div>
 
     <div id="tab-items" class="tab-content active">
@@ -139,6 +140,19 @@ tr:hover { background: #f8f9fa; }
         <button class="btn btn-primary" onclick="showScheduleModal()">➕ 创建任务</button>
         <button class="btn btn-warning" onclick="loadSchedule()">🔄 刷新</button>
       </div>
+    <div id="tab-logs" class="tab-content">
+      <div class="actions">
+        <select id="logType" onchange="loadLogs()">
+          <option value="daemon">自动加固日志</option>
+          <option value="audit">审计日志</option>
+          <option value="command">命令追踪日志</option>
+        </select>
+        <input id="logItemId" placeholder="加固项 ID(可选)" style="width:120px">
+        <button class="btn btn-primary" onclick="loadLogs()">🔍 查询</button>
+        <button class="btn btn-warning" onclick="loadLogs()">🔄 刷新</button>
+      </div>
+      <div id="logsTable"><div class="loading">加载中...</div></div>
+    </div>
       <div id="scheduleTable"><div class="loading">加载中...</div></div>
     </div>
   </div>
@@ -457,6 +471,39 @@ function loadSchedule() {
   });
 }
 
+
+function loadLogs() {
+  const type = document.getElementById('logType').value;
+  const itemId = document.getElementById('logItemId').value.trim();
+  let url = '/api/logs?type=' + type + '&limit=100';
+  if (itemId) url += '&item_id=' + itemId;
+  api(url).then(d => {
+    let html = '<table><thead><tr>';
+    if (type === 'daemon') html += '<th>时间</th><th>类型</th><th>编号</th><th>内容</th><th>结果</th><th>详情</th></tr></thead><tbody>';
+    else if (type === 'audit') html += '<th>时间</th><th>动作</th><th>项</th><th>操作者</th><th>结果</th><th>快照</th></tr></thead><tbody>';
+    else html += '<th>时间</th><th>编号</th><th>命令</th><th>逆命令</th><th>结果</th></tr></thead><tbody>';
+    if (d.entries.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6">暂无日志</td></tr>';
+    d.entries.forEach(e => {
+      if (type === 'daemon') {
+        html += '<tr><td>' + e.ts + '</td><td>' + (e.type === 'auto_fix' ? '自动加固' : '巡检摘要') + '</td>' +
+          '<td>' + (e.item_id || '-') + '</td><td>' + (e.description || '-') + '</td>' +
+          '<td><span class="badge ' + (e.result === 'success' ? 'ok' : 'fail') + '">' + (e.result || '-') + '</span></td>' +
+          '<td>' + (e.detail || '') + '</td></tr>';
+      } else if (type === 'audit') {
+        html += '<tr><td>' + e.ts + '</td><td>' + e.action + '</td>' +
+          '<td>' + (e.item_id || '全部') + '</td><td>' + e.operator + '</td>' +
+          '<td><span class="badge ' + (e.result === 'success' ? 'ok' : 'fail') + '">' + e.result + '</span></td>' +
+          '<td>' + (e.snapshot || '-') + '</td></tr>';
+      } else {
+        html += '<tr><td>' + e.ts + '</td><td>' + e.item_id + '</td>' +
+          '<td><code>' + e.command + '</code></td><td><code>' + (e.rollback || '-') + '</code></td>' +
+          '<td><span class="badge ' + (e.result === 'success' ? 'ok' : 'fail') + '">' + e.result + '</span></td></tr>';
+      }
+    });
+    html += '</tbody></table>';
+    document.getElementById('logsTable').innerHTML = html;
+  });
+}
 function showScheduleModal() { document.getElementById('scheduleModal').classList.add('show'); }
 function hideScheduleModal() { document.getElementById('scheduleModal').classList.remove('show'); }
 
@@ -493,6 +540,7 @@ document.querySelectorAll('.tab').forEach(tab => {
     document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
     if (tab.dataset.tab === 'snapshots') loadSnapshots();
     if (tab.dataset.tab === 'schedule') loadSchedule();
+    if (tab.dataset.tab === 'logs') loadLogs();
   });
 });
 

@@ -408,6 +408,45 @@ def api_fix_progress(request):
         return _error("查询进度失败: %s" % e, 500)
 
 
+@route("GET", "/api/logs")
+def api_logs(request):
+    """加固日志统一查询: daemon 自动加固/audit 审计/command 命令追踪 三类日志。
+
+    查询参数:
+      type     日志类型: daemon(自动加固) / audit(审计) / command(命令追踪), 默认 daemon
+      item_id  按加固项 ID 过滤
+      limit    最多返回条数, 默认 50
+    """
+    log_type = request.query_get("type", "daemon")
+    item_id = request.query_get("item_id")
+    limit = int(request.query_get("limit", "50") or 50)
+    if item_id:
+        try:
+            item_id = int(item_id)
+        except ValueError:
+            item_id = None
+
+    try:
+        if log_type == "daemon":
+            import daemon_log
+            entries = daemon_log.read_log(limit=limit)
+            if item_id is not None:
+                entries = [e for e in entries if e.get("item_id") == item_id]
+            return _json({"type": "daemon", "entries": entries, "total": len(entries)})
+        elif log_type == "audit":
+            import audit_log
+            entries = audit_log.read_log(limit=limit, item_id=item_id)
+            return _json({"type": "audit", "entries": entries, "total": len(entries)})
+        elif log_type == "command":
+            import command_tracker
+            entries = command_tracker.get_commands(item_id=item_id, limit=limit)
+            return _json({"type": "command", "entries": entries, "total": len(entries)})
+        else:
+            return _error("未知日志类型: %s (支持 daemon/audit/command)" % log_type, 400)
+    except Exception as e:
+        return _error("查询日志失败: %s" % e, 500)
+
+
 @route("GET", "/api/schedule")
 def api_schedule_list(request):
     """定时任务列表。"""
