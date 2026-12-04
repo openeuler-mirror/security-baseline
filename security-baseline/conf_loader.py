@@ -26,6 +26,12 @@ _SUPPORTED_KEYS = {
     "report": ("report", str),
     "output": ("output", str),
     "sandbox": ("sandbox", str),
+    "language": ("lang", str),
+    "notify_script": ("notify_script", str),
+    "daemon_web": ("daemon_web", lambda x: x.lower() not in ("off", "false", "0", "no")),
+    "web_port": ("web_port", int),
+    "parallel": ("parallel", lambda x: x.lower() in ("on", "true", "1", "yes")),
+    "parallel_workers": ("parallel_workers", int),
 }
 
 
