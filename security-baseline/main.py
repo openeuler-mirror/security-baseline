@@ -531,9 +531,10 @@ def run(items, config):
         to_fix = [key for key in items.keys() if not _should_skip(key)]
 
         # 按依赖关系拓扑排序: 依赖项先执行, 循环依赖按原顺序追加并警告
+        # 依赖来源: 硬编码(BUILTIN_DEPS) + 路径推断(同文件顺序) + 服务推断(改配置依赖启用)
         try:
             import item_deps
-            deps = item_deps.get_deps(items)
+            deps = item_deps.get_all_deps(items)
             if deps:
                 sorted_ids, cycles = item_deps.topo_sort(to_fix, deps)
                 if cycles:

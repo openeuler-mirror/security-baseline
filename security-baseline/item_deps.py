@@ -47,6 +47,72 @@ def get_deps(items):
     return deps
 
 
+def infer_deps_from_path(items):
+    """按配置文件路径自动推断依赖关系。
+
+    同一配置文件被多个加固项操作时, 它们之间有隐式依赖(顺序影响结果):
+    后执行的项会覆盖先执行的项对同一行的修改。按 path 分组后,
+    同组内按 ID 排序, 后项依赖前项(保证执行顺序确定)。
+
+    返回 {item_id: [依赖的 item_id 列表]}。
+    """
+    from collections import defaultdict
+    path_groups = defaultdict(list)
+    for fid, (item, _name) in items.items():
+        path = getattr(item, "path", "")
+        if path and isinstance(path, str) and path.startswith("/"):
+            path_groups[path].append(fid)
+    deps = {}
+    for path, fids in path_groups.items():
+        if len(fids) < 2:
+            continue
+        fids = sorted(fids)
+        # 同组内后项依赖前项(保证执行顺序)
+        for i in range(1, len(fids)):
+            deps.setdefault(fids[i], []).append(fids[i - 1])
+    return deps
+
+
+def infer_deps_from_service(items):
+    """按服务依赖自动推断: 改服务配置的项依赖启用/重启服务的项。
+
+    服务依赖规则:
+      - 改 sshd_config 的项(22/23/240~248/320~325) 依赖 启用 sshd 的项(21)
+      - 改 rsyslog.conf 的项(11/12) 依赖 启用 rsyslog 的项(无显式项, 跳过)
+      - 禁用服务的项(249~251) 不依赖其他项
+
+    返回 {item_id: [依赖的 item_id 列表]}。
+    """
+    deps = {}
+    # SSH 配置项依赖启用 SSH 的项(21 关闭 telnet 安装 openssh)
+    ssh_items = [22, 23, 240, 241, 242, 243, 244, 245, 246, 247, 248, 320, 321, 322, 323, 324, 325]
+    for fid in ssh_items:
+        if fid in items and 21 in items:
+            deps.setdefault(fid, []).append(21)
+    return deps
+
+
+def get_all_deps(items):
+    """获取全部依赖关系(硬编码 + 路径推断 + 服务推断, 合并去重)。"""
+    deps = {}
+    # 1. 硬编码依赖(BUILTIN_DEPS + 声明式 depends)
+    for fid, dep_list in get_deps(items).items():
+        deps.setdefault(fid, []).extend(dep_list)
+    # 2. 路径推断依赖(同文件操作的顺序)
+    for fid, dep_list in infer_deps_from_path(items).items():
+        deps.setdefault(fid, []).extend(dep_list)
+    # 3. 服务推断依赖(改配置依赖启用服务)
+    for fid, dep_list in infer_deps_from_service(items).items():
+        deps.setdefault(fid, []).extend(dep_list)
+    # 去重并过滤不存在的项
+    result = {}
+    for fid, dep_list in deps.items():
+        existing = sorted(set(d for d in dep_list if d in items))
+        if existing:
+            result[fid] = existing
+    return result
+
+
 def topo_sort(item_ids, deps):
     """按依赖关系对加固项 ID 列表做拓扑排序。
 
