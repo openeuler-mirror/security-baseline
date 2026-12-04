@@ -327,6 +327,21 @@ def run(items, config):
         print("执行系统加固")
         print_line()
 
+        # 前置系统检查: fix 前验证系统环境(磁盘/权限/依赖命令/文件系统可写),
+        # 避免加固到一半因环境问题失败; 有 error 级问题拒绝执行
+        if not dry_run:
+            try:
+                import preflight
+                errors, warnings = preflight.run_preflight()
+                if errors or warnings:
+                    print("前置系统检查:")
+                    if not preflight.print_preflight(errors, warnings):
+                        cprint("前置检查未通过, 拒绝执行加固", "red")
+                        sys.exit(2)
+                    print_line()
+            except ImportError:
+                pass  # preflight 模块缺失不影响主流程
+
         # 收集本次将执行的加固项, 供快照与实际执行共用
         to_fix = [key for key in items.keys() if not _should_skip(key)]
 
