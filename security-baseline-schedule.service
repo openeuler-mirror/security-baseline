@@ -1,0 +1,11 @@
+[Unit]
+Description=CTyunOS Security Baseline Scheduled Tasks Runner
+Documentation=https://gitlab.ctyun.cn/org-ctyunos/security-baseline
+
+[Service]
+Type=oneshot
+# 每分钟由 .timer 触发, 执行所有到期的定时任务(取消/恢复加固)
+# 与常驻 daemon(security-baseline.service)互补:
+#   daemon 模式: 定时任务随巡检周期执行(可能延迟最多 interval 秒)
+#   本 service: 定时任务按分钟级精度独立执行, 不依赖 daemon 是否运行
+ExecStart=/usr/bin/security-baseline --mode schedule --schedule-run
