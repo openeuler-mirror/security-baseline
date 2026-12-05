@@ -669,6 +669,99 @@ def api_restore(request):
         return _error("还原失败: %s" % e, 500)
 
 
+@route("POST", "/api/recovery")
+def api_recovery(request):
+    """单项/多项回滚(与 CLI --mode recovery 配套): 执行 recovery() 还原加固项。
+
+    请求体 {"ids": [1,2,3]}: ids 必填(防全量回滚误操作)。
+    返回 {done, failed, results}: 每项 recovery 执行结果与当前状态。
+    与 restore(快照还原)区别: recovery 是逐项调用加固项的 recovery() 方法,
+    restore 是按快照整体还原文件; recovery 更细粒度(单项可回滚)。
+    """
+    items = _get_items()
+    body = request.json() or {}
+    ids = body.get("ids")
+    # 回滚是破坏性操作, 缺 ids 时必须显式指定(不走 _parse_ids 全量缺省,
+    # 防误操作全量回滚; 与 verify-rollback 一致要求显式 ids)
+    if not ids or not isinstance(ids, list):
+        return _error("缺少必填参数 ids(数组), 如 [1,2,3]; 回滚为破坏性操作, 防全量回滚误操作", 400)
+    targets = [fid for fid in ids if fid in items]
+    if not targets:
+        return _error("无有效加固项(ids 均不存在)", 400)
+    # 危险项拦截: 22/23 不允许通过 API 回滚(与 CLI 护栏一致)
+    dangerous = [fid for fid in targets if fid in DANGEROUS_ITEMS]
+    if dangerous:
+        return _error("高危项 %s 不允许通过 API 回滚, 请用 CLI" % dangerous, 403)
+    results = []
+    done = 0
+    failed = 0
+    for fid in targets:
+        item = items[fid][0]
+        try:
+            item.recovery()
+            # 回滚后重新 check 验证状态
+            try:
+                satisfied = bool(item.check())
+            except Exception:
+                satisfied = None
+            results.append({"id": fid, "result": "success", "satisfied_after": satisfied})
+            done += 1
+        except Exception as e:
+            results.append({"id": fid, "result": "failed", "error": str(e)[:100]})
+            failed += 1
+    return _json({
+        "done": done,
+        "failed": failed,
+        "results": results,
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    })
+
+
+@route("POST", "/api/backup")
+def api_backup(request):
+    """单项/多项备份(与 CLI --mode backup 配套): 备份加固项涉及的配置文件。
+
+    请求体 {"ids": [1,2,3]}: ids 必填。
+    返回 {backed, results}: 每项备份结果与备份文件路径。
+    """
+    items = _get_items()
+    body = request.json() or {}
+    ids = body.get("ids")
+    # 备份是批量操作, 缺 ids 时必须显式指定(不走 _parse_ids 全量缺省,
+    # 防误操作全量备份占用磁盘; 与 recovery 一致要求显式 ids)
+    if not ids or not isinstance(ids, list):
+        return _error("缺少必填参数 ids(数组), 如 [1,2,3]; 防全量备份误操作", 400)
+    targets = [fid for fid in ids if fid in items]
+    if not targets:
+        return _error("无有效加固项(ids 均不存在)", 400)
+    from base_function import backup_file
+    from config import fixed_config
+    initial_dir = fixed_config().Initial_dir
+    results = []
+    backed = 0
+    for fid in targets:
+        item = items[fid][0]
+        path = getattr(item, "path", "")
+        if not path:
+            results.append({"id": fid, "result": "skipped", "reason": "无固定配置文件"})
+            continue
+        if not os.path.exists(path):
+            results.append({"id": fid, "result": "skipped", "reason": "文件不存在: %s" % path})
+            continue
+        try:
+            backup_file(initial_dir, path)
+            bak_file = os.path.join(initial_dir, os.path.basename(path) + "_initialbak")
+            results.append({"id": fid, "result": "success", "backup_file": bak_file})
+            backed += 1
+        except Exception as e:
+            results.append({"id": fid, "result": "failed", "error": str(e)[:100]})
+    return _json({
+        "backed": backed,
+        "results": results,
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    })
+
+
 @route("POST", "/api/restore-fix")
 def api_restore_fix(request):
     """恢复加固(单项或多项): 重新执行 run() 恢复加固, 成功后清除状态记录。"""
