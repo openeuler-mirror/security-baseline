@@ -317,7 +317,15 @@ def _grep_escape(text):
 
 
 def remove_line(line, file):  # 删除文件中有特定内容中的行
-    command = 'sed -i "/' + line + '/d" ' + shlex.quote(file) + " &> /dev/null"
+    """删除文件中匹配 line(sed正则) 的行。
+
+    特殊字符防护(历史缺陷修复):
+      - line 含 `/` 时与 sed 地址分隔符冲突(直接语法错误), 转义为 `\\/`;
+      - line 含 `"` 时双引号包裹被截断(shell 语法错误), 转义为 `\\"`;
+      - 分隔符保留 `/`(GNU/POSIX sed 对自定义分隔符如 `|` 支持不一, 已实测踩坑)。
+    """
+    safe_line = line.replace("\\", "\\\\").replace("/", "\\/").replace('"', '\\"')
+    command = 'sed -i "/' + safe_line + '/d" ' + shlex.quote(file) + " &> /dev/null"
     run_shell(command)
 
 
