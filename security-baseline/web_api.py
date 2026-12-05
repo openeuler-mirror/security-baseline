@@ -2158,6 +2158,72 @@ def api_system_updates_history(request):
         return _error("获取更新历史失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/certificates")
+def api_system_certificates(request):
+    """SSL 证书列表(有效期/颁发者/到期提醒)。
+
+    查询参数 ?warn_days=N(缺省 30 天内到期标警告):
+    返回 {certificates: [{path, subject, issuer, not_before, not_after,
+    days_left, status, fingerprint}], total, expiring_soon, expired}:
+    status: valid/expiring/expired/invalid; 按剩余天数升序(即将到期在前)。
+    """
+    try:
+        import sysadmin
+        warn_days = 30
+        if hasattr(request, "query_get"):
+            raw = request.query_get("warn_days")
+            if raw and str(raw).isdigit():
+                warn_days = int(raw)
+        result = sysadmin.list_certificates(warn_days=warn_days)
+        return _json(result)
+    except Exception as e:
+        return _error("获取证书列表失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/certificates/expiry")
+def api_system_certificates_expiry(request):
+    """即将到期证书检查(运维安全提醒, 优先处理)。
+
+    查询参数 ?warn_days=N(缺省 30):
+    返回 {expiring: [{path, subject, not_after, days_left}],
+    expired: [{path, subject, not_after, days_left}],
+    expiring_count, expired_count, has_critical}:
+    has_critical 标记是否有即将到期或已过期证书(需优先处理)。
+    """
+    try:
+        import sysadmin
+        warn_days = 30
+        if hasattr(request, "query_get"):
+            raw = request.query_get("warn_days")
+            if raw and str(raw).isdigit():
+                warn_days = int(raw)
+        result = sysadmin.check_certificates_expiry(warn_days=warn_days)
+        return _json(result)
+    except Exception as e:
+        return _error("检查证书到期失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/certificates/detail")
+def api_system_certificate_detail(request):
+    """单个证书详情(完整 subject/issuer/有效期/指纹/签名算法)。
+
+    查询参数 ?path=<证书文件路径>(必填):
+    返回 {path, subject, issuer, not_before, not_after, days_left, status,
+    fingerprint, serial, signature_algorithm, public_key_type}。
+    """
+    cert_path = request.query_get("path") if hasattr(request, "query_get") else None
+    if not cert_path:
+        return _error("缺少必填参数 path(证书文件路径)", 400)
+    try:
+        import sysadmin
+        result = sysadmin.get_certificate_detail(cert_path)
+        if "error" in result:
+            return _error(result["error"], 404)
+        return _json(result)
+    except Exception as e:
+        return _error("获取证书详情失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/status-summary")
 def api_system_status_summary(request):
     """系统状态摘要(系统信息 + 关键服务状态 + 网络摘要, 一页看板)。
