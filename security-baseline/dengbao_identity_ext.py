@@ -539,14 +539,16 @@ class SSH_BANNER(BaseFix):  # 等保 8.1.4.1 登录警示
 
     def run(self):
         banner_file = "/etc/issue.net"
-        if not _file_exists(banner_file):
-            with open(banner_file, "w", encoding="utf-8") as f:
-                f.write("Authorized access only. All activities may be monitored and reported.\n")
+        # banner 文件用 tracked 方案: 初始不存在打标记, recovery 删除还原
+        # (修复只恢复 sshd_config 不删 banner 文件, 初始无文件回滚后仍存在的缺陷)
+        _write_file_tracked(banner_file,
+                            "Authorized access only. All activities may be monitored and reported.\n")
         _set_kv(SSHD_CONFIG, "Banner", banner_file)
 
     def recovery(self, backup_path=Initial_dir):
-        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
-        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        # 1. banner 文件: 初始不存在则删除, 初始存在恢复原内容
+        _remove_or_restore("/etc/issue.net", backup_path)
+        # 2. sshd_config: 从备份恢复原始 Banner 配置
         reset_file(backup_path, SSHD_CONFIG)
 
 
