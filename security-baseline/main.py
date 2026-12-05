@@ -1308,20 +1308,31 @@ def run(items, config):
                 cprint("错误: --policy-action set 需要 --ext-name <键> 与 --file <值>", "red")
                 cprint("示例: --mode policy --policy-action set --ext-name password.min_length --file 12", "yellow")
                 sys.exit(2)
-            # 值类型推断: 数字转 int/float, true/false 转 bool, 其他保持字符串
+            # 值类型推断: 数字转 int/float, true/false 转 bool,
+            # [/[{ 开头按 JSON 解析(列表/字典), 其他保持字符串。
+            # 缺陷修复: '[1,4,340]' 之前被当纯字符串存, lean.items 读出来
+            # isinstance(list) 判断失败回退默认 22 项(自定义范围失效)
             if isinstance(value, str):
-                lv = value.lower()
-                if lv in ("true", "yes"):
-                    value = True
-                elif lv in ("false", "no"):
-                    value = False
-                elif value.lstrip("-").isdigit():
-                    value = int(value)
-                else:
+                stripped = value.strip()
+                if stripped.startswith("[") or stripped.startswith("{"):
+                    import json as _json
                     try:
-                        value = float(value)
+                        value = _json.loads(stripped)
                     except ValueError:
-                        pass
+                        pass  # JSON 解析失败保持字符串
+                else:
+                    lv = value.lower()
+                    if lv in ("true", "yes"):
+                        value = True
+                    elif lv in ("false", "no"):
+                        value = False
+                    elif value.lstrip("-").isdigit():
+                        value = int(value)
+                    else:
+                        try:
+                            value = float(value)
+                        except ValueError:
+                            pass
             ok, msg = set_policy(key, value)
             if ok:
                 cprint(msg, "green")
