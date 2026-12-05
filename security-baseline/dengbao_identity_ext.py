@@ -33,6 +33,40 @@ Initial_dir = config.Initial_dir
 # 导致 recovery reset_file 恢复到非初始状态(408 rp_filter 踩此坑)
 _BACKED_UP_FILES = set()
 
+def _create_marker_path(path):
+    """初始不存在标记文件路径(记录"fix 前该文件不存在")。"""
+    import hashlib
+    h = hashlib.md5(path.encode()).hexdigest()[:12]
+    return os.path.join(Initial_dir, ".created_%s" % h)
+
+
+def _write_file_tracked(path, content):
+    """写入文件内容, 初始不存在时打标记(供 recovery 删除还原)。
+
+    - 初始不存在: 打 .created_ 标记后直接写(recovery 应删文件回到不存在)
+    - 初始存在: backup_file 备份后写(recovery reset_file 恢复原内容)
+    修复横幅类项(420/421/422)缺陷: 初始不存在的文件, reset_file 会从
+    历史遗留 _initialbak 错误"复活"旧内容, 导致回滚后文件仍存在。
+    """
+    if not _file_exists(path):
+        os.makedirs(Initial_dir, exist_ok=True)
+        with open(_create_marker_path(path), "w") as f:
+            f.write(path)
+    else:
+        backup_file(Initial_dir, path)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+
+
+def _remove_or_restore(path, backup_path=Initial_dir):
+    """recovery 还原: 有初始不存在标记则删文件, 否则 reset_file 恢复。"""
+    marker = _create_marker_path(path)
+    if os.path.exists(marker):
+        run_shell("rm -f " + path, False)
+        run_shell("rm -f " + marker, False)
+    else:
+        reset_file(backup_path, path)
+
 
 LOGIN_DEFS = "/etc/login.defs"
 PAM_PASSWD = "/etc/pam.d/system-auth"
@@ -729,12 +763,10 @@ class LOGIN_ISSUE_BANNER(BaseFix):  # 等保 8.1.4.1 本地登录前横幅
             ("授权" in content or "Authorized" in content or "WARNING" in content.upper())
 
     def run(self):
-        backup_file(Initial_dir, ISSUE)
-        with open(ISSUE, "w", encoding="utf-8") as f:
-            f.write(_ISSUE_CONTENT)
+        _write_file_tracked(ISSUE, _ISSUE_CONTENT)
 
     def recovery(self, backup_path=Initial_dir):
-        reset_file(backup_path, ISSUE)
+        _remove_or_restore(ISSUE, backup_path)
 
 
 class LOGIN_MOTD_NOTICE(BaseFix):  # 等保 8.1.4.1 登录后通知
@@ -753,12 +785,10 @@ class LOGIN_MOTD_NOTICE(BaseFix):  # 等保 8.1.4.1 登录后通知
             return bool(f.read().strip())
 
     def run(self):
-        backup_file(Initial_dir, MOTD)
-        with open(MOTD, "w", encoding="utf-8") as f:
-            f.write("提示: 您已通过身份验证登录本系统, 请遵守安全策略, 操作全程留痕。\n")
+        _write_file_tracked(MOTD, "提示: 您已通过身份验证登录本系统, 请遵守安全策略, 操作全程留痕。\n")
 
     def recovery(self, backup_path=Initial_dir):
-        reset_file(backup_path, MOTD)
+        _remove_or_restore(MOTD, backup_path)
 
 
 class LOGIN_ISSUE_NET(BaseFix):  # 等保 8.1.4.1 远程登录横幅
@@ -778,9 +808,7 @@ class LOGIN_ISSUE_NET(BaseFix):  # 等保 8.1.4.1 远程登录横幅
         return bool(content.strip())
 
     def run(self):
-        backup_file(Initial_dir, "/etc/issue.net")
-        with open("/etc/issue.net", "w", encoding="utf-8") as f:
-            f.write(_ISSUE_CONTENT)
+        _write_file_tracked("/etc/issue.net", _ISSUE_CONTENT)
 
     def recovery(self, backup_path=Initial_dir):
-        reset_file(backup_path, "/etc/issue.net")
+        _remove_or_restore("/etc/issue.net", backup_path)
