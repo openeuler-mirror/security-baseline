@@ -2020,6 +2020,79 @@ def api_system_cron_next_runs(request):
         return _error("计算下次执行时间失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/firewall")
+def api_system_firewall(request):
+    """防火墙状态(firewalld 运行状态 + iptables 规则摘要 + nftables)。
+
+    返回 {firewalld: {active, enabled, default_zone, zones, services, ports},
+    iptables: {rules_count, chains: [{chain, policy, rules_count}]},
+    nftables: {active, tables_count, tables}}:
+    供前端防火墙状态展示(运行状态/放行策略/规则数)。
+    """
+    try:
+        import sysadmin
+        result = sysadmin.get_firewall_status()
+        return _json(result)
+    except Exception as e:
+        return _error("获取防火墙状态失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/firewall/summary")
+def api_system_firewall_summary(request):
+    """防火墙规则人类可读摘要(运维快速了解当前放行策略)。
+
+    返回 {summary: [规则摘要字符串], total_rules, default_policy}:
+    汇总 firewalld services/ports 与 iptables 各 chain 规则数与默认策略。
+    """
+    try:
+        import sysadmin
+        result = sysadmin.get_firewall_rules_summary()
+        return _json(result)
+    except Exception as e:
+        return _error("获取防火墙规则摘要失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/selinux")
+def api_system_selinux(request):
+    """SELinux 状态(getenforce/sestatus/布尔值摘要)。
+
+    返回 {mode: enforcing|permissive|disabled, enabled, policy,
+    booleans: [{name, value}]}:
+    供前端 SELinux 状态展示(强制模式/策略类型/关键布尔值)。
+    """
+    try:
+        import sysadmin
+        result = sysadmin.get_selinux_status()
+        return _json(result)
+    except Exception as e:
+        return _error("获取 SELinux 状态失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/selinux/mode")
+def api_system_selinux_mode(request):
+    """设置 SELinux 模式(setenforce 1/0, 高危操作记录审计日志)。
+
+    请求体 {"mode": "enforcing|permissive"}:
+    仅临时生效(重启恢复), 永久生效需改 /etc/selinux/config;
+    降低 SELinux 强制级别可能降低系统安全性(高危操作)。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    mode = (body.get("mode") or "").strip().lower()
+    if not mode:
+        return _error("缺少必填参数 mode(enforcing/permissive)", 400)
+    try:
+        import sysadmin
+        success, msg = sysadmin.set_selinux_mode(mode)
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("设置 SELinux 模式失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/status-summary")
 def api_system_status_summary(request):
     """系统状态摘要(系统信息 + 关键服务状态 + 网络摘要, 一页看板)。
