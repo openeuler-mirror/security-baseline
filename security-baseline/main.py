@@ -956,6 +956,40 @@ def run(items, config):
                         audit_log.record("fix", key, "success", snap_id)
                     except Exception:
                         pass
+                except KeyboardInterrupt:
+                    # 加固过程被用户中断(Ctrl+C): 妥善收尾而非裸 traceback。
+                    # KeyboardInterrupt 继承 BaseException 不在 except Exception 范围,
+                    # 单独捕获处理(中断恢复强化)。
+                    remaining = [k for k in to_fix if k not in done_ids and k != key]
+                    print_line()
+                    cprint("加固过程被用户中断(Ctrl+C)", "yellow")
+                    cprint("已完成 %d 项: %s" % (len(done_ids), ",".join(map(str, done_ids)) or "无"), "yellow")
+                    cprint("未完成 %d 项(含当前 %d): %s" % (len(remaining) + 1, key, ",".join(map(str, [key] + remaining))), "yellow")
+                    # 记录中断状态(供恢复加固时知道从哪继续)
+                    if snap_id is not None:
+                        try:
+                            import state_tracker
+                            state_tracker.record_fix(key, snap_id, "interrupted")
+                        except Exception:
+                            pass
+                    try:
+                        import audit_log
+                        audit_log.record("fix", key, "interrupted", snap_id, "用户中断")
+                    except Exception:
+                        pass
+                    # atomic 模式: 中断时回滚已执行项到加固前状态
+                    if atomic and snap_id is not None:
+                        cprint("--atomic 已启用, 正在用快照 %s 回滚已执行的 %d 个加固项..." % (snap_id, len(done_ids)), "yellow")
+                        from snapshot import restore_snapshot
+                        restored, skipped, _ = restore_snapshot(snap_id)
+                        cprint("回滚完成: 还原 %d 个文件, 跳过 %d 个; 系统已恢复到加固前状态" % (restored, skipped), "yellow")
+                        sys.exit(130)  # 标准 SIGINT 退出码
+                    # 非 atomic: 提示用户恢复选项
+                    if snap_id is not None:
+                        cprint("恢复选项:", "blue")
+                        cprint("  1. 回滚已执行项: --mode restore --snapshot %s" % snap_id, "blue")
+                        cprint("  2. 继续剩余加固: --mode fix --opt %s" % " ".join(map(str, [key] + remaining)), "blue")
+                    sys.exit(130)  # 标准 SIGINT 退出码(128+2)
                 except Exception as e:
                     failed_items.append(key)
                     # 失败也记录结果
