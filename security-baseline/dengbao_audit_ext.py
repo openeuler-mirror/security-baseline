@@ -598,14 +598,35 @@ class LOG_PERMISSIONS(BaseFix):  # 等保 8.1.4.3 c) 日志文件权限
         return True
 
     def run(self):
+        # 先记录各日志文件原始权限到 JSON, recovery 精确还原
+        # (修复硬编码 chmod 644 回滚: 初始非 644 时回滚不一致)
+        import json
+        state_file = os.path.join(Initial_dir, "log_perms_state.json")
+        os.makedirs(Initial_dir, exist_ok=True)
+        state = {}
+        for path in self._LOG_FILES:
+            if _file_exists(path):
+                # 存纯八进制字符串("644"), chmod 直接可用;
+                # 不能用 oct() 的 "0o644"(chmod 不认 0o 前缀, 静默失败)
+                state[path] = format(os.stat(path).st_mode & 0o777, "o")
+        with open(state_file, "w", encoding="utf-8") as f:
+            json.dump(state, f)
         for path in self._LOG_FILES:
             if _file_exists(path):
                 run_shell("chmod 640 %s" % path, False)
 
     def recovery(self, backup_path=Initial_dir):
-        for path in self._LOG_FILES:
+        # 从 JSON 记录恢复各文件原始权限
+        import json
+        state_file = os.path.join(backup_path, "log_perms_state.json")
+        if not _file_exists(state_file):
+            return
+        with open(state_file, encoding="utf-8") as f:
+            state = json.load(f)
+        for path, mode in state.items():
             if _file_exists(path):
-                run_shell("chmod 644 %s" % path, False)
+                run_shell("chmod %s %s" % (mode, path), False)
+        run_shell("rm -f " + state_file, False)
 
 
 # ---------------- 入侵防范(8.1.4.4) ----------------
@@ -842,6 +863,23 @@ class WORLD_WRITABLE_STICKY(BaseFix):  # 等保 8.1.4.2 全局可写目录粘性
         return not any(line.strip() for line in out)
 
     def run(self):
+        # 先记录全局可写目录原始权限位到 JSON, recovery 精确还原
+        # (修复硬编码 chmod -t 回滚: 初始已有+t的目录被-t后回滚不一致)
+        import json
+        state_file = os.path.join(Initial_dir, "ww_sticky_state.json")
+        os.makedirs(Initial_dir, exist_ok=True)
+        state = {}
+        for d in ("/tmp", "/var/tmp", "/dev/shm"):
+            if _file_exists(d):
+                state[d] = format(os.stat(d).st_mode & 0o7777, "o")
+        # 全盘找其他全局可写无粘滞位目录, 一并记录原权限
+        out = run_shell("find / -xdev -type d -perm -0002 ! -perm -1000 2>/dev/null", True)
+        for d in out:
+            d = d.strip()
+            if d and _file_exists(d):
+                state[d] = format(os.stat(d).st_mode & 0o7777, "o")
+        with open(state_file, "w", encoding="utf-8") as f:
+            json.dump(state, f)
         for d in ("/tmp", "/var/tmp", "/dev/shm"):
             if _file_exists(d):
                 run_shell("chmod +t %s" % d, False)
@@ -849,9 +887,17 @@ class WORLD_WRITABLE_STICKY(BaseFix):  # 等保 8.1.4.2 全局可写目录粘性
         run_shell("find / -xdev -type d -perm -0002 ! -perm -1000 -exec chmod +t {} + 2>/dev/null", False)
 
     def recovery(self, backup_path=Initial_dir):
-        for d in ("/tmp", "/var/tmp", "/dev/shm"):
+        # 从 JSON 记录恢复各目录原始权限位
+        import json
+        state_file = os.path.join(backup_path, "ww_sticky_state.json")
+        if not _file_exists(state_file):
+            return
+        with open(state_file, encoding="utf-8") as f:
+            state = json.load(f)
+        for d, mode in state.items():
             if _file_exists(d):
-                run_shell("chmod -t %s" % d, False)
+                run_shell("chmod %s %s" % (mode, d), False)
+        run_shell("rm -f " + state_file, False)
 
 
 class REMOVE_RSH_LEGACY(BaseFix):  # 等保 8.1.4.4 移除不安全服务
