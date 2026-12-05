@@ -373,14 +373,30 @@ def export_report(rows, fmt, path, title="安全基线扫描报告"):
       path 输出文件路径
     返回:
       (success, message)
+
+    防篡改签名: html/json 格式生成后自动嵌入 HMAC-SHA256 签名
+    (report_sign.sign_report), 下载/验证时用 verify_report 校验完整性;
+    xlsx/csv 二进制/纯文本格式暂不嵌入签名(后续可扩展)。
     """
     if fmt == "html":
         content = render_html(rows, title)
+        # 防篡改签名(HTML 格式自动嵌入, 确保报告未被篡改)
+        try:
+            import report_sign
+            content = report_sign.sign_report(content, fmt="html")
+        except Exception:
+            pass  # 签名失败不影响报告生成(向后兼容)
         with open(path, "w", encoding="utf-8") as f:
             f.write(content)
         return True, path
     if fmt == "json":
         content = render_json(rows, title)
+        # 防篡改签名(JSON 格式自动嵌入, signature 字段)
+        try:
+            import report_sign
+            content = report_sign.sign_report(content, fmt="json")
+        except Exception:
+            pass  # 签名失败不影响报告生成(向后兼容)
         with open(path, "w", encoding="utf-8") as f:
             f.write(content)
         return True, path
