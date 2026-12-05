@@ -585,12 +585,37 @@ def _run_daemon_loop(items, should_skip, interval, fix_things=None, once=False,
     if once:
         _run_daemon_once(items, should_skip)
         return
+
+    # SIGTERM 优雅停止(修复 kill/systemd stop 直接终止导致加固写到一半):
+    # systemd stop 或 kill <pid> 发的是 SIGTERM 而非 KeyboardInterrupt,
+    # 之前只捕获 KeyboardInterrupt, SIGTERM 会直接终止进程,
+    # 正在加固的项可能配置文件写到一半(损坏/状态不一致);
+    # 注册 SIGTERM 处理器, 置停止标志让主循环在当前轮完成后优雅退出
+    import signal
+    _stop_flag = {"stop": False}
+
+    def _on_sigterm(signum, frame):
+        _stop_flag["stop"] = True
+
+    old_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
     try:
         while True:
+            if _stop_flag["stop"]:
+                break
             _run_daemon_once(items, should_skip)
-            time.sleep(interval)
+            # 间隔等待分小片 sleep(每秒检查停止标志), SIGTERM 响应更快
+            # (旧实现 time.sleep(interval) 睡到一半才响应, 最坏等 interval 秒)
+            for _ in range(interval):
+                if _stop_flag["stop"]:
+                    break
+                time.sleep(1)
+            if _stop_flag["stop"]:
+                break
     except KeyboardInterrupt:
-        print("\n收到退出信号, 守护模式已停止。")
+        pass  # Ctrl+C 与 SIGTERM 同处理(统一走下方优雅停止)
+    finally:
+        signal.signal(signal.SIGTERM, old_sigterm)
+        print("\n收到停止信号(SIGTERM/Ctrl+C), 守护模式已停止(当前轮已完整执行)。")
         # daemon 退出时停止 Web 监控面板(随 daemon 生命周期)
         if web_manager is not None:
             try:
