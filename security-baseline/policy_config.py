@@ -120,25 +120,33 @@ def set_policy(path, value):
     """设置策略值并持久化到 policy.json(供 Web/CLI 调整阈值)。
 
     返回 (success, message)。只覆盖指定路径, 其他字段保留。
+
+    并发安全(修复读-改-写非原子丢策略):
+      多进程/多线程并发 set_policy 时, load_policy -> 修改 -> 写回非原子,
+      A 读旧策略 -> B 读旧策略 -> A 写回 -> B 写回覆盖 A 的修改(丢策略);
+      tmp+os.replace 只保证"写"原子, 不保证"读-改-写"原子。
+      用 file_lock 把整个临界区串行化(fcntl.flock 排他锁)。
     """
-    policy = load_policy(refresh=True)  # 已是深拷贝, 修改不污染 DEFAULT_POLICY
-    parts = path.split(".")
-    node = policy
-    for part in parts[:-1]:
-        if part not in node or not isinstance(node[part], dict):
-            node[part] = {}
-        node = node[part]
-    node[parts[-1]] = value
-    try:
-        os.makedirs(os.path.dirname(POLICY_FILE), exist_ok=True)
-        tmp = POLICY_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(policy, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, POLICY_FILE)
-        load_policy(refresh=True)  # 刷新缓存
-        return True, "策略已保存: %s = %s" % (path, value)
-    except (IOError, OSError) as e:
-        return False, "保存失败: %s" % e
+    from base_function import file_lock
+    with file_lock(POLICY_FILE):
+        policy = load_policy(refresh=True)  # 已是深拷贝, 修改不污染 DEFAULT_POLICY
+        parts = path.split(".")
+        node = policy
+        for part in parts[:-1]:
+            if part not in node or not isinstance(node[part], dict):
+                node[part] = {}
+            node = node[part]
+        node[parts[-1]] = value
+        try:
+            os.makedirs(os.path.dirname(POLICY_FILE), exist_ok=True)
+            tmp = POLICY_FILE + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(policy, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, POLICY_FILE)
+            load_policy(refresh=True)  # 刷新缓存
+            return True, "策略已保存: %s = %s" % (path, value)
+        except (IOError, OSError) as e:
+            return False, "保存失败: %s" % e
 
 
 def reset_policy():
