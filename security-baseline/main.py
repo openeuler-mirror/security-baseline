@@ -1390,8 +1390,10 @@ def run(items, config):
         # --save-state: check 后保存状态到文件, 供外部(监控/脚本)查询
         if getattr(config, "save_state", False):
             import json
-            import time
             import os  # 必须局部导入: run() 其他分支的局部 import os 使 os 成为函数局部变量, 这里不导入会 UnboundLocalError
+            # 注意: time 全局已导入(main.py 第15行), 此处不再局部 import time,
+            # 否则 time 成为 run() 函数局部变量, web 分支 time.sleep() 执行时
+            # 尚未经过此 import 会 UnboundLocalError(web 面板启动崩溃踩此坑)
             # 路径支持环境变量覆盖: 非 root/容器/测试场景可指向可写位置
             state_file = os.environ.get(
                 "SECURITY_BASELINE_STATE_FILE",
