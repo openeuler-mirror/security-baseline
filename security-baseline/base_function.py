@@ -239,8 +239,13 @@ class BaseFix:
     def run_with_timeout(self, timeout_seconds, func, *args, **kwargs):
         """带超时执行一个函数(默认用于 run/recovery 超时保护)。
 
-        超时使用 signal.alarm 实现(仅 Unix 主线程有效); 超时时抛
-        TimeoutError。timeout_seconds <= 0 表示不限制。
+        超时实现按线程环境自动选择(子线程兼容修复):
+          - 主线程: signal.alarm(精确, 可中断阻塞中的 C 调用如 subprocess.wait);
+          - 子线程(Web/并行模式): ThreadPoolExecutor + future.result(timeout),
+            signal.alarm 仅主线程有效, 子线程会 ValueError: signal only works
+            in main thread, 降级为线程池超时(对 Python 级阻塞有效,
+            对 C 级阻塞无法强杀但能标记超时返回, 不拖死整个流程)。
+        timeout_seconds <= 0 表示不限制。
 
         参数:
           timeout_seconds  超时秒数
@@ -251,22 +256,37 @@ class BaseFix:
         抛:
           TimeoutError  超时
         """
-        import signal
+        import threading
 
         if timeout_seconds <= 0:
             return func(*args, **kwargs)
 
-        def _handler(signum, frame):
-            raise TimeoutError(
-                "加固项执行超过 %d 秒被中断" % timeout_seconds)
+        if threading.current_thread() is threading.main_thread():
+            # 主线程: signal.alarm 实现(精确, 可中断 C 级阻塞)
+            import signal
 
-        old_handler = signal.signal(signal.SIGALRM, _handler)
-        signal.alarm(timeout_seconds)
-        try:
-            return func(*args, **kwargs)
-        finally:
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, old_handler)
+            def _handler(signum, frame):
+                raise TimeoutError(
+                    "加固项执行超过 %d 秒被中断" % timeout_seconds)
+
+            old_handler = signal.signal(signal.SIGALRM, _handler)
+            signal.alarm(timeout_seconds)
+            try:
+                return func(*args, **kwargs)
+            finally:
+                signal.alarm(0)
+                signal.signal(signal.SIGALRM, old_handler)
+        else:
+            # 子线程(Web/并行): ThreadPoolExecutor 超时实现,
+            # signal.alarm 仅主线程有效(子线程会 ValueError), 降级线程池。
+            from concurrent.futures import ThreadPoolExecutor, TimeoutError as _TE
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(func, *args, **kwargs)
+                try:
+                    return future.result(timeout=timeout_seconds)
+                except _TE:
+                    raise TimeoutError(
+                        "加固项执行超过 %d 秒被中断(子线程)" % timeout_seconds)
 
 
 def split_file_by_line(
