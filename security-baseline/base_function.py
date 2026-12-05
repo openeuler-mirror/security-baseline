@@ -254,7 +254,17 @@ def split_file_by_line(
 
 
 def grep_find(para, file):  # 寻找指定的行
-    command = 'grep "' + para + '" ' + shlex.quote(file)
+    """在文件中 grep 匹配 pattern 的行, 返回行列表。
+
+    shell 特殊字符防护(历史缺陷修复):
+      旧实现用双引号包裹 pattern: 含 `"` 时直接 shell 语法错误
+      (stderr 被当结果返回, 调用方误以为是匹配行); 含 `$`/反引号
+      会被 shell 展开/命令替换导致匹配目标失真。
+      改为单引号包裹 + 内部单引号转义('\''): 单引号内除单引号本身外
+      所有字符都是字面量, 彻底规避双引号/变量展开/命令替换问题。
+    """
+    safe_para = para.replace("'", "'\\''")
+    command = "grep '" + safe_para + "' " + shlex.quote(file)
     return run_shell(command, False)
 
 
