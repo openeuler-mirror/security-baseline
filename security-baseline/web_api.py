@@ -82,14 +82,27 @@ def _safe_check(item, timeout=3):
         return False
 
 
-def _safe_check_batch(items, timeout=3, max_workers=8):
+# 并行 check 默认参数(集中管理, 调用方不再硬编码 timeout=3/max_workers=8;
+# 103 项每项 3s 最坏串行 309s, 并行 8 workers 最坏 ~40s)
+CHECK_TIMEOUT = 3
+CHECK_MAX_WORKERS = 8
+
+
+def _safe_check_batch(items, timeout=None, max_workers=None):
     """批量带超时 check: 并行执行多个项的 check, 整体提速。
 
     每项仍有独立超时保护(timeout 秒), 但并行执行减少总耗时:
     103 项每项 3s 最坏串行 309s, 并行(8 workers)最坏 ~40s。
 
+    参数缺省用模块常量 CHECK_TIMEOUT/CHECK_MAX_WORKERS(调用方不再硬编码,
+    后续调整并行口径只改一处)。
+
     返回 {item_id: bool}: check 结果(True=满足)。
     """
+    if timeout is None:
+        timeout = CHECK_TIMEOUT
+    if max_workers is None:
+        max_workers = CHECK_MAX_WORKERS
     from concurrent.futures import ThreadPoolExecutor, TimeoutError as _TE
     results = {}
 
@@ -184,7 +197,7 @@ def api_check(request):
     if not targets:
         return _json({"results": [], "total": 0, "passed": 0, "failed": 0,
                       "ts": time.strftime("%Y-%m-%d %H:%M:%S")})
-    check_results = _safe_check_batch(targets, timeout=3, max_workers=8)
+    check_results = _safe_check_batch(targets)
     results = []
     passed = 0
     failed = 0
@@ -220,7 +233,7 @@ def api_status(request):
     """
     items = _get_items()
     from collections import Counter
-    check_results = _safe_check_batch(items, timeout=3, max_workers=8)
+    check_results = _safe_check_batch(items)
     sev_total = Counter()
     sev_failed = Counter()
     passed = 0
@@ -359,7 +372,7 @@ def api_dry_run(request):
     dangerous = [fid for fid in targets if fid in DANGEROUS_ITEMS]
     safe_targets = [fid for fid in targets if fid not in DANGEROUS_ITEMS]
     # 并行 check 当前状态(预演展示用, 不修改系统)
-    check_results = _safe_check_batch(items, timeout=3, max_workers=8)
+    check_results = _safe_check_batch(items)
     plan = []
     for fid in safe_targets:
         item = items[fid][0]
@@ -1111,7 +1124,7 @@ def api_baseline_report(request):
             items = {k: v for k, v in items.items() if k in target_ids}
         if not items:
             return _json({"rows": [], "summary": {"total": 0, "passed": 0, "failed": 0, "high_risk": 0}})
-        check_results = _safe_check_batch(items, timeout=3, max_workers=8)
+        check_results = _safe_check_batch(items)
         rows = collect_report_data(items, check_results)
         return _json({"rows": rows, "summary": _summary(rows)})
     except Exception as e:
