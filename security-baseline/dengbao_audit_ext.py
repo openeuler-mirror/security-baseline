@@ -320,6 +320,9 @@ class SINGLE_USER_AUTH(BaseFix):  # 等保 8.1.4.1 单用户模式认证
                 path = base + svc
                 if _file_exists(path):
                     if not grep_find("sulogin", path):
+                        # 备份供 recovery 恢复原状(初始已有 sulogin 则不动,
+                        # 初始无则追加; 修复 remove_line 回滚删初始行不一致)
+                        backup_file(Initial_dir, path)
                         # 在 ExecStart 行前加 sulogin(保守追加配置)
                         _append_once(path,
                                      "ExecStartPre=/sbin/sulogin",
@@ -330,7 +333,9 @@ class SINGLE_USER_AUTH(BaseFix):  # 等保 8.1.4.1 单用户模式认证
             for base in ("/usr/lib/systemd/system/", "/etc/systemd/system/"):
                 path = base + svc
                 if _file_exists(path):
-                    remove_line("sulogin", path)
+                    # 从备份恢复原始 service 文件(初始有 sulogin 恢复该行,
+                    # 初始无则回到无行状态, 比 remove_line 更精确)
+                    reset_file(backup_path, path)
 
 
 class DISABLE_UNUSED_FS(BaseFix):  # 等保 8.1.4.4 禁用不常用文件系统

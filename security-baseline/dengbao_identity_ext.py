@@ -716,6 +716,9 @@ class RESTRICT_SU_WHEEL(BaseFix):  # 等保 8.1.4.1 限制 su 提权
     def run(self):
         su_pam = "/etc/pam.d/su"
         if _file_exists(su_pam):
+            # 备份供 recovery 恢复原状(初始有有效行恢复有效行,
+            # 初始只有注释行或无行回到原状; 修复注释化回滚不一致)
+            backup_file(Initial_dir, su_pam)
             # 取消注释或追加 pam_wheel 行
             flags = grep_find("pam_wheel", su_pam)
             if flags:
@@ -728,10 +731,9 @@ class RESTRICT_SU_WHEEL(BaseFix):  # 等保 8.1.4.1 限制 su 提权
     def recovery(self, backup_path=Initial_dir):
         su_pam = "/etc/pam.d/su"
         if _file_exists(su_pam):
-            flags = grep_find("pam_wheel", su_pam)
-            for flag in flags:
-                if not flag.strip().startswith("#"):
-                    sed_replace(flag, "# " + flag, su_pam)
+            # 从备份恢复原始 pam.d/su 内容(初始有有效行则恢复,
+            # 初始只有注释行则回到注释态, 比注释化更精确)
+            reset_file(backup_path, su_pam)
 
 
 # ---------------- 登录界面提醒(等保 8.1.4.1 补充, ID 420~422) ----------------
