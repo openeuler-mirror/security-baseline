@@ -255,10 +255,15 @@ def group_items(name, include_parent=False):
 
 
 def list_groups():
-    """列出所有分组, 返回 (name, description, item_count, items, parent) 元组列表。"""
+    """列出所有分组, 返回 (name, description, item_count, items, parent) 元组列表。
+
+    item_count/items 取本组直属项(include_parent=False), 与执行过滤语义一致;
+    若用 include_parent=True 递归合并, 所有带 parent 的子组都会显示
+    父组+祖父组的项(污染展示, 历史 bug: ssh 子组显示 103 项而非 15 项)。
+    """
     result = []
     for name, group in _load_custom_groups().items():
-        ids = group_items(name, include_parent=True)
+        ids = group_items(name, include_parent=False)
         result.append((name, group["description"], len(ids), ids, group.get("parent")))
     return result
 
