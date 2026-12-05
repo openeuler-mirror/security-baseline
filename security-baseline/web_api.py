@@ -2093,6 +2093,71 @@ def api_system_selinux_mode(request):
         return _error("设置 SELinux 模式失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/updates")
+def api_system_updates(request):
+    """可更新软件包列表(yum/apt)。
+
+    查询参数 ?limit=N(缺省 100 最大 500) & ?security_only=true(仅安全更新):
+    返回 {updates: [{name, version, repo, security}], total, package_manager,
+    security_count}: 供前端系统更新检查展示(可更新包/安全更新标记)。
+    """
+    try:
+        import sysadmin
+        limit = 100
+        security_only = False
+        if hasattr(request, "query_get"):
+            raw = request.query_get("limit")
+            if raw and str(raw).isdigit():
+                limit = min(int(raw), 500)
+            security_only = request.query_get("security_only", "").lower() in ("true", "1", "yes")
+        result = sysadmin.list_updates(limit=limit, security_only=security_only)
+        if "error" in result:
+            return _error(result["error"], 400)
+        return _json(result)
+    except Exception as e:
+        return _error("获取可更新包列表失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/updates/security")
+def api_system_updates_security(request):
+    """安全更新检查(仅安全相关的可更新包, 运维优先处理)。
+
+    返回 {updates: [{name, version, repo}], count, has_critical, package_manager}:
+    has_critical 标记是否有安全更新(需优先处理)。
+    """
+    try:
+        import sysadmin
+        result = sysadmin.check_security_updates()
+        if "error" in result:
+            return _error(result["error"], 400)
+        return _json(result)
+    except Exception as e:
+        return _error("检查安全更新失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/updates/history")
+def api_system_updates_history(request):
+    """更新历史(yum history / apt 日志解析, 运维追溯更新记录)。
+
+    查询参数 ?limit=N(缺省 50 最大 200):
+    返回 {history: [{date, action, packages, user}], total, source}:
+    供前端更新历史展示(更新记录/操作类型/包数/用户)。
+    """
+    try:
+        import sysadmin
+        limit = 50
+        if hasattr(request, "query_get"):
+            raw = request.query_get("limit")
+            if raw and str(raw).isdigit():
+                limit = min(int(raw), 200)
+        result = sysadmin.get_update_history(limit=limit)
+        if "error" in result:
+            return _error(result["error"], 404)
+        return _json(result)
+    except Exception as e:
+        return _error("获取更新历史失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/status-summary")
 def api_system_status_summary(request):
     """系统状态摘要(系统信息 + 关键服务状态 + 网络摘要, 一页看板)。
