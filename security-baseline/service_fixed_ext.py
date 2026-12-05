@@ -26,9 +26,23 @@ config = fixed_config()
 Initial_dir = config.Initial_dir
 SSHD_CONF = "/etc/ssh/sshd_config"
 
+# 进程级已备份文件集合: 同一文件在一次流程中只备份第一次,
+# 保留"真正初始状态"; 修复多个 SSH 项连续修改同一 sshd_config 时,
+# 后续备份把"已含首次修改"的内容覆盖为新 _initialbak,
+# 导致 recovery reset_file 恢复到非初始状态(408 rp_filter 同坑)
+_BACKED_UP_FILES = set()
+
+
+def _backup_sshd_once():
+    """sshd_config 进程级去重备份(多 SSH 项共享同一文件时保留初始态)。"""
+    if SSHD_CONF not in _BACKED_UP_FILES:
+        backup_file(Initial_dir, SSHD_CONF)
+        _BACKED_UP_FILES.add(SSHD_CONF)
+
 
 def _sshd_set(key, value):
-    """设置 sshd_config 配置项(幂等)。"""
+    """设置 sshd_config 配置项(幂等), 修改前去重备份供 recovery 恢复。"""
+    _backup_sshd_once()
     line = "%s %s" % (key, value)
     flags = grep_find("^" + key, SSHD_CONF)
     if flags:
@@ -68,7 +82,10 @@ class SSH_PROTOCOL_2(BaseFix):  # 强制 SSH 协议版本 2
         _sshd_set("Protocol", "2")
 
     def recovery(self, backup_path=Initial_dir):
-        _sshd_unset("Protocol")
+        # 从备份恢复 sshd_config 原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONF)
+        run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def check(self):
         return _sshd_get("Protocol") == "2"
@@ -91,7 +108,10 @@ class SSH_MAX_AUTH_TRIES(BaseFix):  # SSH 最大认证尝试次数
         _sshd_set("MaxAuthTries", "3")
 
     def recovery(self, backup_path=Initial_dir):
-        _sshd_unset("MaxAuthTries")
+        # 从备份恢复 sshd_config 原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONF)
+        run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def check(self):
         return _sshd_get("MaxAuthTries") == "3"
@@ -114,7 +134,10 @@ class SSH_MAX_SESSIONS(BaseFix):  # SSH 最大会话数
         _sshd_set("MaxSessions", "4")
 
     def recovery(self, backup_path=Initial_dir):
-        _sshd_unset("MaxSessions")
+        # 从备份恢复 sshd_config 原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONF)
+        run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def check(self):
         return _sshd_get("MaxSessions") == "4"
@@ -138,8 +161,10 @@ class SSH_IDLE_TIMEOUT(BaseFix):  # SSH 空闲超时断开
         _sshd_set("ClientAliveCountMax", "0")
 
     def recovery(self, backup_path=Initial_dir):
-        _sshd_unset("ClientAliveInterval")
-        _sshd_unset("ClientAliveCountMax")
+        # 从备份恢复 sshd_config 原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONF)
+        run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def check(self):
         return _sshd_get("ClientAliveInterval") == "300" and _sshd_get("ClientAliveCountMax") == "0"
@@ -163,7 +188,10 @@ class SSH_DISABLE_EMPTY_PASSWORD(BaseFix):  # SSH 禁用空密码登录
         _sshd_set("PermitEmptyPasswords", "no")
 
     def recovery(self, backup_path=Initial_dir):
-        _sshd_unset("PermitEmptyPasswords")
+        # 从备份恢复 sshd_config 原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONF)
+        run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def check(self):
         return _sshd_get("PermitEmptyPasswords") == "no"
@@ -186,7 +214,10 @@ class SSH_DISABLE_USER_ENV(BaseFix):  # SSH 禁用用户环境变量
         _sshd_set("PermitUserEnvironment", "no")
 
     def recovery(self, backup_path=Initial_dir):
-        _sshd_unset("PermitUserEnvironment")
+        # 从备份恢复 sshd_config 原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONF)
+        run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def check(self):
         return _sshd_get("PermitUserEnvironment") == "no"
@@ -209,7 +240,10 @@ class SSH_CIPHERS_STRONG(BaseFix):  # SSH 强制加密算法
         _sshd_set("Ciphers", "aes256-gcm@openssh.com,aes128-gcm@openssh.com,chacha20-poly1305@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr")
 
     def recovery(self, backup_path=Initial_dir):
-        _sshd_unset("Ciphers")
+        # 从备份恢复 sshd_config 原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONF)
+        run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def check(self):
         v = _sshd_get("Ciphers")
@@ -233,7 +267,10 @@ class SSH_MAC_STRONG(BaseFix):  # SSH 强制 MAC 算法
         _sshd_set("MACs", "hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256")
 
     def recovery(self, backup_path=Initial_dir):
-        _sshd_unset("MACs")
+        # 从备份恢复 sshd_config 原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONF)
+        run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def check(self):
         v = _sshd_get("MACs")
@@ -257,7 +294,10 @@ class SSH_LOGIN_GRACE_TIME(BaseFix):  # SSH 登录宽限时间
         _sshd_set("LoginGraceTime", "30")
 
     def recovery(self, backup_path=Initial_dir):
-        _sshd_unset("LoginGraceTime")
+        # 从备份恢复 sshd_config 原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONF)
+        run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def check(self):
         return _sshd_get("LoginGraceTime") == "30"

@@ -230,6 +230,7 @@ class DISABLE_COREDUMP(BaseFix):  # 禁用 core dump
 
     def run(self):
         line = "* hard core 0"
+        backup_file(Initial_dir, self.path)
         flags = grep_find("core", self.path)
         found = False
         for flag in flags:
@@ -242,7 +243,9 @@ class DISABLE_COREDUMP(BaseFix):  # 禁用 core dump
             append_line(line, self.path)
 
     def recovery(self, backup_path=Initial_dir):
-        remove_line("hard core 0", self.path)
+        # 从备份恢复原始 limits.conf(初始有 hard core 行恢复该行,
+        # 初始无则回到无行; 修复删行式回滚)
+        reset_file(backup_path, self.path)
 
     def check(self):
         flags = grep_find("hard core 0", self.path)
@@ -269,6 +272,7 @@ class SECURE_TMP_NOEXEC(BaseFix):  # /tmp 挂载 noexec
 
     def run(self):
         line = "tmpfs /tmp tmpfs defaults,noexec,nosuid,nodev 0 0"
+        backup_file(Initial_dir, self.path)
         flags = grep_find("^tmpfs.*/tmp", self.path)
         if not flags:
             append_line(line, self.path)
@@ -278,7 +282,9 @@ class SECURE_TMP_NOEXEC(BaseFix):  # /tmp 挂载 noexec
                     sed_replace(flag, line, self.path)
 
     def recovery(self, backup_path=Initial_dir):
-        remove_line("tmpfs /tmp tmpfs", self.path)
+        # 从备份恢复原始 fstab(初始有 /tmp 行恢复该行,
+        # 初始无则回到无行; 修复删行式回滚)
+        reset_file(backup_path, self.path)
 
     def check(self):
         flags = grep_find("^tmpfs.*/tmp.*noexec", self.path)
@@ -303,15 +309,29 @@ class DISABLE_USB_STORAGE(BaseFix):  # 禁用 USB 存储
     def run(self):
         line = "install usb-storage /bin/true"
         if not os.path.exists(self.path):
+            # 初始不存在: 打标记供 recovery 删除还原(而非 reset_file 从历史遗留恢复)
+            import hashlib
+            os.makedirs(Initial_dir, exist_ok=True)
+            marker = os.path.join(Initial_dir, ".created_%s" % hashlib.md5(self.path.encode()).hexdigest()[:12])
+            with open(marker, "w") as f:
+                f.write(self.path)
             run_shell("mkdir -p /etc/modprobe.d && echo '%s' > %s" % (line, self.path), False)
         else:
+            backup_file(Initial_dir, self.path)
             flags = grep_find("usb-storage", self.path)
             if not flags:
                 append_line(line, self.path)
 
     def recovery(self, backup_path=Initial_dir):
-        if os.path.exists(self.path):
-            rm_file(self.path, False)
+        # 初始不存在打标记则删除还原, 初始存在恢复原内容
+        # (修复 rm_file 未导入崩溃 + 初始不存在时 reset_file 从历史遗留恢复出文件)
+        import hashlib
+        marker = os.path.join(backup_path, ".created_%s" % hashlib.md5(self.path.encode()).hexdigest()[:12])
+        if os.path.exists(marker):
+            run_shell("rm -f " + self.path, False)
+            run_shell("rm -f " + marker, False)
+        elif os.path.exists(self.path):
+            reset_file(backup_path, self.path)
 
     def check(self):
         if not os.path.exists(self.path):
