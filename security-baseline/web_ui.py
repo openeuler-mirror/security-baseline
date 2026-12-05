@@ -111,6 +111,34 @@ tr:hover { background: #f8f9fa; }
 .user-badge { font-size: 13px; color: #7f8c8d; }
 .user-badge a { text-decoration: none; }
 
+/* 系统管理(tab-sysadmin)美化 */
+.sysadmin-section { background: #fff; border-radius: 8px; padding: 18px;
+                    margin-bottom: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.08);
+                    animation: fadeIn .3s ease; }
+.sysadmin-section h3 { margin: 0 0 12px; font-size: 15px; color: #2c3e50;
+                       padding-bottom: 8px; border-bottom: 2px solid #ecf0f1;
+                       display: flex; align-items: center; }
+.sys-cards { display: flex; gap: 14px; flex-wrap: wrap; }
+.sys-card { flex: 1; min-width: 160px; background: #f8f9fa; border-radius: 8px;
+            padding: 14px; text-align: center; border: 1px solid #ecf0f1; }
+.sys-card-label { font-size: 12px; color: #7f8c8d; margin-bottom: 6px; }
+.sys-card-value { font-size: 22px; font-weight: 700; color: #2c3e50; }
+.sys-card-sub { font-size: 11px; color: #95a5a6; margin-top: 6px; word-break: break-all; }
+.sys-card-meter { text-align: left; }
+.meter { height: 8px; background: #e0e0e0; border-radius: 4px; overflow: hidden; margin-top: 8px; }
+.meter-fill { height: 100%; border-radius: 4px; transition: width .5s ease; }
+.log-view { background: #2c3e50; color: #ecf0f1; padding: 12px; border-radius: 6px;
+            font-family: monospace; font-size: 12px; max-height: 400px; overflow: auto;
+            white-space: pre-wrap; word-break: break-all; }
+.term-output { background: #1a1a1a; color: #00ff00; padding: 12px; border-radius: 6px;
+               font-family: monospace; font-size: 13px; max-height: 400px; overflow-y: auto;
+               min-height: 120px; }
+.term-line { margin-bottom: 4px; white-space: pre-wrap; word-break: break-all; }
+.term-cmd { color: #3498db; font-weight: 600; }
+.term-ok { color: #00ff00; }
+.term-err { color: #e74c3c; }
+.error { color: #c0392b; padding: 1em; text-align: center; }
+
 /* 登录覆盖层(未登录时全屏, 必须使用系统管理员账户登录才能进入) */
 .login-overlay { position: fixed; inset: 0; background: linear-gradient(135deg, #2c3e50 0%, #34495e 100%);
                  display: flex; align-items: center; justify-content: center; z-index: 9999; }
@@ -171,6 +199,7 @@ tr:hover { background: #f8f9fa; }
       <button class="tab" data-tab="sandbox">隔离环境</button>
       <button class="tab" data-tab="groups">分组管理</button>
       <button class="tab" data-tab="policy">策略配置</button>
+      <button class="tab" data-tab="sysadmin">系统管理</button>
     </div>
 
     <div id="tab-items" class="tab-content active">
@@ -289,6 +318,76 @@ tr:hover { background: #f8f9fa; }
         <div style="display:flex;gap:10px;justify-content:flex-end">
           <button class="btn" onclick="hideGroupEdit()">取消</button>
           <button class="btn btn-primary" onclick="saveGroup()">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="tab-sysadmin" class="tab-content">
+      <div class="sysadmin-section">
+        <h3>📊 系统状态</h3>
+        <div id="sysInfoCards" class="sys-cards"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
+        <h3>⚙️ 服务健康 <button class="btn btn-sm btn-warning" onclick="loadSysServices()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <select id="svcStatusFilter" onchange="loadSysServices()" style="padding:6px">
+            <option value="">全部状态</option>
+            <option value="active">运行中</option>
+            <option value="inactive">已停止</option>
+            <option value="failed">失败</option>
+          </select>
+          <input type="search" id="svcSearch" placeholder="搜索服务名..." oninput="onSvcSearchChange()" style="flex:1;max-width:220px">
+        </div>
+        <div id="sysServicesTable"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
+        <h3>🌐 网络状况 <button class="btn btn-sm btn-warning" onclick="loadSysNetwork()" style="margin-left:10px">🔄</button></h3>
+        <div id="sysNetworkInfo"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
+        <h3>📦 软件包 <button class="btn btn-sm btn-warning" onclick="loadSysPackages()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <input type="search" id="pkgSearch" placeholder="搜索包名..." oninput="onPkgSearchChange()" style="flex:1;max-width:220px">
+          <span id="pkgCount" style="color:#7f8c8d;font-size:13px"></span>
+        </div>
+        <div id="sysPackagesTable"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
+        <h3>📋 系统日志 <button class="btn btn-sm btn-warning" onclick="loadSysLogs()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <select id="logSource" onchange="loadSysLogs()" style="padding:6px">
+            <option value="journal">systemd journal</option>
+            <option value="file">/var/log/messages</option>
+            <option value="dmesg">dmesg(内核日志)</option>
+          </select>
+          <select id="logLines" onchange="loadSysLogs()" style="padding:6px">
+            <option value="50">50 行</option>
+            <option value="100" selected>100 行</option>
+            <option value="200">200 行</option>
+            <option value="500">500 行</option>
+          </select>
+          <input id="logUnit" placeholder="服务名过滤(可选)" style="width:150px">
+          <button class="btn btn-primary" onclick="loadSysLogs()">🔍 查询</button>
+        </div>
+        <div id="sysLogsView" class="log-view"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
+        <h3>💻 模拟终端(受限命令)</h3>
+        <div class="actions" style="margin-bottom:10px">
+          <input id="termCwd" placeholder="cwd(缺省 /root)" style="width:150px">
+          <input id="termCmd" placeholder="输入只读系统管理命令, 如 ls /etc, df -h, ps aux" style="flex:1" onkeydown="if(event.key==='Enter')execTerm()">
+          <button class="btn btn-primary" onclick="execTerm()">执行</button>
+        </div>
+        <div id="termOutput" class="term-output"></div>
+        <div class="hint" style="color:#7f8c8d;font-size:12px;margin-top:6px">仅允许只读系统管理命令(ls/cat/df/free/ps/ss/ip/journalctl 等), 危险命令(rm/mkfs/dd/shutdown)被禁止</div>
+      </div>
+      <div class="sysadmin-section">
+        <h3>🔧 网络配置</h3>
+        <div id="sysNetConfig"><div class="loading">加载中...</div></div>
+        <div class="actions" style="margin-top:12px">
+          <label style="font-size:13px">主机名:</label>
+          <input id="newHostname" placeholder="新主机名" style="width:200px">
+          <button class="btn btn-primary" onclick="setHostname()">设置</button>
         </div>
       </div>
     </div>
@@ -1186,6 +1285,247 @@ function cancelJob(jid) {
   });
 }
 
+// ============ 系统管理(tab-sysadmin) ============
+let sysServicesData = [];
+let sysPackagesData = [];
+
+// 系统状态卡片(内存/CPU/负载/磁盘/uptime)
+function loadSysInfo() {
+  api('/api/system/info').then(d => {
+    if (d.error) { document.getElementById('sysInfoCards').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    const mem = d.memory || {};
+    const cpu = d.cpu || {};
+    const memPercent = mem.usage_percent || 0;
+    const cpuPercent = cpu.usage_percent || 0;
+    let html = '<div class="sys-card"><div class="sys-card-label">主机名</div><div class="sys-card-value">' + (d.hostname || '-') + '</div></div>' +
+      '<div class="sys-card"><div class="sys-card-label">操作系统</div><div class="sys-card-value" style="font-size:13px">' + (d.os || '-') + '</div></div>' +
+      '<div class="sys-card"><div class="sys-card-label">内核</div><div class="sys-card-value">' + (d.kernel || '-') + '</div></div>' +
+      '<div class="sys-card"><div class="sys-card-label">运行时长</div><div class="sys-card-value" style="font-size:13px">' + (d.uptime || '-') + '</div></div>' +
+      '<div class="sys-card"><div class="sys-card-label">负载</div><div class="sys-card-value" style="font-size:13px">' + (d.load || '-').split(' ').slice(0, 3).join(' ') + '</div></div>';
+    html += '<div class="sys-card sys-card-meter"><div class="sys-card-label">CPU 使用率 (' + (cpu.cores || 0) + ' 核)</div>' +
+      '<div class="sys-card-value">' + cpuPercent + '%</div>' +
+      '<div class="meter"><div class="meter-fill" style="width:' + cpuPercent + '%;background:' + (cpuPercent > 80 ? '#c0392b' : cpuPercent > 50 ? '#e67e22' : '#27ae60') + '"></div></div>' +
+      '<div class="sys-card-sub">' + (cpu.model || '-').substring(0, 30) + '</div></div>';
+    html += '<div class="sys-card sys-card-meter"><div class="sys-card-label">内存使用率</div>' +
+      '<div class="sys-card-value">' + memPercent + '%</div>' +
+      '<div class="meter"><div class="meter-fill" style="width:' + memPercent + '%;background:' + (memPercent > 85 ? '#c0392b' : memPercent > 60 ? '#e67e22' : '#27ae60') + '"></div></div>' +
+      '<div class="sys-card-sub">' + (mem.used_mb || 0) + ' / ' + (mem.total_mb || 0) + ' MB</div></div>';
+    const rootDisk = (d.disk || []).find(x => x.mount === '/') || (d.disk || [])[0];
+    if (rootDisk) {
+      html += '<div class="sys-card sys-card-meter"><div class="sys-card-label">磁盘使用率 (' + rootDisk.mount + ')</div>' +
+        '<div class="sys-card-value">' + (rootDisk.usage_percent || 0) + '%</div>' +
+        '<div class="meter"><div class="meter-fill" style="width:' + (rootDisk.usage_percent || 0) + '%;background:' + ((rootDisk.usage_percent || 0) > 90 ? '#c0392b' : (rootDisk.usage_percent || 0) > 70 ? '#e67e22' : '#27ae60') + '"></div></div>' +
+        '<div class="sys-card-sub">' + (rootDisk.used_mb || 0) + ' / ' + (rootDisk.total_mb || 0) + ' MB</div></div>';
+    }
+    document.getElementById('sysInfoCards').innerHTML = html;
+  }).catch(() => {
+    document.getElementById('sysInfoCards').innerHTML = '<div class="error">加载系统信息失败</div>';
+  });
+}
+
+// 服务健康(服务列表 + 状态过滤 + 搜索 + 操作)
+function loadSysServices() {
+  const status = document.getElementById('svcStatusFilter').value;
+  let url = '/api/system/services?limit=500';
+  if (status) url += '&status=' + status;
+  api(url).then(d => {
+    if (d.error) { document.getElementById('sysServicesTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    sysServicesData = d.services || [];
+    renderSysServices(sysServicesData);
+  });
+}
+
+let _svcSearchTimer = null;
+function onSvcSearchChange() {
+  clearTimeout(_svcSearchTimer);
+  _svcSearchTimer = setTimeout(() => {
+    const q = document.getElementById('svcSearch').value.toLowerCase();
+    const filtered = sysServicesData.filter(s => s.name.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q));
+    renderSysServices(filtered);
+  }, 300);
+}
+
+function renderSysServices(services) {
+  let html = '<table><thead><tr><th>服务名</th><th>状态</th><th>开机自启</th><th>描述</th><th>操作</th></tr></thead><tbody>';
+  if (services.length === 0) html += '<tr><td colspan="5" style="text-align:center;color:#95a5a6;padding:2em">无匹配服务</td></tr>';
+  services.slice(0, 100).forEach(s => {
+    const statusBadge = s.status === 'active' ? '<span class="badge ok">运行中</span>'
+      : s.status === 'failed' ? '<span class="badge fail">失败</span>'
+      : '<span class="badge medium">' + (s.status || 'inactive') + '</span>';
+    const enabledBadge = s.enabled === 'enabled' ? '<span class="badge low">自启</span>'
+      : s.enabled === 'disabled' ? '<span style="color:#95a5a6">禁用</span>' : '<span style="color:#95a5a6">-</span>';
+    html += '<tr><td><code>' + s.name + '</code></td><td>' + statusBadge + '</td><td>' + enabledBadge + '</td>' +
+      '<td style="font-size:12px;color:#7f8c8d">' + (s.description || '').substring(0, 40) + '</td>' +
+      '<td><button class="btn btn-primary btn-sm" onclick="viewServiceDetail(\'' + s.name + '\')">详情</button> ' +
+      (s.status === 'active'
+        ? '<button class="btn btn-warning btn-sm" onclick="serviceAction(\'' + s.name + '\',\'restart\')">重启</button>'
+        : '<button class="btn btn-success btn-sm" onclick="serviceAction(\'' + s.name + '\',\'start\')">启动</button>') + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  if (services.length > 100) html += '<div class="hint" style="color:#7f8c8d;font-size:12px;padding:8px">仅显示前 100 个, 共 ' + services.length + ' 个(用搜索过滤)</div>';
+  document.getElementById('sysServicesTable').innerHTML = html;
+}
+
+function viewServiceDetail(name) {
+  api('/api/system/services/' + name).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    let html = '<h3>' + d.name + '</h3>' +
+      '<p><b>状态:</b> <span class="badge ' + (d.status === 'active' ? 'ok' : 'fail') + '">' + d.status + '</span> ' +
+      '<b>开机自启:</b> ' + (d.enabled || '-') + ' <b>PID:</b> ' + (d.pid || '-') + ' <b>内存:</b> ' + (d.memory_mb || 0) + ' MB</p>' +
+      '<p><b>描述:</b> ' + (d.description || '-') + '</p>' +
+      '<p><b>启动时间:</b> ' + (d.started_at || '-') + '</p>' +
+      '<h4>最近日志(最近10行):</h4><pre class="log-view">' + (d.logs || []).join('\n') + '</pre>';
+    showModal('服务详情: ' + d.name, html);
+  });
+}
+
+function serviceAction(name, action) {
+  const actionNames = {start: '启动', stop: '停止', restart: '重启', reload: '重载', enable: '启用自启', disable: '禁用自启'};
+  if (!confirm('确定' + (actionNames[action] || action) + '服务 ' + name + ' 吗?')) return;
+  api('/api/system/services/action', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name: name, action: action})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    loadSysServices();
+  });
+}
+
+// 网络状况(接口/IP/路由/连接)
+function loadSysNetwork() {
+  Promise.all([
+    api('/api/system/network'),
+    api('/api/system/network/connections'),
+  ]).then(([net, conn]) => {
+    let html = '<h4>网络接口(' + (net.interfaces || []).length + ' 个)</h4><table><thead><tr><th>接口</th><th>状态</th><th>MAC</th><th>IP 地址</th></tr></thead><tbody>';
+    (net.interfaces || []).forEach(iface => {
+      const stateBadge = iface.state === 'UP' ? '<span class="badge ok">UP</span>' : '<span class="badge medium">DOWN</span>';
+      html += '<tr><td><code>' + iface.name + '</code></td><td>' + stateBadge + '</td><td style="font-size:12px">' + (iface.mac || '-') + '</td><td style="font-size:12px">' + (iface.ips || []).join(', ') + '</td></tr>';
+    });
+    html += '</tbody></table>';
+    if ((net.dns || []).length > 0) {
+      html += '<h4 style="margin-top:16px">DNS 服务器</h4><p><code>' + net.dns.join('</code>, <code>') + '</code></p>';
+    }
+    if ((net.routes || []).length > 0) {
+      html += '<h4 style="margin-top:16px">路由表(前10条)</h4><pre class="log-view">' + net.routes.slice(0, 10).join('\n') + '</pre>';
+    }
+    if ((conn.listening || []).length > 0) {
+      html += '<h4 style="margin-top:16px">监听端口(' + conn.listening.length + ' 个)</h4><table><thead><tr><th>协议</th><th>地址</th><th>进程</th></tr></thead><tbody>';
+      conn.listening.slice(0, 20).forEach(l => {
+        html += '<tr><td>' + l.proto + '</td><td><code>' + l.local + '</code></td><td style="font-size:12px">' + (l.process || '-') + '</td></tr>';
+      });
+      html += '</tbody></table>';
+    }
+    html += '<p style="margin-top:12px;color:#7f8c8d;font-size:13px">活动连接(ESTABLISHED): ' + (conn.established_count || 0) + ' 个</p>';
+    document.getElementById('sysNetworkInfo').innerHTML = html;
+  }).catch(() => {
+    document.getElementById('sysNetworkInfo').innerHTML = '<div class="error">加载网络信息失败</div>';
+  });
+}
+
+// 软件包列表(搜索过滤)
+function loadSysPackages() {
+  api('/api/system/packages?limit=500').then(d => {
+    if (d.error) { document.getElementById('sysPackagesTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    sysPackagesData = d.packages || [];
+    renderSysPackages(sysPackagesData, d.package_manager);
+  });
+}
+
+let _pkgSearchTimer = null;
+function onPkgSearchChange() {
+  clearTimeout(_pkgSearchTimer);
+  _pkgSearchTimer = setTimeout(() => {
+    const q = document.getElementById('pkgSearch').value.toLowerCase();
+    const filtered = sysPackagesData.filter(p => p.name.toLowerCase().includes(q));
+    renderSysPackages(filtered);
+  }, 300);
+}
+
+function renderSysPackages(packages, pm) {
+  document.getElementById('pkgCount').textContent = '共 ' + packages.length + ' 个包' + (pm ? ' (' + pm + ')' : '');
+  let html = '<table><thead><tr><th>包名</th><th>版本</th><th>架构</th><th>操作</th></tr></thead><tbody>';
+  if (packages.length === 0) html += '<tr><td colspan="4" style="text-align:center;color:#95a5a6;padding:2em">无匹配包</td></tr>';
+  packages.slice(0, 100).forEach(p => {
+    html += '<tr><td><code>' + p.name + '</code></td><td style="font-size:12px">' + (p.version || '-') + '</td>' +
+      '<td style="font-size:12px">' + (p.arch || '-') + '</td>' +
+      '<td><button class="btn btn-primary btn-sm" onclick="viewPackageDetail(\'' + p.name + '\')">详情</button></td></tr>';
+  });
+  html += '</tbody></table>';
+  if (packages.length > 100) html += '<div class="hint" style="color:#7f8c8d;font-size:12px;padding:8px">仅显示前 100 个, 共 ' + packages.length + ' 个(用搜索过滤)</div>';
+  document.getElementById('sysPackagesTable').innerHTML = html;
+}
+
+function viewPackageDetail(name) {
+  api('/api/system/packages/' + name).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    let html = '<h3>' + d.name + '</h3>' +
+      '<p><b>版本:</b> ' + (d.version || '-') + (d.release ? '-' + d.release : '') + '</p>' +
+      '<p><b>安装时间:</b> ' + (d.install_date || '-') + ' <b>大小:</b> ' + (d.size_mb || 0) + ' MB <b>文件数:</b> ' + (d.files_count || '-') + '</p>' +
+      '<p><b>描述:</b> ' + (d.description || '-') + '</p>';
+    showModal('软件包详情: ' + d.name, html);
+  });
+}
+
+// 系统日志查看(源/行数/服务过滤)
+function loadSysLogs() {
+  const source = document.getElementById('logSource').value;
+  const lines = document.getElementById('logLines').value;
+  const unit = document.getElementById('logUnit').value.trim();
+  let url = '/api/system/logs?source=' + source + '&lines=' + lines;
+  if (unit) url += '&unit=' + encodeURIComponent(unit);
+  document.getElementById('sysLogsView').innerHTML = '<div class="loading">加载中...</div>';
+  api(url).then(d => {
+    if (d.error) { document.getElementById('sysLogsView').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    document.getElementById('sysLogsView').textContent = (d.logs || []).join('\n') || '(无日志)';
+  });
+}
+
+// 模拟终端执行(受限命令)
+function execTerm() {
+  const cmd = document.getElementById('termCmd').value.trim();
+  const cwd = document.getElementById('termCwd').value.trim() || '/root';
+  if (!cmd) { showToast('请输入命令', 'error'); return; }
+  const out = document.getElementById('termOutput');
+  out.innerHTML += '<div class="term-line term-cmd">[' + cwd + ']# ' + cmd + '</div>';
+  api('/api/system/terminal', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({cmd: cmd, cwd: cwd})}).then(d => {
+    const cls = d.success ? 'term-ok' : 'term-err';
+    out.innerHTML += '<div class="term-line ' + cls + '">' + (d.output || '(无输出)').replace(/</g, '&lt;').replace(/\n/g, '<br>') + '</div>';
+    out.scrollTop = out.scrollHeight;
+    document.getElementById('termCmd').value = '';
+    document.getElementById('termCmd').focus();
+  });
+}
+
+// 网络配置(主机名/DNS/hosts)
+function loadSysNetConfig() {
+  api('/api/system/network/config').then(d => {
+    if (d.error) { document.getElementById('sysNetConfig').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    let html = '<p><b>当前主机名:</b> <code>' + (d.hostname || '-') + '</code></p>';
+    if ((d.dns || []).length > 0) {
+      html += '<p><b>DNS 服务器:</b> <code>' + d.dns.join('</code>, <code>') + '</code></p>';
+    }
+    if ((d.resolv_conf || []).length > 0) {
+      html += '<h4 style="margin-top:12px">/etc/resolv.conf</h4><pre class="log-view">' + d.resolv_conf.join('\n') + '</pre>';
+    }
+    if ((d.hosts || []).length > 0) {
+      html += '<h4 style="margin-top:12px">/etc/hosts(前20行)</h4><pre class="log-view">' + d.hosts.slice(0, 20).join('\n') + '</pre>';
+    }
+    document.getElementById('sysNetConfig').innerHTML = html;
+    document.getElementById('newHostname').value = d.hostname || '';
+  });
+}
+
+function setHostname() {
+  const hostname = document.getElementById('newHostname').value.trim();
+  if (!hostname) { showToast('请输入新主机名', 'error'); return; }
+  if (!confirm('确定将主机名设置为 ' + hostname + ' 吗?(高危操作, 记录审计日志)')) return;
+  api('/api/system/network/hostname', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({hostname: hostname})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) loadSysNetConfig();
+  });
+}
+
 // ============ 策略配置(tab-policy) ============
 let policyData = null;
 
@@ -1306,6 +1646,14 @@ document.querySelectorAll('.tab').forEach(tab => {
     if (tab.dataset.tab === 'sandbox') loadSandboxes();
     if (tab.dataset.tab === 'groups') loadGroups();
     if (tab.dataset.tab === 'policy') loadPolicy();
+    if (tab.dataset.tab === 'sysadmin') {
+      loadSysInfo();
+      loadSysServices();
+      loadSysNetwork();
+      loadSysPackages();
+      loadSysLogs();
+      loadSysNetConfig();
+    }
   });
 });
 
