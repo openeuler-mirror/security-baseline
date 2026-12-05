@@ -618,12 +618,17 @@ class RSYSLOG(BaseFix):  # 设置远程log的存放
         self.suggestion = "配置远程日志服务器, 防止本地日志被攻击者删除掩盖痕迹"
 
     def run(self):
+        # 备份供 recovery 恢复原始远程日志配置(初始已有转发行时,
+        # 删行式回滚会把初始行也删掉导致不一致)
+        backup_file(Initial_dir, self.path)
         remove_line("@192.168.0.1", self.path)
         append_line("*.*    @192.168.0.1", self.path)
         run_shell("systemctl restart rsyslog")
 
     def recovery(self, backup_path=Initial_dir):
-        remove_line("@192.168.0.1", self.path)
+        # 从备份恢复原始 rsyslog.conf(初始有转发行恢复该行,
+        # 初始无则回到无行状态, 比 remove_line 更精确)
+        reset_file(backup_path, self.path)
         run_shell("systemctl restart rsyslog")
 
     def check(self):
@@ -660,7 +665,15 @@ class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
     def run(self):
         UserName = self.config.UserName
         UserPass = self.config.UserPass
+        # 记录初始状态(账户是否已存在) + 备份 sudoers,
+        # recovery 精确还原(初始已有账户被 userdel 后回滚不一致)
+        import json
+        state_file = os.path.join(Initial_dir, "add_secure_state.json")
+        os.makedirs(Initial_dir, exist_ok=True)
+        backup_file(Initial_dir, self.path)
         SecureNum = int(run_shell("id " + UserName + " 2>/dev/null|wc -l", False)[0])
+        with open(state_file, "w", encoding="utf-8") as f:
+            json.dump({"user_existed": SecureNum == 1, "username": UserName}, f)
         if SecureNum != 1:
             run_shell("useradd " + UserName)
         # 无论账户是否新建, 都统一重置密码确保符合基线预期
@@ -724,10 +737,17 @@ class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
 
     def recovery(self, backup_path=Initial_dir):
         UserName = self.config.UserName
-        command = "userdel -f " + UserName + " 2>/dev/null"
-        run_shell(command, False)
-        SD_Z = UserName + "    ALL=(ALL)    NOPASSWD: ALL"
-        remove_line(SD_Z, self.path)
+        # 1. sudoers 从备份恢复(SD_Z 行回到初始状态)
+        reset_file(backup_path, self.path)
+        # 2. 账户: 初始不存在才 userdel, 初始已存在保留(不破坏已有账户)
+        import json
+        state_file = os.path.join(backup_path, "add_secure_state.json")
+        if os.path.exists(state_file):
+            with open(state_file, encoding="utf-8") as f:
+                state = json.load(f)
+            if not state.get("user_existed", True):
+                run_shell("userdel -f " + UserName + " 2>/dev/null", False)
+            run_shell("rm -f " + state_file, False)
         if os.path.exists("/home/" + UserName):
             command = "rm -rf " + "/home/" + UserName
             run_shell(command, False)
