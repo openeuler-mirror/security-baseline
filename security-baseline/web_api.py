@@ -1131,6 +1131,73 @@ def api_baseline_report(request):
         return _error("生成基线报告失败: %s" % e, 500)
 
 
+@route("GET", "/api/policy")
+def api_policy_list(request):
+    """策略配置列表(与 CLI --mode policy --policy-action list 配套)。
+
+    返回 {policy: {section: {key: value}}, defaults: {...}, changed: [keys]}:
+    policy 当前值, defaults 默认值, changed 已修改的点路径列表。
+    """
+    try:
+        import policy_config as pc
+        policy = pc.load_policy()
+        changed = []
+        for section, kv in policy.items():
+            if not isinstance(kv, dict):
+                continue
+            for k, v in kv.items():
+                dv = pc.DEFAULT_POLICY.get(section, {}).get(k, None)
+                if v != dv:
+                    changed.append("%s.%s" % (section, k))
+        return _json({
+            "policy": policy,
+            "defaults": pc.DEFAULT_POLICY,
+            "changed": changed,
+            "policy_file": pc.POLICY_FILE,
+        })
+    except Exception as e:
+        return _error("获取策略配置失败: %s" % e, 500)
+
+
+@route("POST", "/api/policy")
+def api_policy_set(request):
+    """设置策略值(与 CLI --mode policy --policy-action set 配套)。
+
+    请求体 {"key": "password.min_length", "value": 12}:
+    key 点路径, value 任意 JSON 值(数字/布尔/字符串)。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    key = body.get("key")
+    if not key or "." not in str(key):
+        return _error("缺少必填参数 key(点路径, 如 password.min_length)")
+    if "value" not in body:
+        return _error("缺少必填参数 value")
+    try:
+        import policy_config as pc
+        ok, msg = pc.set_policy(key, body["value"])
+        if ok:
+            return _json({"success": True, "key": key, "value": body["value"], "message": msg})
+        return _error(msg, 500)
+    except Exception as e:
+        return _error("设置策略失败: %s" % e, 500)
+
+
+@route("POST", "/api/policy/reset")
+def api_policy_reset(request):
+    """重置策略为默认(与 CLI --mode policy --policy-action reset 配套)。"""
+    try:
+        import policy_config as pc
+        ok, msg = pc.reset_policy()
+        if ok:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 500)
+    except Exception as e:
+        return _error("重置策略失败: %s" % e, 500)
+
+
 @route("GET", "/api/env")
 def api_env(request):
     """系统环境采集(与 CLI --mode env-check 配套)。
