@@ -1,0 +1,670 @@
+"""
+(c) 2024 - Copyright CTyunOS Inc
+
+Authors:
+  wukaishun <wuksh@chinatelecom.cn>
+
+"""
+
+# 系统管理核心模块: 系统信息(内存/CPU/负载/磁盘/uptime) + 服务管理
+# (list/start/stop/restart/status) + 网络信息(接口/IP/路由/连接) +
+# 软件包(list/query) + 日志查看(journalctl/文件) + 网络配置读写 +
+# 模拟终端(受限命令执行)。
+#
+# 设计要点:
+#   - 所有系统命令通过 run_shell/subprocess 执行, 输出结构化返回;
+#   - 服务操作(start/stop/restart)与网络配置修改是高危操作, 记录审计日志;
+#   - 模拟终端限制危险命令(rm -rf / mkfs / dd / shutdown / reboot 等),
+#     仅允许只读与受控的系统管理命令, 防误操作系统故障;
+#   - 所有函数容错返回(命令失败不抛异常, 返回错误信息字段)。
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+
+from do_shell import run_shell
+
+
+def _run(cmd, timeout=15):
+    """执行系统命令返回 (returncode, stdout_lines)。
+
+    容错: 命令不存在/超时/执行失败都返回 (-1, [错误信息]), 不抛异常。
+    timeout 秒防命令卡死(如 journalctl 大日志)。
+    """
+    try:
+        proc = subprocess.run(
+            cmd, shell=True, capture_output=True, text=True, timeout=timeout)
+        out = proc.stdout.splitlines() if proc.stdout else []
+        if proc.returncode != 0 and proc.stderr:
+            out.extend(proc.stderr.splitlines())
+        return proc.returncode, out
+    except subprocess.TimeoutExpired:
+        return -1, ["命令执行超时(%ds): %s" % (timeout, cmd)]
+    except (OSError, ValueError) as e:
+        return -1, ["命令执行失败: %s" % e]
+
+
+# ---------------- 系统信息 ----------------
+
+def get_system_info():
+    """获取系统综合信息(内存/CPU/负载/磁盘/uptime/主机名/内核/发行版)。
+
+    返回 dict: 各字段结构化信息, 便于前端系统状态卡片展示。
+    """
+    info = {
+        "hostname": "",
+        "kernel": "",
+        "os": "",
+        "uptime": "",
+        "cpu": {},
+        "memory": {},
+        "disk": [],
+        "load": "",
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    # 主机名
+    try:
+        import socket
+        info["hostname"] = socket.gethostname()
+    except Exception:
+        pass
+    # 内核
+    rc, out = _run("uname -r")
+    if out:
+        info["kernel"] = out[0].strip()
+    # 发行版
+    rc, out = _run("cat /etc/os-release 2>/dev/null | grep '^PRETTY_NAME=' | cut -d'\"' -f2")
+    if out:
+        info["os"] = out[0].strip()
+    # uptime(运行时长)
+    rc, out = _run("uptime -p 2>/dev/null || uptime")
+    if out:
+        info["uptime"] = out[0].strip()
+    # 负载
+    rc, out = _run("cat /proc/loadavg 2>/dev/null")
+    if out:
+        info["load"] = out[0].strip()
+    # CPU 信息(型号/核数/使用率)
+    info["cpu"] = _get_cpu_info()
+    # 内存信息(总/已用/可用/使用率)
+    info["memory"] = _get_memory_info()
+    # 磁盘信息(挂载点/总/已用/可用/使用率)
+    info["disk"] = _get_disk_info()
+    return info
+
+
+def _get_cpu_info():
+    """获取 CPU 信息(型号/核数/使用率)。"""
+    cpu = {"model": "", "cores": 0, "usage_percent": 0.0}
+    # 型号与核数
+    rc, out = _run("grep 'model name' /proc/cpuinfo 2>/dev/null | head -1 | cut -d: -f2")
+    if out:
+        cpu["model"] = out[0].strip()
+    rc, out = _run("nproc 2>/dev/null || grep -c processor /proc/cpuinfo")
+    if out and out[0].strip().isdigit():
+        cpu["cores"] = int(out[0].strip())
+    # 使用率(读 /proc/stat 两次采样差值计算, 100ms 间隔)
+    try:
+        stat1 = _read_proc_stat()
+        time.sleep(0.1)
+        stat2 = _read_proc_stat()
+        if stat1 and stat2:
+            total_delta = sum(stat2) - sum(stat1)
+            idle_delta = stat2[3] - stat1[3]  # idle 字段(第4个)
+            if total_delta > 0:
+                cpu["usage_percent"] = round(100.0 * (1 - idle_delta / total_delta), 1)
+    except Exception:
+        pass
+    return cpu
+
+
+def _read_proc_stat():
+    """读取 /proc/stat 第一行 CPU 各状态时间片(user/nice/system/idle/...)。"""
+    try:
+        with open("/proc/stat", encoding="utf-8") as f:
+            line = f.readline()
+        parts = line.split()
+        if parts and parts[0] == "cpu":
+            return [int(x) for x in parts[1:]]
+    except (IOError, OSError, ValueError):
+        pass
+    return None
+
+
+def _get_memory_info():
+    """获取内存信息(总/已用/可用/使用率, MB)。"""
+    mem = {"total_mb": 0, "used_mb": 0, "available_mb": 0, "usage_percent": 0.0}
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            info = {}
+            for line in f:
+                if ":" in line:
+                    key, val = line.split(":", 1)
+                    info[key.strip()] = int(val.strip().split()[0])  # kB
+        total = info.get("MemTotal", 0) // 1024
+        available = info.get("MemAvailable", info.get("MemFree", 0)) // 1024
+        used = total - available
+        mem["total_mb"] = total
+        mem["available_mb"] = available
+        mem["used_mb"] = used
+        if total > 0:
+            mem["usage_percent"] = round(100.0 * used / total, 1)
+    except (IOError, OSError, ValueError):
+        pass
+    return mem
+
+
+def _get_disk_info():
+    """获取磁盘信息(挂载点/总/已用/可用/使用率)。"""
+    disks = []
+    try:
+        import shutil as _shutil
+        # 读 /proc/mounts 取真实挂载点(排除虚拟文件系统)
+        skip_fs = ("proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "cgroup",
+                   "cgroup2", "overlay", "squashfs", "ramfs", "securityfs",
+                   "debugfs", "tracefs", "pstore", "bpf", "configfs", "fusectl",
+                   "hugetlbfs", "mqueue", "selinuxfs", "autofs", "binfmt_misc")
+        seen = set()
+        with open("/proc/mounts", encoding="utf-8") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) < 3:
+                    continue
+                mount_point, fs_type = parts[1], parts[2]
+                if fs_type in skip_fs or mount_point in seen:
+                    continue
+                seen.add(mount_point)
+                try:
+                    usage = _shutil.disk_usage(mount_point)
+                    total_mb = usage.total // (1024 * 1024)
+                    used_mb = usage.used // (1024 * 1024)
+                    free_mb = usage.free // (1024 * 1024)
+                    disks.append({
+                        "mount": mount_point,
+                        "fs_type": fs_type,
+                        "total_mb": total_mb,
+                        "used_mb": used_mb,
+                        "free_mb": free_mb,
+                        "usage_percent": round(100.0 * used_mb / total_mb, 1) if total_mb > 0 else 0.0,
+                    })
+                except (OSError, PermissionError):
+                    continue
+    except (IOError, OSError):
+        pass
+    # 根分区排最前
+    disks.sort(key=lambda d: (d["mount"] != "/", d["mount"]))
+    return disks
+
+
+# ---------------- 服务管理 ----------------
+
+def list_services(unit_type="service", limit=200):
+    """列出系统服务(systemd unit 及状态)。
+
+    返回 [{name, status, enabled, description}], status 为
+    active/inactive/failed/activating/deactivating; enabled 为 enabled/disabled/static。
+    """
+    services = []
+    rc, out = _run(
+        "systemctl list-units --type=%s --all --no-pager --no-legend 2>/dev/null | head -%d"
+        % (unit_type, limit), timeout=20)
+    for line in out:
+        parts = line.split(None, 4)
+        if len(parts) >= 4:
+            name = parts[0]
+            if not name.endswith(".service"):
+                continue
+            services.append({
+                "name": name,
+                "load": parts[1] if len(parts) > 1 else "",
+                "status": parts[2] if len(parts) > 2 else "",
+                "sub": parts[3] if len(parts) > 3 else "",
+                "description": parts[4] if len(parts) > 4 else "",
+            })
+    # 补充 enabled 状态(批量查询, 性能考虑只查前 50 个)
+    for svc in services[:50]:
+        rc, out = _run("systemctl is-enabled %s 2>/dev/null" % svc["name"], timeout=5)
+        svc["enabled"] = out[0].strip() if out and rc == 0 else "unknown"
+    return services
+
+
+def get_service_status(name):
+    """获取单个服务详细状态(systemctl status)。
+
+    返回 {name, status, enabled, pid, memory, uptime, description, logs}。
+    """
+    if not name or not name.replace(".service", "").replace("-", "").replace("_", "").replace(".", "").isalnum():
+        return {"error": "非法服务名"}
+    if not name.endswith(".service"):
+        name = name + ".service"
+    result = {"name": name}
+    # is-active
+    rc, out = _run("systemctl is-active %s 2>/dev/null" % name)
+    result["status"] = out[0].strip() if out else "unknown"
+    # is-enabled
+    rc, out = _run("systemctl is-enabled %s 2>/dev/null" % name)
+    result["enabled"] = out[0].strip() if out and rc == 0 else "unknown"
+    # 详细信息(PID/内存/启动时间)
+    rc, out = _run(
+        "systemctl show %s --property=MainPID,MemoryCurrent,ActiveEnterTimestamp,Description 2>/dev/null"
+        % name, timeout=10)
+    for line in out:
+        if "=" in line:
+            key, val = line.split("=", 1)
+            if key == "MainPID":
+                result["pid"] = val.strip()
+            elif key == "MemoryCurrent":
+                try:
+                    mem_bytes = int(val.strip())
+                    result["memory_mb"] = round(mem_bytes / (1024 * 1024), 1) if mem_bytes > 0 else 0
+                except ValueError:
+                    result["memory_mb"] = 0
+            elif key == "ActiveEnterTimestamp":
+                result["started_at"] = val.strip()
+            elif key == "Description":
+                result["description"] = val.strip()
+    # 最近日志(最近 10 行)
+    rc, out = _run("journalctl -u %s -n 10 --no-pager 2>/dev/null" % name, timeout=15)
+    result["logs"] = out
+    return result
+
+
+def service_action(name, action):
+    """服务操作(start/stop/restart/reload/enable/disable)。
+
+    高危操作: 记录审计日志(谁/何时/对哪个服务/什么操作/结果)。
+    返回 (success, message)。
+    """
+    valid_actions = ("start", "stop", "restart", "reload", "enable", "disable")
+    if action not in valid_actions:
+        return False, "非法操作: %s(可选 %s)" % (action, "/".join(valid_actions))
+    if not name or not name.replace(".service", "").replace("-", "").replace("_", "").replace(".", "").isalnum():
+        return False, "非法服务名"
+    if not name.endswith(".service"):
+        name = name + ".service"
+    # 危险服务保护: sshd/dbus/systemd-logind 不允许 stop/restart(防锁死管理通道)
+    protected = ("sshd.service", "dbus.service", "systemd-logind.service",
+                 "systemd-journald.service", "systemd-udevd.service")
+    if action in ("stop", "restart") and name in protected:
+        return False, "禁止 %s 关键服务 %s(可能导致管理通道断开或系统异常)" % (action, name)
+    # 记录审计日志(高危操作)
+    try:
+        import audit_log
+        audit_log.record("service_%s" % action, 0, "pending", detail="服务: %s" % name)
+    except Exception:
+        pass
+    rc, out = _run("systemctl %s %s 2>&1" % (action, name), timeout=30)
+    success = rc == 0
+    msg = "%s %s: %s" % (action, name, "成功" if success else "失败")
+    if out:
+        msg += " (%s)" % "; ".join(out[:2])
+    # 审计结果
+    try:
+        import audit_log
+        audit_log.record("service_%s" % action, 0,
+                         "success" if success else "failed",
+                         detail="服务: %s, 结果: %s" % (name, msg))
+    except Exception:
+        pass
+    return success, msg
+
+
+# ---------------- 网络信息 ----------------
+
+def get_network_info():
+    """获取网络信息(接口/IP 地址/路由/统计)。
+
+    返回 {interfaces: [{name, state, mac, ips}], routes: [...], dns: [...]}。
+    """
+    result = {"interfaces": [], "routes": [], "dns": []}
+    # 接口信息(ip -j addr 或 ip addr 解析)
+    rc, out = _run("ip -o addr show 2>/dev/null", timeout=10)
+    ifaces = {}
+    for line in out:
+        parts = line.split()
+        if len(parts) >= 4:
+            idx, name = parts[0].rstrip(":"), parts[1]
+            if name not in ifaces:
+                ifaces[name] = {"name": name, "state": "", "mac": "", "ips": []}
+            if parts[2] == "inet" or parts[2] == "inet6":
+                ifaces[name]["ips"].append(parts[3])
+    # 接口状态与 MAC(ip -o link)
+    rc, out = _run("ip -o link show 2>/dev/null", timeout=10)
+    for line in out:
+        parts = line.split()
+        if len(parts) >= 2:
+            name = parts[1].rstrip(":")
+            if name in ifaces:
+                ifaces[name]["state"] = "UP" if "UP" in line or "LOWER_UP" in line else "DOWN"
+                if "link/ether" in line:
+                    try:
+                        mac_idx = parts.index("link/ether") + 1
+                        ifaces[name]["mac"] = parts[mac_idx]
+                    except (ValueError, IndexError):
+                        pass
+    result["interfaces"] = sorted(ifaces.values(), key=lambda x: x["name"])
+    # 路由表
+    rc, out = _run("ip route show 2>/dev/null", timeout=10)
+    result["routes"] = out
+    # DNS
+    rc, out = _run("cat /etc/resolv.conf 2>/dev/null | grep '^nameserver' | awk '{print $2}'")
+    result["dns"] = [l.strip() for l in out if l.strip()]
+    return result
+
+
+def get_network_connections(limit=100):
+    """获取网络连接统计(监听端口/ESTABLISHED 连接)。
+
+    返回 {listening: [{proto, local, state}], established_count, established: [...]}。
+    """
+    result = {"listening": [], "established": [], "established_count": 0}
+    # 监听端口(ss -tlnp 或 netstat)
+    rc, out = _run("ss -tlnp 2>/dev/null | head -%d" % limit, timeout=15)
+    if not out:
+        rc, out = _run("netstat -tlnp 2>/dev/null | head -%d" % limit, timeout=15)
+    for line in out:
+        if line.startswith(("tcp", "udp", "LISTEN")):
+            parts = line.split()
+            if len(parts) >= 4:
+                result["listening"].append({
+                    "proto": parts[0],
+                    "local": parts[3] if len(parts) > 3 else parts[1],
+                    "state": parts[1] if parts[0] in ("tcp", "udp") else "LISTEN",
+                    "process": parts[-1] if "/" in parts[-1] else "",
+                })
+    # ESTABLISHED 连接数与明细
+    rc, out = _run("ss -tn state established 2>/dev/null | head -%d" % limit, timeout=15)
+    established = [l for l in out if l.strip() and not l.startswith(("State", "Netid"))]
+    result["established"] = established[:50]  # 明细限 50 条
+    result["established_count"] = len(established)
+    return result
+
+
+# ---------------- 软件包 ----------------
+
+def list_packages(name_filter=None, limit=200):
+    """列出已安装软件包(rpm -qa 或 dpkg -l)。
+
+    返回 [{name, version, arch}], name_filter 过滤(子串匹配)。
+    """
+    packages = []
+    # 优先 rpm(CTyunOS/CentOS/RHEL), 其次 dpkg(Debian/Ubuntu)
+    if shutil.which("rpm"):
+        rc, out = _run("rpm -qa --queryformat '%{NAME}|%{VERSION}-%{RELEASE}|%{ARCH}\n' 2>/dev/null | sort | head -%d" % limit, timeout=30)
+        for line in out:
+            parts = line.split("|")
+            if len(parts) >= 2:
+                packages.append({
+                    "name": parts[0],
+                    "version": parts[1],
+                    "arch": parts[2] if len(parts) > 2 else "",
+                })
+    elif shutil.which("dpkg"):
+        rc, out = _run("dpkg -l 2>/dev/null | grep '^ii' | awk '{print $2\"|\"$3\"|\"$4}' | head -%d" % limit, timeout=30)
+        for line in out:
+            parts = line.split("|")
+            if len(parts) >= 2:
+                packages.append({
+                    "name": parts[0],
+                    "version": parts[1],
+                    "arch": parts[2] if len(parts) > 2 else "",
+                })
+    else:
+        return [{"error": "不支持的包管理器(仅支持 rpm/dpkg)"}]
+    # 名称过滤
+    if name_filter:
+        nf = name_filter.lower()
+        packages = [p for p in packages if nf in p["name"].lower()]
+    return packages
+
+
+def query_package(name):
+    """查询软件包详情(rpm -qi 或 dpkg -s)。
+
+    返回 {name, version, description, install_date, size, files_count}。
+    """
+    if not name or not name.replace("-", "").replace("_", "").replace(".", "").replace("+", "").isalnum():
+        return {"error": "非法包名"}
+    result = {"name": name}
+    if shutil.which("rpm"):
+        rc, out = _run("rpm -qi %s 2>/dev/null" % name, timeout=15)
+        for line in out:
+            if ":" in line:
+                key, val = line.split(":", 1)
+                key = key.strip()
+                if key == "Version":
+                    result["version"] = val.strip()
+                elif key == "Release":
+                    result["release"] = val.strip()
+                elif key == "Install Date":
+                    result["install_date"] = val.strip()
+                elif key == "Size":
+                    try:
+                        result["size_mb"] = round(int(val.strip()) / (1024 * 1024), 1)
+                    except ValueError:
+                        pass
+                elif key == "Summary":
+                    result["description"] = val.strip()
+        # 文件数
+        rc, out = _run("rpm -ql %s 2>/dev/null | wc -l" % name, timeout=15)
+        if out and out[0].strip().isdigit():
+            result["files_count"] = int(out[0].strip())
+    elif shutil.which("dpkg"):
+        rc, out = _run("dpkg -s %s 2>/dev/null" % name, timeout=15)
+        for line in out:
+            if ":" in line:
+                key, val = line.split(":", 1)
+                key = key.strip()
+                if key == "Version":
+                    result["version"] = val.strip()
+                elif key == "Installed-Size":
+                    try:
+                        result["size_mb"] = round(int(val.strip()) / 1024, 1)
+                    except ValueError:
+                        pass
+                elif key == "Description":
+                    result["description"] = val.strip()
+    else:
+        return {"error": "不支持的包管理器"}
+    return result
+
+
+# ---------------- 日志查看 ----------------
+
+def get_system_logs(source="journal", lines=100, unit=None, priority=None):
+    """获取系统日志(journalctl 或日志文件)。
+
+    参数:
+      source    journal(systemd journal) / file(/var/log/messages) / dmesg
+      lines     返回行数(默认 100, 上限 1000 防响应过大)
+      unit      按服务过滤(journalctl -u)
+      priority  按优先级过滤(err/warning/notice/info/debug, journalctl -p)
+    返回 {source, lines, logs: [...]}。
+    """
+    lines = min(int(lines or 100), 1000)
+    logs = []
+    if source == "journal":
+        cmd = "journalctl --no-pager -n %d" % lines
+        if unit:
+            # 服务名白名单校验(防命令注入)
+            safe_unit = re.sub(r"[^a-zA-Z0-9_.@-]", "", unit)
+            if safe_unit:
+                cmd += " -u %s" % safe_unit
+        if priority in ("emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"):
+            cmd += " -p %s" % priority
+        cmd += " 2>/dev/null"
+        rc, logs = _run(cmd, timeout=20)
+    elif source == "dmesg":
+        rc, logs = _run("dmesg 2>/dev/null | tail -%d" % lines, timeout=15)
+    elif source == "file":
+        for path in ("/var/log/messages", "/var/log/syslog"):
+            if os.path.exists(path):
+                rc, logs = _run("tail -%d %s 2>/dev/null" % (lines, path), timeout=15)
+                break
+        else:
+            logs = ["(无 /var/log/messages 或 /var/log/syslog 文件)"]
+    else:
+        return {"error": "非法日志源: %s(可选 journal/file/dmesg)" % source}
+    return {"source": source, "lines": len(logs), "logs": logs}
+
+
+# ---------------- 模拟终端(受限命令执行) ----------------
+
+# 危险命令黑名单(防误操作系统故障/数据丢失)
+_DANGEROUS_CMD_PATTERNS = (
+    r"\brm\s+-[rf]", r"\bmkfs\b", r"\bdd\s+.*of=/dev/", r"\bshutdown\b",
+    r"\breboot\b", r"\bhalt\b", r"\bpoweroff\b", r"\binit\s+[06]\b",
+    r"\bkill\s+-9\s+-1\b", r"\bkillall\s+-9\b", r"\bformat\b",
+    r">\s*/dev/sd[a-z]", r"\bmount\s+/dev/", r"\bumount\s+/\s*$",
+    r"\bchmod\s+-R\s+777\s+/\s*$", r"\bchown\s+-R\s+.*\s+/\s*$",
+)
+
+# 只读命令白名单(安全的系统信息查看命令前缀)
+_SAFE_READONLY_PREFIXES = (
+    "cat ", "less ", "more ", "head ", "tail ", "grep ", "find ",
+    "ls", "ll", "pwd", "cd ", "echo ", "df", "du ", "free", "top -b",
+    "ps ", "netstat", "ss ", "ip ", "ifconfig", "route", "ping ",
+    "uptime", "uname", "hostname", "date", "whoami", "id", "w", "who",
+    "systemctl status", "systemctl list-units", "systemctl is-active",
+    "systemctl is-enabled", "journalctl", "dmesg", "rpm -q", "dpkg -l",
+    "env", "printenv", "history", "alias", "type ", "which ", "whereis ",
+    "stat ", "file ", "wc ", "sort", "uniq", "awk", "sed -n", "cut",
+    "tr ", "xargs echo", "basename", "dirname", "realpath", "readlink",
+    "mount | ", "lsblk", "lscpu", "lsmem", "lspci", "lsusb", "lsmod",
+    "fdisk -l", "blkid", "parted -l", "vgdisplay", "lvdisplay", "pvdisplay",
+)
+
+
+def is_safe_command(cmd):
+    """判断命令是否安全(模拟终端白名单/黑名单校验)。
+
+    返回 (safe, reason): safe=True 允许执行, False 拒绝并说明原因。
+    规则: 先黑名单(危险命令直接拒绝), 再白名单(只读命令允许), 默认拒绝。
+    """
+    cmd = cmd.strip()
+    if not cmd:
+        return False, "空命令"
+    # 黑名单: 危险命令直接拒绝(防系统故障/数据丢失)
+    for pattern in _DANGEROUS_CMD_PATTERNS:
+        if re.search(pattern, cmd):
+            return False, "危险命令被禁止(防误操作系统故障): %s" % cmd[:50]
+    # 白名单: 只读/受控命令允许
+    cmd_lower = cmd.lower()
+    for prefix in _SAFE_READONLY_PREFIXES:
+        if cmd_lower.startswith(prefix.lower()):
+            return True, ""
+    # 单命令(无管道/重定向/分号)且是安全二进制
+    if not any(c in cmd for c in ("|", ">", "<", ";", "&", "`", "$(")):
+        first_word = cmd.split()[0] if cmd.split() else ""
+        safe_bins = ("ls", "pwd", "date", "whoami", "hostname", "uptime", "df", "free")
+        if first_word in safe_bins:
+            return True, ""
+    return False, "命令不在白名单(仅允许只读系统管理命令): %s" % cmd[:50]
+
+
+def exec_terminal(cmd, cwd="/root", timeout=15):
+    """模拟终端执行受限命令(安全校验后执行)。
+
+    返回 {cmd, cwd, returncode, output, success, error}:
+      危险命令直接拒绝(不执行); 超时/异常容错返回错误信息。
+    """
+    safe, reason = is_safe_command(cmd)
+    if not safe:
+        return {
+            "cmd": cmd, "cwd": cwd, "returncode": -1,
+            "output": reason, "success": False, "error": reason,
+        }
+    # cwd 白名单校验(防路径逃逸, 仅允许 /root /etc /var/log /tmp /home)
+    safe_cwds = ("/root", "/etc", "/var/log", "/tmp", "/home")
+    if not any(cwd.startswith(p) for p in safe_cwds):
+        cwd = "/root"
+    # cwd 可访问性兜底: 非 root 用户无权访问 /root 时回退到 /tmp,
+    # 否则 subprocess cwd=/root 直接 Permission denied(测试环境非 root 踩此坑)
+    if not os.access(cwd, os.R_OK | os.X_OK):
+        cwd = "/tmp"
+    try:
+        proc = subprocess.run(
+            cmd, shell=True, cwd=cwd, capture_output=True, text=True,
+            timeout=timeout, env={"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                                  "HOME": "/root", "LANG": "en_US.UTF-8"})
+        output = proc.stdout
+        if proc.stderr:
+            output += ("\n" if output else "") + proc.stderr
+        # 输出上限保护(防大输出撑爆响应, 取前 10000 字符)
+        if len(output) > 10000:
+            output = output[:10000] + "\n... (输出超过 10000 字符, 已截断)"
+        return {
+            "cmd": cmd, "cwd": cwd, "returncode": proc.returncode,
+            "output": output, "success": proc.returncode == 0,
+            "error": proc.stderr if proc.returncode != 0 else "",
+        }
+    except subprocess.TimeoutExpired:
+        return {
+            "cmd": cmd, "cwd": cwd, "returncode": -1,
+            "output": "命令执行超时(%ds)" % timeout, "success": False,
+            "error": "命令执行超时",
+        }
+    except (OSError, ValueError) as e:
+        return {
+            "cmd": cmd, "cwd": cwd, "returncode": -1,
+            "output": "命令执行失败: %s" % e, "success": False, "error": str(e),
+        }
+
+
+# ---------------- 网络配置读写 ----------------
+
+def get_network_config():
+    """获取当前网络配置(主机名/DNS/hosts 摘要)。
+
+    返回 {hostname, dns: [...], hosts: [...], resolv_conf: [...]}。
+    """
+    result = {"hostname": "", "dns": [], "hosts": [], "resolv_conf": []}
+    try:
+        import socket
+        result["hostname"] = socket.gethostname()
+    except Exception:
+        pass
+    # resolv.conf 完整内容(只读展示)
+    if os.path.exists("/etc/resolv.conf"):
+        try:
+            with open("/etc/resolv.conf", encoding="utf-8", errors="replace") as f:
+                result["resolv_conf"] = f.read().splitlines()
+            result["dns"] = [l.split()[1] for l in result["resolv_conf"]
+                             if l.strip().startswith("nameserver") and len(l.split()) >= 2]
+        except (IOError, OSError):
+            pass
+    # /etc/hosts 摘要(前 50 行)
+    if os.path.exists("/etc/hosts"):
+        try:
+            with open("/etc/hosts", encoding="utf-8", errors="replace") as f:
+                result["hosts"] = f.read().splitlines()[:50]
+        except (IOError, OSError):
+            pass
+    return result
+
+
+def set_hostname(new_hostname):
+    """设置主机名(hostnamectl set-hostname, 高危操作记录审计日志)。
+
+    返回 (success, message)。主机名校验(合法主机名字符)。
+    """
+    if not new_hostname or not re.match(r"^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$", new_hostname):
+        return False, "非法主机名(仅允许字母数字连字符, 首尾字母数字, ≤63 字符)"
+    # 记录审计日志(高危操作)
+    try:
+        import audit_log
+        audit_log.record("set_hostname", 0, "pending", detail="新主机名: %s" % new_hostname)
+    except Exception:
+        pass
+    rc, out = _run("hostnamectl set-hostname %s 2>&1" % new_hostname, timeout=15)
+    success = rc == 0
+    msg = "主机名已设置为 %s" % new_hostname if success else "设置失败: %s" % "; ".join(out[:2])
+    try:
+        import audit_log
+        audit_log.record("set_hostname", 0, "success" if success else "failed",
+                         detail="新主机名: %s, 结果: %s" % (new_hostname, msg))
+    except Exception:
+        pass
+    return success, msg
