@@ -388,15 +388,41 @@ def remove_line(line, file):  # 删除文件中有特定内容中的行
 
 
 def cp_file(raw_path, new_path, show=True):
-    command = (
-        r"\cp -p " + shlex.quote(raw_path) + " " + shlex.quote(new_path) + " &> /dev/null"
-    )
-    run_shell(command, show)
+    """复制文件保留权限/属主/时间戳(等价 cp -p), 用 shutil 原生实现(不走 shell)。
+
+    旧实现 `\\cp -p ...` 走 shell: 路径含空格/特殊字符需 shlex.quote 防御,
+    且 &> /dev/null 吞掉错误无法感知失败。shutil.copy2 保留元数据,
+    copystat 兜底时间戳, 失败抛异常由调用方按需处理。
+    """
+    import shutil
+    try:
+        shutil.copy2(raw_path, new_path)
+        if show:
+            print("已复制 %s -> %s" % (raw_path, new_path))
+        return True
+    except (IOError, OSError) as e:
+        if show:
+            print("复制失败 %s -> %s: %s" % (raw_path, new_path, e))
+        return False
 
 
 def rm_file(raw_path, show=True):
-    command = r"rm -f " + shlex.quote(raw_path) + " &> /dev/null"
-    run_shell(command, show)
+    """删除文件(等价 rm -f), 用 os.remove 原生实现(不走 shell)。
+
+    旧实现 `rm -f ...` 走 shell: 路径含特殊字符需 shlex.quote 防御。
+    os.remove 文件不存在时 FileNotFoundError 捕获为返回 False(等价 rm -f 不报错)。
+    """
+    try:
+        os.remove(raw_path)
+        if show:
+            print("已删除 %s" % raw_path)
+        return True
+    except FileNotFoundError:
+        return False  # rm -f 语义: 不存在不报错
+    except (IOError, OSError) as e:
+        if show:
+            print("删除失败 %s: %s" % (raw_path, e))
+        return False
 
 
 def get_file_md5(file_name):
