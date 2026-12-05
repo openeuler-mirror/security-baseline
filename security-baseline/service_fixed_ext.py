@@ -16,6 +16,7 @@ from base_function import (
     remove_line,
     cp_file,
     backup_file,
+    backup_file_once,
     reset_file,
     BaseFix,
 )
@@ -30,14 +31,9 @@ SSHD_CONF = "/etc/ssh/sshd_config"
 # 保留"真正初始状态"; 修复多个 SSH 项连续修改同一 sshd_config 时,
 # 后续备份把"已含首次修改"的内容覆盖为新 _initialbak,
 # 导致 recovery reset_file 恢复到非初始状态(408 rp_filter 同坑)
-_BACKED_UP_FILES = set()
-
-
 def _backup_sshd_once():
     """sshd_config 进程级去重备份(多 SSH 项共享同一文件时保留初始态)。"""
-    if SSHD_CONF not in _BACKED_UP_FILES:
-        backup_file(Initial_dir, SSHD_CONF)
-        _BACKED_UP_FILES.add(SSHD_CONF)
+    backup_file_once(Initial_dir, SSHD_CONF)
 
 
 def _sshd_set(key, value):

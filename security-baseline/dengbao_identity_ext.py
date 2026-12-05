@@ -17,6 +17,7 @@ from base_function import (
     append_line,
     remove_line,
     backup_file,
+    backup_file_once,
     reset_file,
     BaseFix,
 )
@@ -31,8 +32,6 @@ Initial_dir = config.Initial_dir
 # 保留"真正初始状态"; 修复单次 run() 多次 _set_kv/_sysctl_set 时,
 # 后续备份把"已含首次修改"的内容覆盖为新 _initialbak,
 # 导致 recovery reset_file 恢复到非初始状态(408 rp_filter 踩此坑)
-_BACKED_UP_FILES = set()
-
 def _create_marker_path(path):
     """初始不存在标记文件路径(记录"fix 前该文件不存在")。"""
     import hashlib
@@ -92,9 +91,7 @@ def _set_kv(path, key, value, sep=" "):
     自动备份: 首次修改前备份到 Initial_dir(幂等, 内容未变不重复滚动),
     配合 recovery 用 reset_file 恢复原始内容(修复删行式回滚不一致)。
     """
-    if path not in _BACKED_UP_FILES:
-        backup_file(Initial_dir, path)
-        _BACKED_UP_FILES.add(path)
+    backup_file_once(Initial_dir, path)
     line = "%s%s%s" % (key, sep, value)
     flags = grep_find("^" + key, path)
     if flags:

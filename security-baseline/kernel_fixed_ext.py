@@ -15,6 +15,7 @@ from base_function import (
     append_line,
     remove_line,
     backup_file,
+    backup_file_once,
     reset_file,
     BaseFix,
 )
@@ -27,9 +28,6 @@ SYSCTL_CONF = "/etc/sysctl.conf"
 
 # 进程级已备份文件集合(同一 sysctl.conf 被多个内核项连续修改,
 # 只备份第一次保留真正初始态, 408/244 同款坑预防)
-_BACKED_UP_FILES = set()
-
-
 def _sysctl_runtime_get(key):
     """读取内核运行时值(sysctl -n), 不存在返回 None。"""
     out = run_shell("sysctl -n %s 2>/dev/null" % key, False)
@@ -63,9 +61,7 @@ def _sysctl_record_initial(key):
 def _sysctl_set(key, value):
     """设置 sysctl 配置项(幂等), 记录初始运行时值 + 去重备份配置。"""
     _sysctl_record_initial(key)
-    if SYSCTL_CONF not in _BACKED_UP_FILES:
-        backup_file(Initial_dir, SYSCTL_CONF)
-        _BACKED_UP_FILES.add(SYSCTL_CONF)
+    backup_file_once(Initial_dir, SYSCTL_CONF)
     line = "%s = %s" % (key, value)
     flags = grep_find("^" + key, SYSCTL_CONF)
     if flags:
