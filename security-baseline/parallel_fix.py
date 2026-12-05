@@ -166,26 +166,37 @@ def parallel_fix(items, to_fix, max_workers=4, dangerous_ids=None,
                     pool.submit(_timed_run, items, fid, item_timeout, backup_path, force_backup): fid
                     for fid in layer
                 }
-                for future in as_completed(futures):
-                    fid = futures[future]
-                    try:
-                        elapsed, error = future.result()
-                        if error is None:
-                            result.done.append((fid, elapsed))
-                            progress.items_status[fid] = {"status": "done", "elapsed": elapsed}
+                try:
+                    for future in as_completed(futures):
+                        fid = futures[future]
+                        try:
+                            elapsed, error = future.result()
+                            if error is None:
+                                result.done.append((fid, elapsed))
+                                progress.items_status[fid] = {"status": "done", "elapsed": elapsed}
+                                if progress_callback:
+                                    progress_callback(fid, True, elapsed, None)
+                            else:
+                                result.failed.append((fid, error, elapsed))
+                                progress.items_status[fid] = {"status": "failed", "elapsed": elapsed, "error": error}
+                                if progress_callback:
+                                    progress_callback(fid, False, elapsed, error)
+                        except Exception as e:
+                            result.failed.append((fid, str(e), 0))
+                            progress.items_status[fid] = {"status": "failed", "elapsed": 0, "error": str(e)}
                             if progress_callback:
-                                progress_callback(fid, True, elapsed, None)
-                        else:
-                            result.failed.append((fid, error, elapsed))
-                            progress.items_status[fid] = {"status": "failed", "elapsed": elapsed, "error": error}
-                            if progress_callback:
-                                progress_callback(fid, False, elapsed, error)
-                    except Exception as e:
-                        result.failed.append((fid, str(e), 0))
-                        progress.items_status[fid] = {"status": "failed", "elapsed": 0, "error": str(e)}
-                        if progress_callback:
-                            progress_callback(fid, False, 0, str(e))
-                    progress.completed += 1
+                                progress_callback(fid, False, 0, str(e))
+                        progress.completed += 1
+                except KeyboardInterrupt:
+                    # 并行加固过程被用户中断(Ctrl+C): 取消未完成的 future 并
+                    # 不等待直接退出(with 退出的 pool shutdown wait=True 会
+                    # 卡等正在跑的项完成, 中断响应慢; cancel_futures=True +
+                    # wait=False 立即返回)。已完成的项结果已收集, 中断由
+                    # 调用方(main.py)处理回滚/恢复提示。
+                    for future in futures:
+                        future.cancel()
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
 
     # 危险项最后串行执行(即使并行模式开启)
     for fid in danger_fix:
