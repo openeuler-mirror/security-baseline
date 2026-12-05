@@ -41,7 +41,15 @@ try:
         dengbao_audit_ext,
         dengbao_integrity_ext,
     )
-except ImportError:
+except ImportError as _ext_import_err:
+    # 扩展模块导入失败: 打印明确警告而非静默降级, 避免
+    # pyinstaller 打包漏 hidden-import 时 _EXT_MODULES=() 静默丢 80+ 项
+    # 难以排查。打包环境(sys.frozen)下丢项后果更严重, 额外标注。
+    import sys as _sys
+    _frozen = getattr(_sys, "frozen", False)
+    print("[扩展加固项警告] 扩展模块导入失败, 扩展项不可用: %s%s" % (
+        _ext_import_err,
+        " (pyinstaller 打包环境, 检查 spec --hidden-import)" if _frozen else ""))
     _EXT_MODULES = ()
 
 # catch_items 结果缓存: 加固项类在进程生命周期内不会变, 重复反射
