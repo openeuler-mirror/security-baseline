@@ -43,6 +43,8 @@ PROFILE = "/etc/profile"
 FAILLOCK_CONF = "/etc/security/faillock.conf"
 PWQUALITY_CONF = "/etc/security/pwquality.conf"
 LIMITS_CONF = "/etc/security/limits.conf"
+ISSUE = "/etc/issue"
+MOTD = "/etc/motd"
 
 
 def _file_exists(path):
@@ -691,3 +693,89 @@ class RESTRICT_SU_WHEEL(BaseFix):  # 等保 8.1.4.1 限制 su 提权
             for flag in flags:
                 if not flag.strip().startswith("#"):
                     sed_replace(flag, "# " + flag, su_pam)
+
+
+# ---------------- 登录界面提醒(等保 8.1.4.1 补充, ID 420~422) ----------------
+
+_ISSUE_CONTENT = """=============================================================
+                警  告  WARNING
+  本系统仅限授权用户访问, 所有操作将被记录和审计。
+  未授权访问将被追究法律责任。
+  Authorized access only. All activities are logged.
+=============================================================
+"""
+
+
+class LOGIN_ISSUE_BANNER(BaseFix):  # 等保 8.1.4.1 本地登录前横幅
+    def __init__(self):
+        super().__init__()
+        self.id = 420
+        self.path = ISSUE
+        self.description = "等保2.0: 本地登录界面显示法律警示横幅(/etc/issue)"
+        self.severity = "medium"
+        self.suggestion = "/etc/issue 写入授权使用与审计警示, 登录前展示"
+
+    def check(self):
+        if not _file_exists(ISSUE):
+            return False
+        with open(ISSUE, encoding="utf-8", errors="replace") as f:
+            content = f.read()
+        return bool(content.strip()) and \
+            ("授权" in content or "Authorized" in content or "WARNING" in content.upper())
+
+    def run(self):
+        backup_file(Initial_dir, ISSUE)
+        with open(ISSUE, "w", encoding="utf-8") as f:
+            f.write(_ISSUE_CONTENT)
+
+    def recovery(self, backup_path=Initial_dir):
+        reset_file(backup_path, ISSUE)
+
+
+class LOGIN_MOTD_NOTICE(BaseFix):  # 等保 8.1.4.1 登录后通知
+    def __init__(self):
+        super().__init__()
+        self.id = 421
+        self.path = MOTD
+        self.description = "等保2.0: 登录后显示安全提示(/etc/motd)"
+        self.severity = "low"
+        self.suggestion = "/etc/motd 写入登录后安全提示信息"
+
+    def check(self):
+        if not _file_exists(MOTD):
+            return False
+        with open(MOTD, encoding="utf-8", errors="replace") as f:
+            return bool(f.read().strip())
+
+    def run(self):
+        backup_file(Initial_dir, MOTD)
+        with open(MOTD, "w", encoding="utf-8") as f:
+            f.write("提示: 您已通过身份验证登录本系统, 请遵守安全策略, 操作全程留痕。\n")
+
+    def recovery(self, backup_path=Initial_dir):
+        reset_file(backup_path, MOTD)
+
+
+class LOGIN_ISSUE_NET(BaseFix):  # 等保 8.1.4.1 远程登录横幅
+    def __init__(self):
+        super().__init__()
+        self.id = 422
+        self.path = "/etc/issue.net"
+        self.description = "等保2.0: 远程登录界面显示警示横幅(/etc/issue.net)"
+        self.severity = "medium"
+        self.suggestion = "/etc/issue.net 写入警示, SSH/telnet 登录前展示"
+
+    def check(self):
+        if not _file_exists("/etc/issue.net"):
+            return False
+        with open("/etc/issue.net", encoding="utf-8", errors="replace") as f:
+            content = f.read()
+        return bool(content.strip())
+
+    def run(self):
+        backup_file(Initial_dir, "/etc/issue.net")
+        with open("/etc/issue.net", "w", encoding="utf-8") as f:
+            f.write(_ISSUE_CONTENT)
+
+    def recovery(self, backup_path=Initial_dir):
+        reset_file(backup_path, "/etc/issue.net")
