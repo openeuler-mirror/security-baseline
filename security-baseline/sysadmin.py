@@ -2134,3 +2134,278 @@ def list_watch_files():
         "baseline_file": _BASELINE_FILE,
         "baseline_ts": baseline_ts,
     }
+
+
+# ---------------- 磁盘 IO 监控与内核参数查看 ----------------
+
+def get_disk_io_stats():
+    """获取磁盘 IO 统计(/proc/diskstats 解析, 读写速率/IO 次数/延迟)。
+
+    返回 {disks: [{name, reads, writes, read_mb, write_mb, read_ms, write_ms,
+          io_in_progress, io_ms}], total_reads, total_writes, total_read_mb,
+          total_write_mb}:
+    速率需两次采样差值计算(当前为累计值, 供前端两次刷新算速率)。
+    """
+    disks = []
+    total_reads = 0
+    total_writes = 0
+    total_read_mb = 0
+    total_write_mb = 0
+    if not os.path.exists("/proc/diskstats"):
+        return {"error": "/proc/diskstats 不存在(无法获取磁盘 IO 统计)"}
+    try:
+        with open("/proc/diskstats", encoding="utf-8") as f:
+            for line in f:
+                parts = line.split()
+                # /proc/diskstats 格式(11+ 字段):
+                # major minor name reads_completed reads_merged sectors_read read_ms
+                # writes_completed writes_merged sectors_written write_ms io_in_progress io_ms
+                if len(parts) < 11:
+                    continue
+                name = parts[2]
+                # 跳过虚拟设备(loop/ram/dm 的子分区只统计主设备)
+                if name.startswith(("loop", "ram")):
+                    continue
+                try:
+                    reads = int(parts[3])
+                    sectors_read = int(parts[5])
+                    read_ms = int(parts[6])
+                    writes = int(parts[7])
+                    sectors_written = int(parts[9])
+                    write_ms = int(parts[10])
+                    io_in_progress = int(parts[11]) if len(parts) > 11 else 0
+                    io_ms = int(parts[12]) if len(parts) > 12 else 0
+                except (ValueError, IndexError):
+                    continue
+                read_mb = round(sectors_read * 512 / (1024 * 1024), 1)
+                write_mb = round(sectors_written * 512 / (1024 * 1024), 1)
+                disks.append({
+                    "name": name,
+                    "reads": reads,
+                    "writes": writes,
+                    "read_mb": read_mb,
+                    "write_mb": write_mb,
+                    "read_ms": read_ms,
+                    "write_ms": write_ms,
+                    "io_in_progress": io_in_progress,
+                    "io_ms": io_ms,
+                })
+                total_reads += reads
+                total_writes += writes
+                total_read_mb += read_mb
+                total_write_mb += write_mb
+    except (IOError, OSError):
+        return {"error": "读取 /proc/diskstats 失败"}
+    return {
+        "disks": disks,
+        "total_reads": total_reads,
+        "total_writes": total_writes,
+        "total_read_mb": round(total_read_mb, 1),
+        "total_write_mb": round(total_write_mb, 1),
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
+def get_disk_io_rates(interval_ms=500):
+    """获取磁盘 IO 实时速率(两次采样差值计算, 读写 MB/s 与 IO/s)。
+
+    参数 interval_ms: 采样间隔毫秒(默认 500ms, 两次采样差值算速率)。
+    返回 {disks: [{name, read_mb_s, write_mb_s, read_iops, write_iops}],
+          total_read_mb_s, total_write_mb_s, total_read_iops, total_write_iops,
+          interval_ms}:
+    运维快速定位磁盘 IO 瓶颈(读写速率/IO 次数)。
+    """
+    # 第一次采样
+    stats1 = get_disk_io_stats()
+    if "error" in stats1:
+        return stats1
+    time.sleep(interval_ms / 1000.0)
+    # 第二次采样
+    stats2 = get_disk_io_stats()
+    if "error" in stats2:
+        return stats2
+    # 计算速率(差值 / 间隔秒)
+    interval_s = interval_ms / 1000.0
+    rates = []
+    disks1 = {d["name"]: d for d in stats1["disks"]}
+    total_read_mb_s = 0
+    total_write_mb_s = 0
+    total_read_iops = 0
+    total_write_iops = 0
+    for d2 in stats2["disks"]:
+        name = d2["name"]
+        d1 = disks1.get(name)
+        if not d1:
+            continue
+        read_mb_delta = max(0, d2["read_mb"] - d1["read_mb"])
+        write_mb_delta = max(0, d2["write_mb"] - d1["write_mb"])
+        read_iops_delta = max(0, d2["reads"] - d1["reads"])
+        write_iops_delta = max(0, d2["writes"] - d1["writes"])
+        read_mb_s = round(read_mb_delta / interval_s, 2)
+        write_mb_s = round(write_mb_delta / interval_s, 2)
+        read_iops = round(read_iops_delta / interval_s, 1)
+        write_iops = round(write_iops_delta / interval_s, 1)
+        rates.append({
+            "name": name,
+            "read_mb_s": read_mb_s,
+            "write_mb_s": write_mb_s,
+            "read_iops": read_iops,
+            "write_iops": write_iops,
+        })
+        total_read_mb_s += read_mb_s
+        total_write_mb_s += write_mb_s
+        total_read_iops += read_iops
+        total_write_iops += write_iops
+    # 按总速率排序(读写速率之和降序)
+    rates.sort(key=lambda d: d["read_mb_s"] + d["write_mb_s"], reverse=True)
+    return {
+        "disks": rates,
+        "total_read_mb_s": round(total_read_mb_s, 2),
+        "total_write_mb_s": round(total_write_mb_s, 2),
+        "total_read_iops": round(total_read_iops, 1),
+        "total_write_iops": round(total_write_iops, 1),
+        "interval_ms": interval_ms,
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
+def get_sysctl_params(filter_prefix=None, limit=100):
+    """获取内核参数(sysctl -a 全部参数, 支持前缀过滤)。
+
+    参数:
+      filter_prefix  参数名前缀过滤(如 net.ipv4 / kernel / vm / fs)
+      limit          返回条数(默认 100, 上限 500 防响应过大)
+    返回 {params: [{name, value}], total, filtered_by, source}:
+    source: sysctl -a 命令或 /proc/sys 直接读取。
+    """
+    limit = min(int(limit or 100), 500)
+    params = []
+    source = ""
+    # 优先 sysctl -a(可读性好)
+    if shutil.which("sysctl"):
+        source = "sysctl"
+        cmd = "sysctl -a 2>/dev/null"
+        if filter_prefix:
+            safe_prefix = re.sub(r"[^a-zA-Z0-9_.]", "", filter_prefix)
+            cmd += " | grep '^%s'" % safe_prefix.replace(".", "\\.")
+        cmd += " | head -%d" % limit
+        rc, out = _run(cmd, timeout=20)
+        for line in out:
+            if "=" in line:
+                parts = line.split("=", 1)
+                if len(parts) == 2:
+                    params.append({
+                        "name": parts[0].strip(),
+                        "value": parts[1].strip(),
+                    })
+    else:
+        # 降级: /proc/sys 直接读取(遍历目录)
+        source = "/proc/sys"
+        proc_sys = "/proc/sys"
+        if not os.path.isdir(proc_sys):
+            return {"error": "无法获取内核参数(sysctl 与 /proc/sys 均不可用)"}
+        count = 0
+        for root, dirs, files in os.walk(proc_sys):
+            for fname in files:
+                if count >= limit:
+                    break
+                fpath = os.path.join(root, fname)
+                # 参数名: /proc/sys/net/ipv4/ip_forward -> net.ipv4.ip_forward
+                param_name = fpath.replace(proc_sys + os.sep, "").replace(os.sep, ".")
+                if filter_prefix and not param_name.startswith(filter_prefix):
+                    continue
+                try:
+                    with open(fpath, encoding="utf-8", errors="replace") as f:
+                        value = f.read().strip()
+                    params.append({"name": param_name, "value": value})
+                    count += 1
+                except (IOError, OSError):
+                    continue
+            if count >= limit:
+                break
+    # 按参数名排序
+    params.sort(key=lambda p: p["name"])
+    return {
+        "params": params,
+        "total": len(params),
+        "filtered_by": filter_prefix or "",
+        "source": source,
+    }
+
+
+def get_sysctl_param(name):
+    """获取单个内核参数值(sysctl -n 或 /proc/sys 读取)。
+
+    返回 {name, value, exists}: 参数不存在时 exists=False。
+    """
+    if not name or not re.match(r"^[a-zA-Z0-9_.]+$", name):
+        return {"error": "非法参数名(仅允许字母数字下划线点): %s" % name}
+    result = {"name": name, "exists": False, "value": None}
+    # sysctl -n(可读性好)
+    if shutil.which("sysctl"):
+        rc, out = _run("sysctl -n %s 2>/dev/null" % name, timeout=5)
+        if rc == 0 and out:
+            result["value"] = out[0].strip()
+            result["exists"] = True
+            return result
+    # /proc/sys 兜底
+    proc_path = "/proc/sys/" + name.replace(".", "/")
+    if os.path.exists(proc_path):
+        try:
+            with open(proc_path, encoding="utf-8", errors="replace") as f:
+                result["value"] = f.read().strip()
+            result["exists"] = True
+        except (IOError, OSError):
+            pass
+    return result
+
+
+def get_sysctl_security_params():
+    """获取安全相关的内核参数(等保/安全运维关注的敏感参数摘要)。
+
+    返回 {params: [{name, value, expected, compliant, description}],
+          total, compliant_count, non_compliant_count}:
+    对照等保2.0/安全基线的预期值, 标记合规/不合规。
+    """
+    # 等保2.0/安全基线关注的内核参数(参数名 -> (预期值, 描述))
+    security_params = {
+        "net.ipv4.ip_forward": ("0", "禁用 IP 转发(非路由器主机)"),
+        "net.ipv4.conf.all.accept_redirects": ("0", "禁用 ICMP 重定向接受(防路由劫持)"),
+        "net.ipv4.conf.all.send_redirects": ("0", "禁用 ICMP 重定向发送"),
+        "net.ipv4.conf.all.accept_source_route": ("0", "禁用 IP 源路由(防路由欺骗)"),
+        "net.ipv4.conf.all.rp_filter": ("1", "启用反向路径过滤(防 IP 欺骗)"),
+        "net.ipv4.tcp_syncookies": ("1", "启用 SYN Cookies(防 SYN 洪泛攻击)"),
+        "net.ipv4.icmp_echo_ignore_all": ("1", "禁止响应 ping(避免被扫描发现)"),
+        "net.ipv4.conf.all.log_martians": ("1", "记录火星包(异常源地址日志)"),
+        "net.ipv6.conf.all.disable_ipv6": ("1", "禁用 IPv6(未使用时缩小攻击面)"),
+        "kernel.randomize_va_space": ("2", "启用 ASLR(地址空间随机化)"),
+        "kernel.yama.ptrace_scope": ("1", "限制 ptrace 仅父进程可调试"),
+        "kernel.kptr_restrict": ("2", "/proc 隐藏内核指针(防地址泄漏)"),
+        "kernel.dmesg_restrict": ("1", "限制普通用户读取内核日志"),
+        "kernel.sysrq": ("0", "禁用 SysRq 魔术键(防本地提权)"),
+        "fs.suid_dumpable": ("0", "禁止 SUID 程序 core dump(防敏感泄露)"),
+        "fs.protected_hardlinks": ("1", "限制跨属主硬链接(防链接攻击)"),
+        "fs.protected_symlinks": ("1", "限制粘性目录符号链接跟随(防链接攻击)"),
+    }
+    params = []
+    compliant_count = 0
+    for name, (expected, description) in security_params.items():
+        result = get_sysctl_param(name)
+        value = result.get("value")
+        exists = result.get("exists", False)
+        compliant = exists and value == expected
+        if compliant:
+            compliant_count += 1
+        params.append({
+            "name": name,
+            "value": value if exists else "(不存在)",
+            "expected": expected,
+            "compliant": compliant,
+            "description": description,
+        })
+    return {
+        "params": params,
+        "total": len(params),
+        "compliant_count": compliant_count,
+        "non_compliant_count": len(params) - compliant_count,
+    }
