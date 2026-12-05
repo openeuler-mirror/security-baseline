@@ -110,6 +110,32 @@ BUILTIN_GROUPS = {
         "items": [300, 301, 302, 303, 304, 305, 306, 307, 308],
         "parent": "default",
     },
+    # 等保2.0(GB/T 22239-2019)三级分组: 按控制点组织 50 个等保加固项
+    "dengbao": {
+        "description": "等保2.0三级全部加固项(扩展 50 项, ID 340~389)",
+        "items": list(range(340, 360)) + list(range(360, 390)),
+        "parent": "default",
+    },
+    "dengbao-identity": {
+        "description": "等保2.0 身份鉴别(8.1.4.1, 扩展 20 项: 口令策略/登录锁定/SSH加密/会话安全)",
+        "items": list(range(340, 360)),
+        "parent": "dengbao",
+    },
+    "dengbao-audit": {
+        "description": "等保2.0 安全审计(8.1.4.3, 扩展 10 项: auditd启用/日志轮转/各类审计事件)",
+        "items": [369, 370, 371, 372, 373, 374, 375, 376, 377, 378],
+        "parent": "dengbao",
+    },
+    "dengbao-access": {
+        "description": "等保2.0 访问控制(8.1.4.2, 扩展 5 项: hosts.deny/cron/at/敏感权限/粘滞位)",
+        "items": [360, 362, 363, 386, 387],
+        "parent": "dengbao",
+    },
+    "dengbao-hardening": {
+        "description": "等保2.0 入侵防范(8.1.4.4, 扩展 15 项: 内核加固/外设管控/不安全服务移除)",
+        "items": [361, 364, 365, 366, 367, 368, 379, 380, 381, 382, 383, 384, 385, 388, 389],
+        "parent": "dengbao",
+    },
     # 按服务分组: 针对特定服务的加固项集合
     "nginx": {
         "description": "Nginx 服务安全(扩展 1 项)",
