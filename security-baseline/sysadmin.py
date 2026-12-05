@@ -668,3 +668,227 @@ def set_hostname(new_hostname):
     except Exception:
         pass
     return success, msg
+
+
+# ---------------- 进程管理 ----------------
+
+def list_processes(sort_by="cpu", limit=100):
+    """列出系统进程(ps aux 解析, 按 CPU/内存排序)。
+
+    参数:
+      sort_by  排序字段: cpu(CPU 使用率降序) / mem(内存使用率降序) / pid(PID 升序)
+      limit    返回条数(默认 100, 上限 500 防响应过大)
+    返回 [{pid, user, cpu_percent, mem_percent, vsz_mb, rss_mb, tty, stat, start, command}]。
+    """
+    limit = min(int(limit or 100), 500)
+    processes = []
+    # ps aux 输出: USER PID %CPU %MEM VSZ RSS TTY STAT START TIME COMMAND
+    rc, out = _run("ps aux --no-headers 2>/dev/null | head -%d" % (limit * 2), timeout=15)
+    for line in out:
+        parts = line.split(None, 10)
+        if len(parts) >= 11:
+            try:
+                vsz_mb = round(int(parts[4]) / 1024, 1)
+                rss_mb = round(int(parts[5]) / 1024, 1)
+            except (ValueError, IndexError):
+                vsz_mb = rss_mb = 0
+            processes.append({
+                "pid": int(parts[1]) if parts[1].isdigit() else 0,
+                "user": parts[0],
+                "cpu_percent": float(parts[2]) if parts[2].replace(".", "").isdigit() else 0.0,
+                "mem_percent": float(parts[3]) if parts[3].replace(".", "").isdigit() else 0.0,
+                "vsz_mb": vsz_mb,
+                "rss_mb": rss_mb,
+                "tty": parts[6],
+                "stat": parts[7],
+                "start": parts[8],
+                "command": parts[10],
+            })
+    # 排序
+    if sort_by == "mem":
+        processes.sort(key=lambda p: p["mem_percent"], reverse=True)
+    elif sort_by == "pid":
+        processes.sort(key=lambda p: p["pid"])
+    else:  # 默认按 CPU 降序
+        processes.sort(key=lambda p: p["cpu_percent"], reverse=True)
+    return processes[:limit]
+
+
+def get_process_detail(pid):
+    """获取单个进程详情(/proc/<pid>/status + ps)。
+
+    返回 {pid, name, state, ppid, user, cpu_percent, mem_percent, rss_mb,
+    threads, started_at, cmdline, cwd, exe}。
+    """
+    if not pid or not str(pid).isdigit() or int(pid) <= 0:
+        return {"error": "非法 PID"}
+    pid = int(pid)
+    result = {"pid": pid}
+    # /proc/<pid>/status 基本信息
+    status_file = "/proc/%d/status" % pid
+    if not os.path.exists(status_file):
+        return {"error": "进程 %d 不存在或已退出" % pid}
+    try:
+        with open(status_file, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if ":" in line:
+                    key, val = line.split(":", 1)
+                    key = key.strip()
+                    val = val.strip()
+                    if key == "Name":
+                        result["name"] = val
+                    elif key == "State":
+                        result["state"] = val
+                    elif key == "PPid":
+                        result["ppid"] = int(val) if val.isdigit() else 0
+                    elif key == "Threads":
+                        result["threads"] = int(val) if val.isdigit() else 0
+                    elif key == "VmRSS":
+                        try:
+                            result["rss_mb"] = round(int(val.split()[0]) / 1024, 1)
+                        except (ValueError, IndexError):
+                            pass
+    except (IOError, OSError):
+        pass
+    # ps 补充 user/cpu/mem/start
+    rc, out = _run("ps -p %d -o user=,pcpu=,pmem=,lstart= 2>/dev/null" % pid, timeout=10)
+    if out:
+        parts = out[0].split(None, 3)
+        if len(parts) >= 4:
+            result["user"] = parts[0]
+            try:
+                result["cpu_percent"] = float(parts[1])
+                result["mem_percent"] = float(parts[2])
+            except ValueError:
+                pass
+            result["started_at"] = parts[3]
+    # cmdline(/proc/<pid>/cmdline, 空字符分隔)
+    try:
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            cmdline = f.read().decode("utf-8", errors="replace").replace("\x00", " ").strip()
+        result["cmdline"] = cmdline
+    except (IOError, OSError):
+        pass
+    # cwd/exe 链接(需权限, 失败容错)
+    for link_name, key in (("cwd", "cwd"), ("exe", "exe")):
+        try:
+            target = os.readlink("/proc/%d/%s" % (pid, link_name))
+            result[key] = target
+        except (IOError, OSError):
+            result[key] = ""
+    return result
+
+
+def kill_process(pid, signal_num=15, force=False):
+    """结束进程(kill, 高危操作记录审计日志)。
+
+    参数:
+      pid        进程 PID
+      signal_num 信号: 15(SIGTERM 优雅停止, 默认) / 9(SIGKILL 强制杀死)
+      force      True 时强制 SIGKILL(9), 覆盖 signal_num
+    返回 (success, message)。
+    安全保护: PID 1(init/systemd)与自身进程不允许杀死(防系统故障)。
+    """
+    if not pid or not str(pid).isdigit() or int(pid) <= 0:
+        return False, "非法 PID"
+    pid = int(pid)
+    # 安全保护: PID 1(init/systemd)不允许杀死(杀 init 直接系统崩溃)
+    if pid == 1:
+        return False, "禁止杀死 PID 1(init/systemd), 会导致系统崩溃"
+    # 安全保护: 自身进程不允许杀死(防误杀自己导致面板中断)
+    if pid == os.getpid():
+        return False, "禁止杀死自身进程(会导致面板中断)"
+    # 信号校验
+    if force:
+        signal_num = 9
+    if signal_num not in (9, 15):
+        return False, "非法信号: %d(仅支持 15 SIGTERM 优雅停止 / 9 SIGKILL 强制)" % signal_num
+    # 进程存在性检查
+    if not os.path.exists("/proc/%d" % pid):
+        return False, "进程 %d 不存在或已退出" % pid
+    # 记录审计日志(高危操作)
+    sig_name = "SIGKILL(强制)" if signal_num == 9 else "SIGTERM(优雅)"
+    try:
+        import audit_log
+        audit_log.record("kill_process", 0, "pending",
+                         detail="PID: %d, 信号: %s" % (pid, sig_name))
+    except Exception:
+        pass
+    rc, out = _run("kill -%d %d 2>&1" % (signal_num, pid), timeout=10)
+    success = rc == 0
+    msg = "进程 %d 已%s" % (pid, "强制杀死(SIGKILL)" if signal_num == 9 else "发送 SIGTERM 优雅停止") \
+        if success else "结束进程失败: %s" % "; ".join(out[:2])
+    # 审计结果
+    try:
+        import audit_log
+        audit_log.record("kill_process", 0, "success" if success else "failed",
+                         detail="PID: %d, 信号: %s, 结果: %s" % (pid, sig_name, msg))
+    except Exception:
+        pass
+    return success, msg
+
+
+def get_process_tree(pid):
+    """获取进程树(pstree 或 /proc 递归查父进程)。
+
+    返回 {pid, tree: [从根到当前进程的祖先链], children: [子进程 PID 列表]}。
+    """
+    if not pid or not str(pid).isdigit() or int(pid) <= 0:
+        return {"error": "非法 PID"}
+    pid = int(pid)
+    if not os.path.exists("/proc/%d" % pid):
+        return {"error": "进程 %d 不存在或已退出" % pid}
+    result = {"pid": pid, "tree": [], "children": []}
+    # 祖先链(/proc/<pid>/status PPid 递归向上)
+    current = pid
+    visited = {pid}
+    for _ in range(20):  # 防循环(最多 20 层)
+        try:
+            with open("/proc/%d/status" % current, encoding="utf-8") as f:
+                name, ppid = "", 0
+                for line in f:
+                    if line.startswith("Name:"):
+                        name = line.split(":", 1)[1].strip()
+                    elif line.startswith("PPid:"):
+                        ppid = int(line.split(":", 1)[1].strip())
+                result["tree"].insert(0, {"pid": current, "name": name})
+                if ppid <= 0 or ppid in visited:
+                    break
+                visited.add(ppid)
+                current = ppid
+        except (IOError, OSError):
+            break
+    # 子进程(/proc 扫描 PPid == pid 的进程)
+    try:
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                with open("/proc/%s/status" % entry, encoding="utf-8") as f:
+                    child_ppid, child_name = 0, ""
+                    for line in f:
+                        if line.startswith("PPid:"):
+                            child_ppid = int(line.split(":", 1)[1].strip())
+                        elif line.startswith("Name:"):
+                            child_name = line.split(":", 1)[1].strip()
+                    if child_ppid == pid:
+                        result["children"].append({"pid": int(entry), "name": child_name})
+            except (IOError, OSError, ValueError):
+                continue
+    except (IOError, OSError):
+        pass
+    return result
+
+
+def get_top_processes(n=10, sort_by="cpu"):
+    """获取资源占用最高的 N 个进程(运维快速定位高负载)。
+
+    返回 [{pid, user, cpu_percent, mem_percent, rss_mb, command(截断)}]:
+    sort_by=cpu(CPU 降序) / mem(内存降序)。
+    """
+    processes = list_processes(sort_by=sort_by, limit=n * 2)
+    top = processes[:n]
+    for p in top:
+        if len(p["command"]) > 60:
+            p["command"] = p["command"][:60] + "..."
+    return top
