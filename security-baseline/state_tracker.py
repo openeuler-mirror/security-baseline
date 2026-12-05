@@ -67,16 +67,24 @@ def record_fix(item_id, snapshot_id=None, result="success"):
     参数:
       item_id      加固项 ID
       snapshot_id  本次加固前创建的快照 ID
-      result       success / failed
+      result       success / failed / interrupted
+
+    并发安全(修复读-改-写非原子丢记录):
+      daemon + Web + CLI 多进程/多线程并发调用时, load_state -> 修改 ->
+      save_state 非原子, A 读旧值 -> B 读旧值 -> A 写 -> B 写覆盖 A 丢记录;
+      tmp+os.replace 只保证"写"原子, 不保证"读-改-写"原子。
+      用 file_lock 把整个临界区串行化(fcntl.flock 排他锁)。
     """
-    state = load_state()
-    entry = state.get(item_id, {})
-    entry["last_fix_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    entry["last_snapshot"] = snapshot_id
-    entry["fix_count"] = entry.get("fix_count", 0) + 1
-    entry["last_result"] = result
-    state[item_id] = entry
-    save_state(state)
+    from base_function import file_lock
+    with file_lock(STATE_FILE):
+        state = load_state()
+        entry = state.get(item_id, {})
+        entry["last_fix_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        entry["last_snapshot"] = snapshot_id
+        entry["fix_count"] = entry.get("fix_count", 0) + 1
+        entry["last_result"] = result
+        state[item_id] = entry
+        save_state(state)
 
 
 def get_item_state(item_id):

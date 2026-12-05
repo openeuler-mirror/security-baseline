@@ -485,6 +485,43 @@ def get_file_md5(file_name):
 # 滚动备份保留份数, 超过后最旧的一份被新备份占用其序号位
 MAX_BACKUP_ROTATIONS = 10
 
+import contextlib
+
+
+@contextlib.contextmanager
+def file_lock(lock_path, exclusive=True):
+    """进程级文件锁上下文管理器(fcntl.flock), 用于"读-改-写"并发安全。
+
+    用法:
+      with file_lock("/etc/security-baseline/state.lock"):
+          state = load_state()
+          state[key] = value
+          save_state(state)
+
+    解决的问题: state/policy/groups 等 JSON 的"读-改-写"非原子,
+    多进程/多线程并发时 A 读旧值 -> B 读旧值 -> A 写 -> B 写覆盖 A
+    (记录丢失); tmp+os.replace 只保证"写"原子, 不保证"读-改-写"原子。
+    flock 把整个临界区串行化(排他锁 LOCK_EX 写, 共享锁 LOCK_SH 读)。
+
+    参数:
+      lock_path   锁文件路径(自动创建, 与被保护文件同目录)
+      exclusive   True 排他锁(写, 默认), False 共享锁(读)
+    """
+    import fcntl
+    lock_file = lock_path + ".lock"
+    os.makedirs(os.path.dirname(lock_file) or ".", exist_ok=True)
+    fd = open(lock_file, "a+")
+    try:
+        fcntl.flock(fd.fileno(), fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        yield fd
+    finally:
+        try:
+            fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
+        except (IOError, OSError):
+            pass
+        fd.close()
+
+
 # 进程级已备份文件集合(全模块共享): 同一文件在一次加固流程中只备份第一次,
 # 保留"真正初始状态"; 修复跨模块重复备份覆盖初始态缺陷(5 个 dengbao/kernel/
 # service 模块各自独立的 _BACKED_UP_FILES, 同一文件如 sshd_config 被多个模块
