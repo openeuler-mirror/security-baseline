@@ -19,7 +19,7 @@ from base_function import (
     reset_file,
     BaseFix,
 )
-from do_shell import run_shell
+from do_shell import run_shell, run_shell_first
 from config import fixed_config
 
 config = fixed_config()
@@ -46,11 +46,11 @@ class DISABLE_ROOT_LOGIN_CONSOLE(BaseFix):  # 禁用 root 控制台直接登录
             run_shell("printf 'tty1\\ntty2\\ntty3\\ntty4\\ntty5\\ntty6\\n' > %s" % self.path, False)
 
     def check(self):
-        content = run_shell("cat %s | grep -v '^#' | grep -v '^$' | wc -l" % self.path, False)[0]
+        content = run_shell_first("cat %s | grep -v '^#' | grep -v '^$' | wc -l" % self.path, default="0")
         return content == "0"
 
     def current_config(self):
-        content = run_shell("cat %s | grep -v '^#' | grep -v '^$' | wc -l" % self.path, False)[0]
+        content = run_shell_first("cat %s | grep -v '^#' | grep -v '^$' | wc -l" % self.path, default="0")
         return "可登录终端数=%s" % content
 
 

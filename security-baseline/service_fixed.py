@@ -9,7 +9,7 @@ Authors:
 # 服务相关加固项,编号从21开始
 import os.path
 import shlex
-from do_shell import run_shell
+from do_shell import run_shell, run_shell_first
 from base_function import (
     split_file_by_line,
     grep_find,
@@ -139,7 +139,7 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
         New_port = config.New_Port
         self._selinux_allow_ssh_port(New_port.split(" ")[-1])
         command = "rpm -qa iptables*|wc -l"
-        if int(run_shell(command, False)[0]) > 0:
+        if int(run_shell_first(command, default="0")) > 0:
             port = New_port.split(" ")[-1]
             # 幂等: 先用 iptables -C 检查规则是否已存在, 避免重复执行
             # 反复 -I 插入同一条 ACCEPT 规则导致规则表膨胀
@@ -151,7 +151,7 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
                 "iptables -I " + rule_spec + " && service iptables save >/dev/null 2>&1",
             )
         Old_Port_Num = int(
-            run_shell("grep '^Port ' " + self.path + " 2>/dev/null|wc -l", False)[0]
+            run_shell_first("grep '^Port ' " + self.path + " 2>/dev/null|wc -l", default="0")
         )
         if Old_Port_Num == 1:
             Old_Port = grep_find("^Port", self.path)
@@ -183,7 +183,7 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
         self._selinux_remove_ssh_port(config.New_Port.split(" ")[-1])
         Raw_port = "Port 22"
         Old_Port_Num = int(
-            run_shell("grep '^Port ' " + self.path + " 2>/dev/null|wc -l", False)[0]
+            run_shell_first("grep '^Port ' " + self.path + " 2>/dev/null|wc -l", default="0")
         )
         if Old_Port_Num == 1:
             Old_Port = grep_find("^Port", self.path)
@@ -215,7 +215,7 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
     # 不再静默全关 SELINUX。
     @staticmethod
     def _selinux_allow_ssh_port(port):
-        if int(run_shell("command -v semanage >/dev/null 2>&1; echo $?", False)[0]) != 0:
+        if int(run_shell_first("command -v semanage >/dev/null 2>&1; echo $?", default="1")) != 0:
             cprint(
                 "警告: 未找到 semanage, 无法为新 SSH 端口 %s 添加 SELINUX 放行规则; "
                 "请安装 policycoreutils-python-utils 或手动处理 SELINUX 策略。" % port,
@@ -234,7 +234,7 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
 
     @staticmethod
     def _selinux_remove_ssh_port(port):
-        if int(run_shell("command -v semanage >/dev/null 2>&1; echo $?", False)[0]) != 0:
+        if int(run_shell_first("command -v semanage >/dev/null 2>&1; echo $?", default="1")) != 0:
             return
         existing = run_shell(
             "semanage port -l 2>/dev/null | grep '^ssh_port_t' | grep -w %s | wc -l" % port,
@@ -289,7 +289,7 @@ class DEL_DANGER_FILE(BaseFix):  # 删除对系统安全构成威胁的文件
         flag = True
         if (
             int(
-                run_shell('find / -type f -name ".netrc" 2>/dev/null | wc -l', False)[0]
+                run_shell_first('find / -type f -name ".netrc" 2>/dev/null | wc -l', default="0")
             )
             != 0
         ):
@@ -512,7 +512,7 @@ class disable_ftp_anonymous_user(BaseFix):  # 禁止匿名账户登录ftp
         run_shell("systemctl restart vsftpd >/dev/null 2>&1", False)
 
     def check(self):  # 暂时不检
-        if run_shell("systemctl | grep vsftpd |wc -l", show_state=False)[0] == "0":
+        if run_shell_first("systemctl | grep vsftpd |wc -l", default="0") == "0":
             return True
         for file in self.path:
 

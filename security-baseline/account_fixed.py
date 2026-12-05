@@ -10,7 +10,7 @@ Authors:
 
 # path
 import os.path
-from do_shell import run_shell
+from do_shell import run_shell, run_shell_first
 from base_function import (
     split_file_by_line,
     grep_find,
@@ -97,7 +97,7 @@ class LOCKING_INVAILD_USER(BaseFix):  # 锁定无效账号
             json.dump(lock_state, f)
         for Lock_user in Lock_users:
             command = "id " + Lock_user + " 2>/dev/null | wc -l"
-            num = run_shell(command, False)[0]
+            num = run_shell_first(command, default="0")
             if num == "1" or num == 1:
                 command = "passwd -l " + Lock_user + " &>/dev/null"
                 run_shell(command, False)
@@ -120,7 +120,7 @@ class LOCKING_INVAILD_USER(BaseFix):  # 锁定无效账号
             lock_state = json.load(f)
         for Lock_user, init_status in lock_state.items():
             command = "id " + Lock_user + " 2>/dev/null | wc -l"
-            num = run_shell(command, False)[0]
+            num = run_shell_first(command, default="0")
             if num == "1" or num == 1:
                 if init_status == "LK":
                     run_shell("passwd -l " + Lock_user + " &>/dev/null", False)
@@ -671,7 +671,7 @@ class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
         state_file = os.path.join(Initial_dir, "add_secure_state.json")
         os.makedirs(Initial_dir, exist_ok=True)
         backup_file(Initial_dir, self.path)
-        SecureNum = int(run_shell("id " + UserName + " 2>/dev/null|wc -l", False)[0])
+        SecureNum = int(run_shell_first("id " + UserName + " 2>/dev/null|wc -l", default="0"))
         with open(state_file, "w", encoding="utf-8") as f:
             json.dump({"user_existed": SecureNum == 1, "username": UserName}, f)
         if SecureNum != 1:
@@ -724,7 +724,7 @@ class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
     def check(self):
         UserName = self.config.UserName
         command = "id " + UserName + " 2>/dev/null | wc -l"
-        num = run_shell(command, False)[0]
+        num = run_shell_first(command, default="0")
         if num == "1" or num == 1:
             flag = True
             print("存在安全符合账户,账户名：", UserName)
