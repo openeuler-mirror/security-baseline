@@ -231,6 +231,31 @@ def catch_items(refresh=False, lean=None):
     if not lean:
         fix_items.update(_catch_declarative_items())
         fix_items.update(_catch_extension_items())
+
+    # 精简模式自定义范围: policy.json 的 lean.items 策略(默认 None=22 内置项)
+    # 用户可配置为任意 ID 列表自定义精简范围(如 [1,2,3,340,341]);
+    # 精简模式下先按内置项收集, 再按 lean.items 过滤(若配置了)。
+    if lean:
+        try:
+            from policy_config import get_policy
+            lean_items = get_policy("lean.items")
+            if isinstance(lean_items, list) and lean_items:
+                lean_ids = set(int(i) for i in lean_items if isinstance(i, (int, str)) and str(i).lstrip('-').isdigit())
+                # 自定义范围可含扩展项: 补收集扩展模块再过滤
+                if any(i >= 200 for i in lean_ids):
+                    ext_modules = builtin_modules + _EXT_MODULES
+                    for module in ext_modules:
+                        for name in dir(module):
+                            cls = getattr(module, name, None)
+                            if not (isinstance(cls, type) and issubclass(cls, BaseFix)):
+                                continue
+                            if cls is BaseFix or cls.__module__ != module.__name__:
+                                continue
+                            fix_item = cls()
+                            fix_items[fix_item.id] = [fix_item, name]
+                fix_items = {k: v for k, v in fix_items.items() if k in lean_ids}
+        except Exception:
+            pass  # policy 读取失败回退默认(22 内置项)
     fix_items = dict(sorted(fix_items.items(), key=lambda x: x[0]))
     _CATCH_ITEMS_CACHE = fix_items
     return fix_items
