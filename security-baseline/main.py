@@ -374,8 +374,14 @@ def verify_rollback_items(items, keys, dry_run=False):
         item = items[key][0]
         try:
             src = inspect.getsource(item.recovery)
-            body_lines = [l.strip() for l in src.strip().split('\n') if l.strip() and not l.strip().startswith('#')]
-            if len(body_lines) <= 2 and 'pass' in src:
+            # 精确判断"无实现": 函数体(去掉 def 行/注释/docstring)只有单独的 pass 语句
+            # 不能用 'pass' in src 子串匹配 —— recovery 里的 "password"/"passwd"
+            # 等字样会被误判为 pass(5号 SET_CRACK 的 pam_pwquality 行踩此坑)
+            body_lines = [l.strip() for l in src.strip().split('\n')[1:] if l.strip() and not l.strip().startswith('#')]
+            body_lines = [l for l in body_lines if not (l.startswith('"""') or l.startswith("'''")
+                          or l.endswith('"""') or l.endswith("'''"))]
+            real_lines = [l for l in body_lines if l != 'pass' and not (l.startswith('"') and l.endswith('"'))]
+            if not real_lines:
                 rows.append([key, item.description, "跳过", "无 recovery 实现", "-"])
                 continue
         except (OSError, TypeError):
