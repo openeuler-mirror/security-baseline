@@ -1455,6 +1455,318 @@ def api_baseline_report(request):
         return _error("生成基线报告失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/info")
+def api_system_info(request):
+    """系统综合信息(与 CLI --mode env-check 配套的增强版)。
+
+    返回 {hostname, kernel, os, uptime, load, cpu: {model, cores, usage_percent},
+    memory: {total_mb, used_mb, available_mb, usage_percent},
+    disk: [{mount, fs_type, total_mb, used_mb, free_mb, usage_percent}], ts}:
+    供前端系统状态卡片展示(内存占用/CPU 占用/磁盘使用率/负载)。
+    """
+    try:
+        import sysadmin
+        info = sysadmin.get_system_info()
+        return _json(info)
+    except Exception as e:
+        return _error("获取系统信息失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/services")
+def api_system_services(request):
+    """系统服务列表(systemd unit 及状态)。
+
+    查询参数 ?limit=N(缺省 200 最大 500) & ?status=active|inactive|failed(过滤)。
+    返回 {services: [{name, status, enabled, description}], total}。
+    """
+    try:
+        import sysadmin
+        limit = 200
+        if hasattr(request, "query_get"):
+            raw = request.query_get("limit")
+            if raw and str(raw).isdigit():
+                limit = min(int(raw), 500)
+        services = sysadmin.list_services(limit=limit)
+        # 状态过滤
+        status_filter = request.query_get("status") if hasattr(request, "query_get") else None
+        if status_filter:
+            services = [s for s in services if s.get("status") == status_filter or s.get("sub") == status_filter]
+        return _json({"services": services, "total": len(services)})
+    except Exception as e:
+        return _error("获取服务列表失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/services/")
+def api_system_service_detail(request):
+    """单个服务详细状态(路径前缀匹配 /api/system/services/{name})。
+
+    返回 {name, status, enabled, pid, memory_mb, started_at, description, logs}。
+    """
+    name = request.path.rstrip("/").split("/")[-1]
+    if not name:
+        return _error("缺少服务名参数", 400)
+    try:
+        import sysadmin
+        result = sysadmin.get_service_status(name)
+        if "error" in result:
+            return _error(result["error"], 400)
+        return _json(result)
+    except Exception as e:
+        return _error("获取服务状态失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/services/action")
+def api_system_service_action(request):
+    """服务操作(start/stop/restart/reload/enable/disable, 高危操作记录审计日志)。
+
+    请求体 {"name": "xxx", "action": "start|stop|restart|reload|enable|disable"}:
+    关键服务(sshd/dbus/systemd-logind)禁止 stop/restart(防锁死管理通道)。
+    操作结果记录审计日志(谁/何时/对哪个服务/什么操作/结果)。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    name = (body.get("name") or "").strip()
+    action = (body.get("action") or "").strip()
+    if not name or not action:
+        return _error("缺少必填参数 name/action", 400)
+    try:
+        import sysadmin
+        success, msg = sysadmin.service_action(name, action)
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("服务操作失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/network")
+def api_system_network(request):
+    """网络信息(接口/IP 地址/路由/DNS)。
+
+    返回 {interfaces: [{name, state, mac, ips}], routes: [...], dns: [...]}:
+    供前端网络状态展示(接口状态/IP 地址/路由表/DNS 服务器)。
+    """
+    try:
+        import sysadmin
+        info = sysadmin.get_network_info()
+        return _json(info)
+    except Exception as e:
+        return _error("获取网络信息失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/network/connections")
+def api_system_network_connections(request):
+    """网络连接统计(监听端口/ESTABLISHED 连接)。
+
+    查询参数 ?limit=N(缺省 100 最大 500)。
+    返回 {listening: [{proto, local, state, process}], established: [...],
+    established_count}: 供前端网络状况展示(监听端口/活动连接)。
+    """
+    try:
+        import sysadmin
+        limit = 100
+        if hasattr(request, "query_get"):
+            raw = request.query_get("limit")
+            if raw and str(raw).isdigit():
+                limit = min(int(raw), 500)
+        result = sysadmin.get_network_connections(limit=limit)
+        return _json(result)
+    except Exception as e:
+        return _error("获取网络连接失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/packages")
+def api_system_packages(request):
+    """已安装软件包列表(rpm -qa 或 dpkg -l)。
+
+    查询参数 ?limit=N(缺省 200 最大 1000) & ?filter=名称子串(过滤)。
+    返回 {packages: [{name, version, arch}], total, package_manager}。
+    """
+    try:
+        import sysadmin
+        limit = 200
+        name_filter = None
+        if hasattr(request, "query_get"):
+            raw = request.query_get("limit")
+            if raw and str(raw).isdigit():
+                limit = min(int(raw), 1000)
+            name_filter = request.query_get("filter")
+        packages = sysadmin.list_packages(name_filter=name_filter, limit=limit)
+        # 包管理器类型(rpm/dpkg)
+        import shutil
+        pm = "rpm" if shutil.which("rpm") else ("dpkg" if shutil.which("dpkg") else "unknown")
+        return _json({"packages": packages, "total": len(packages), "package_manager": pm})
+    except Exception as e:
+        return _error("获取软件包列表失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/packages/")
+def api_system_package_detail(request):
+    """单个软件包详情(路径前缀匹配 /api/system/packages/{name})。
+
+    返回 {name, version, description, install_date, size_mb, files_count}。
+    """
+    name = request.path.rstrip("/").split("/")[-1]
+    if not name:
+        return _error("缺少包名参数", 400)
+    try:
+        import sysadmin
+        result = sysadmin.query_package(name)
+        if "error" in result:
+            return _error(result["error"], 400)
+        return _json(result)
+    except Exception as e:
+        return _error("查询软件包失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/logs")
+def api_system_logs(request):
+    """系统日志查看(journalctl / /var/log/messages / dmesg)。
+
+    查询参数 ?source=journal|file|dmesg(缺省 journal) & ?lines=N(缺省 100 最大 1000)
+    & ?unit=服务名(过滤) & ?priority=err|warning|info(过滤)。
+    返回 {source, lines, logs: [...]}: 供前端日志查看器展示。
+    """
+    try:
+        import sysadmin
+        source = request.query_get("source", "journal") if hasattr(request, "query_get") else "journal"
+        lines = 100
+        unit = None
+        priority = None
+        if hasattr(request, "query_get"):
+            raw = request.query_get("lines")
+            if raw and str(raw).isdigit():
+                lines = min(int(raw), 1000)
+            unit = request.query_get("unit")
+            priority = request.query_get("priority")
+        result = sysadmin.get_system_logs(source=source, lines=lines, unit=unit, priority=priority)
+        if "error" in result:
+            return _error(result["error"], 400)
+        return _json(result)
+    except Exception as e:
+        return _error("获取系统日志失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/terminal")
+def api_system_terminal(request):
+    """模拟终端执行受限命令(安全校验后执行)。
+
+    请求体 {"cmd": "ls /etc", "cwd": "/etc"}:
+    危险命令(rm -rf/mkfs/dd/shutdown 等)直接拒绝;
+    仅允许只读系统管理命令白名单; cwd 白名单(/root /etc /var/log /tmp /home)。
+    返回 {cmd, cwd, returncode, output, success, error}。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    cmd = (body.get("cmd") or "").strip()
+    cwd = (body.get("cwd") or "/root").strip()
+    if not cmd:
+        return _error("缺少必填参数 cmd(命令)", 400)
+    try:
+        import sysadmin
+        result = sysadmin.exec_terminal(cmd, cwd=cwd)
+        # 终端操作记录审计日志(仅记录命令, 不记录输出防敏感信息泄露)
+        try:
+            import audit_log
+            audit_log.record("terminal", 0,
+                             "success" if result.get("success") else "failed",
+                             detail="命令: %s (cwd: %s)" % (cmd[:100], result.get("cwd", "")))
+        except Exception:
+            pass
+        return _json(result)
+    except Exception as e:
+        return _error("终端执行失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/network/config")
+def api_system_network_config(request):
+    """当前网络配置(主机名/DNS/hosts/resolv.conf 只读展示)。
+
+    返回 {hostname, dns: [...], hosts: [...], resolv_conf: [...]}:
+    供前端网络配置查看(主机名/DNS 服务器/hosts 映射)。
+    """
+    try:
+        import sysadmin
+        result = sysadmin.get_network_config()
+        return _json(result)
+    except Exception as e:
+        return _error("获取网络配置失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/network/hostname")
+def api_system_set_hostname(request):
+    """设置主机名(hostnamectl set-hostname, 高危操作记录审计日志)。
+
+    请求体 {"hostname": "new-host"}:
+    主机名校验(合法主机名字符, ≤63 字符)。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    hostname = (body.get("hostname") or "").strip()
+    if not hostname:
+        return _error("缺少必填参数 hostname", 400)
+    try:
+        import sysadmin
+        success, msg = sysadmin.set_hostname(hostname)
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("设置主机名失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/status-summary")
+def api_system_status_summary(request):
+    """系统状态摘要(系统信息 + 关键服务状态 + 网络摘要, 一页看板)。
+
+    返回 {system: {...}, services: {active, inactive, failed, total},
+    network: {interfaces, listening_ports}, ts}:
+    供前端系统管理首页看板(系统状态/服务健康/网络概况)。
+    """
+    try:
+        import sysadmin
+        info = sysadmin.get_system_info()
+        services = sysadmin.list_services(limit=500)
+        svc_stat = {"active": 0, "inactive": 0, "failed": 0, "total": len(services)}
+        for s in services:
+            st = s.get("status", "")
+            if st == "active":
+                svc_stat["active"] += 1
+            elif st == "failed":
+                svc_stat["failed"] += 1
+            else:
+                svc_stat["inactive"] += 1
+        net = sysadmin.get_network_info()
+        conn = sysadmin.get_network_connections(limit=200)
+        return _json({
+            "system": {
+                "hostname": info.get("hostname", ""),
+                "os": info.get("os", ""),
+                "kernel": info.get("kernel", ""),
+                "uptime": info.get("uptime", ""),
+                "load": info.get("load", ""),
+                "cpu": info.get("cpu", {}),
+                "memory": info.get("memory", {}),
+                "disk": info.get("disk", []),
+            },
+            "services": svc_stat,
+            "network": {
+                "interfaces": len(net.get("interfaces", [])),
+                "listening_ports": len(conn.get("listening", [])),
+                "established": conn.get("established_count", 0),
+            },
+            "ts": info.get("ts", ""),
+        })
+    except Exception as e:
+        return _error("获取系统状态摘要失败: %s" % e, 500)
+
+
 @route("GET", "/api/policy")
 def api_policy_list(request):
     """策略配置列表(与 CLI --mode policy --policy-action list 配套)。
