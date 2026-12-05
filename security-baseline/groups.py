@@ -343,6 +343,8 @@ def is_default_group(name):
 
 CUSTOM_GROUP_FILE = CUSTOM_GROUP_PATHS[0]  # /etc/security-baseline/groups.json
 
+from base_function import file_lock  # 分组写操作并发安全(读-改-写串行化)
+
 
 def _load_custom_file():
     """加载自定义分组文件, 不存在返回空 dict。"""
@@ -372,15 +374,16 @@ def create_group(name, description="", items=None, parent=None):
     """
     if name in BUILTIN_GROUPS:
         return False, "分组名 '%s' 与内置分组冲突, 请换一个名字" % name
-    data = _load_custom_file()
-    if name in data:
-        return False, "分组 '%s' 已存在" % name
-    data[name] = {
-        "description": description or "自定义分组",
-        "items": list(items or []),
-        "parent": parent,
-    }
-    _save_custom_file(data)
+    with file_lock(CUSTOM_GROUP_FILE):
+        data = _load_custom_file()
+        if name in data:
+            return False, "分组 '%s' 已存在" % name
+        data[name] = {
+            "description": description or "自定义分组",
+            "items": list(items or []),
+            "parent": parent,
+        }
+        _save_custom_file(data)
     return True, "分组 '%s' 已创建(共 %d 项)" % (name, len(items or []))
 
 
@@ -388,16 +391,17 @@ def update_group(name, description=None, items=None, parent=None):
     """修改自定义分组(只改自定义分组, 内置分组只读)。"""
     if name in BUILTIN_GROUPS:
         return False, "内置分组 '%s' 只读, 不能修改" % name
-    data = _load_custom_file()
-    if name not in data:
-        return False, "分组 '%s' 不存在, 用 create_group 创建" % name
-    if description is not None:
-        data[name]["description"] = description
-    if items is not None:
-        data[name]["items"] = list(items)
-    if parent is not None:
-        data[name]["parent"] = parent
-    _save_custom_file(data)
+    with file_lock(CUSTOM_GROUP_FILE):
+        data = _load_custom_file()
+        if name not in data:
+            return False, "分组 '%s' 不存在, 用 create_group 创建" % name
+        if description is not None:
+            data[name]["description"] = description
+        if items is not None:
+            data[name]["items"] = list(items)
+        if parent is not None:
+            data[name]["parent"] = parent
+        _save_custom_file(data)
     return True, "分组 '%s' 已更新" % name
 
 
@@ -405,11 +409,12 @@ def delete_group(name):
     """删除自定义分组(只删自定义分组, 内置分组只读)。"""
     if name in BUILTIN_GROUPS:
         return False, "内置分组 '%s' 只读, 不能删除" % name
-    data = _load_custom_file()
-    if name not in data:
-        return False, "分组 '%s' 不存在" % name
-    del data[name]
-    _save_custom_file(data)
+    with file_lock(CUSTOM_GROUP_FILE):
+        data = _load_custom_file()
+        if name not in data:
+            return False, "分组 '%s' 不存在" % name
+        del data[name]
+        _save_custom_file(data)
     return True, "分组 '%s' 已删除" % name
 
 
@@ -417,17 +422,18 @@ def add_items_to_group(name, item_ids):
     """向分组添加加固项(去重)。"""
     if name in BUILTIN_GROUPS:
         return False, "内置分组 '%s' 只读, 不能修改" % name
-    data = _load_custom_file()
-    if name not in data:
-        return False, "分组 '%s' 不存在" % name
-    existing = set(data[name]["items"])
-    added = 0
-    for iid in item_ids:
-        if iid not in existing:
-            data[name]["items"].append(iid)
-            added += 1
-    data[name]["items"].sort()
-    _save_custom_file(data)
+    with file_lock(CUSTOM_GROUP_FILE):
+        data = _load_custom_file()
+        if name not in data:
+            return False, "分组 '%s' 不存在" % name
+        existing = set(data[name]["items"])
+        added = 0
+        for iid in item_ids:
+            if iid not in existing:
+                data[name]["items"].append(iid)
+                added += 1
+        data[name]["items"].sort()
+        _save_custom_file(data)
     return True, "已向分组 '%s' 添加 %d 个加固项" % (name, added)
 
 
@@ -435,14 +441,15 @@ def remove_items_from_group(name, item_ids):
     """从分组移除加固项。"""
     if name in BUILTIN_GROUPS:
         return False, "内置分组 '%s' 只读, 不能修改" % name
-    data = _load_custom_file()
-    if name not in data:
-        return False, "分组 '%s' 不存在" % name
-    existing = set(data[name]["items"])
-    removed = 0
-    for iid in item_ids:
-        if iid in existing:
-            data[name]["items"].remove(iid)
-            removed += 1
-    _save_custom_file(data)
+    with file_lock(CUSTOM_GROUP_FILE):
+        data = _load_custom_file()
+        if name not in data:
+            return False, "分组 '%s' 不存在" % name
+        existing = set(data[name]["items"])
+        removed = 0
+        for iid in item_ids:
+            if iid in existing:
+                data[name]["items"].remove(iid)
+                removed += 1
+        _save_custom_file(data)
     return True, "已从分组 '%s' 移除 %d 个加固项" % (name, removed)
