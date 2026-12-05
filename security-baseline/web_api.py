@@ -1455,6 +1455,90 @@ def api_baseline_report(request):
         return _error("生成基线报告失败: %s" % e, 500)
 
 
+@route("GET", "/api/report/download")
+def api_report_download(request):
+    """基线扫描报告下载(带防篡改签名, Content-Disposition 附件下载)。
+
+    查询参数 ?fmt=html|json(缺省 html) & ?ids=1,2,3(限定范围):
+    生成报告 + 自动嵌入 HMAC-SHA256 防篡改签名(report_sign),
+    返回文件内容 + Content-Disposition 头(浏览器触发下载);
+    响应头 X-Report-Signed: true 标记已签名, X-Report-Signature 签名前缀(展示用)。
+    """
+    try:
+        from report import collect_report_data, render_html, render_json, _summary
+        import report_sign
+        fmt = request.query_get("fmt", "html") if hasattr(request, "query_get") else "html"
+        if fmt not in ("html", "json"):
+            return _error("不支持的格式: %s(支持 html/json)" % fmt, 400)
+        items = _get_items()
+        ids_param = request.query_get("ids", "") if hasattr(request, "query_get") else ""
+        if ids_param:
+            target_ids = {int(p.strip()) for p in ids_param.split(",") if p.strip().isdigit()}
+            items = {k: v for k, v in items.items() if k in target_ids}
+        if not items:
+            return _error("无有效加固项", 400)
+        check_results = _safe_check_batch(items)
+        rows = collect_report_data(items, check_results)
+        import time as _time
+        ts = _time.strftime("%Y-%m-%d %H:%M:%S")
+        if fmt == "html":
+            content = render_html(rows, title="安全基线扫描报告")
+            content = report_sign.sign_report(content, ts=ts, fmt="html")
+            content_type = "text/html; charset=utf-8"
+            filename = "security-baseline-report-%s.html" % ts.replace(" ", "_").replace(":", "")
+        else:
+            content = render_json(rows, title="安全基线扫描报告")
+            content = report_sign.sign_report(content, ts=ts, fmt="json")
+            content_type = "application/json; charset=utf-8"
+            filename = "security-baseline-report-%s.json" % ts.replace(" ", "_").replace(":", "")
+        # 签名信息(供前端展示"报告已签名防篡改"标记)
+        sign_info = report_sign.get_report_info(content, fmt=fmt)
+        from web_server import Response
+        resp = Response(200, content, content_type)
+        resp.headers["Content-Disposition"] = 'attachment; filename="%s"' % filename
+        resp.headers["X-Report-Signed"] = "true" if sign_info["has_signature"] else "false"
+        resp.headers["X-Report-Signature"] = sign_info["signature_prefix"]
+        resp.headers["X-Report-Signature-Ts"] = sign_info["ts"]
+        resp.headers["X-Report-Signature-Hostname"] = sign_info["hostname"]
+        return resp
+    except Exception as e:
+        return _error("生成报告下载失败: %s" % e, 500)
+
+
+@route("POST", "/api/report/verify")
+def api_report_verify(request):
+    """验证基线扫描报告防篡改签名(完整性校验)。
+
+    请求体 {"content": "<报告内容>", "fmt": "html|json"}:
+    上传/粘贴报告内容, 验证 HMAC-SHA256 签名是否匹配(报告未被篡改);
+    返回 {valid, message, signature_prefix, ts, hostname}:
+      valid=True 签名匹配(报告未被篡改); False 签名不匹配(被篡改)或无签名。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    content = body.get("content") or ""
+    fmt = body.get("fmt") or "html"
+    if not content:
+        return _error("缺少必填参数 content(报告内容)", 400)
+    if fmt not in ("html", "json"):
+        return _error("不支持的格式: %s(支持 html/json)" % fmt, 400)
+    try:
+        import report_sign
+        valid, msg, signature = report_sign.verify_report(content, fmt=fmt)
+        sign_info = report_sign.get_report_info(content, fmt=fmt)
+        return _json({
+            "valid": valid,
+            "message": msg,
+            "signature_prefix": sign_info["signature_prefix"],
+            "ts": sign_info["ts"],
+            "hostname": sign_info["hostname"],
+        })
+    except Exception as e:
+        return _error("验证报告失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/info")
 def api_system_info(request):
     """系统综合信息(与 CLI --mode env-check 配套的增强版)。
