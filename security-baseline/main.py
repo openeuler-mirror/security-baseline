@@ -695,6 +695,7 @@ def run(items, config):
     if mode == "fix":
         dry_run = getattr(config, "dry_run", False)
         sandbox_dir = getattr(config, "sandbox", None)
+        sb = None  # sandbox 对象(在 Sandbox() 创建前统一为 None, 供后续分支判断)
         if dry_run:
             cprint(T("[DRY-RUN] 只打印将执行的动作, 不会真正修改系统配置"), "yellow")
         print(T("执行系统加固"))
@@ -703,6 +704,20 @@ def run(items, config):
         # 收集本次将执行的加固项, 供快照与实际执行共用;
         # 必须在 preflight/impact_assessment 之前定义(它们需要 to_fix)
         to_fix = [key for key in items.keys() if not _should_skip(key)]
+
+        # 风险确认机制: fix 前对所有有风险项(改SSH/重启服务/SELinux/密码策略/
+        # 内核参数/fstab挂载/设备禁用/PAM认证/GRUB引导等)统一提醒,
+        # 并要求确认一次(而非逐项确认); 非 TTY 默认拒绝, --yes/--allow-dangerous 跳过。
+        # 目的: 减少加固工具误操作导致系统故障(锁死会话/服务中断/无法启动)。
+        if not dry_run and sb is None:
+            try:
+                from risk_registry import collect_risky_items, confirm_risky_items
+                risky = collect_risky_items(items, to_fix, DANGEROUS_ITEMS)
+                assume_yes = getattr(config, "assume_yes", False) or getattr(config, "allow_dangerous", False)
+                if not confirm_risky_items(risky, assume_yes=assume_yes, item_count=len(to_fix)):
+                    sys.exit(2)
+            except ImportError:
+                pass  # risk_registry 缺失不影响主流程(向后兼容)
 
         # 中断恢复闭环: fix 启动时检查上次加固是否被中断(Ctrl+C),
         # 有则提示用户恢复选项(继续剩余/回滚已执行/确认已处理),
@@ -821,7 +836,7 @@ def run(items, config):
             pass  # 依赖排序失败不影响主流程
 
         # sandbox 模拟加固: 把目标文件复制到测试目录, 修改只发生在副本上
-        sb = None
+        sb = None  # sandbox 对象占位(在 Sandbox() 创建前统一为 None)
         if sandbox_dir and not dry_run:
             from sandbox import Sandbox
             sb = Sandbox(sandbox_dir)
@@ -2509,6 +2524,13 @@ if __name__ == "__main__":
         dest="clear_log",
         action="store_true",
         help="清空 daemon 修改日志, 配合 --mode daemon-log 使用",
+        default=False,
+    )
+    parser.add_argument(
+        "--yes",
+        dest="assume_yes",
+        action="store_true",
+        help="跳过风险确认(本次加固含风险项时自动确认, 与 --allow-dangerous 等效)",
         default=False,
     )
     parser.add_argument(
