@@ -101,6 +101,20 @@ tr:hover { background: #f8f9fa; }
 .policy-changed { background: #fef9e7; }
 .policy-changed:hover { background: #fdf3d0 !important; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* 加固项表格 toolbar(搜索/过滤/分页)美化 */
+.toolbar { display: flex; gap: 12px; align-items: center; margin: 12px 0;
+           padding: 12px 14px; background: #fff; border-radius: 8px;
+           box-shadow: 0 1px 3px rgba(0,0,0,.06); flex-wrap: wrap; }
+.toolbar input[type=search] { flex: 1; min-width: 200px; padding: 8px 12px;
+       border: 1px solid #ddd; border-radius: 6px; font-size: 14px;
+       transition: border-color .2s; }
+.toolbar input[type=search]:focus { border-color: #3498db; outline: none; }
+.toolbar select { padding: 7px 10px; border: 1px solid #ddd; border-radius: 6px;
+                  font-size: 13px; background: #fff; }
+.toolbar .item-count { margin-left: auto; color: #7f8c8d; font-size: 13px; }
+.toolbar .pager { display: flex; gap: 6px; align-items: center; font-size: 13px; color: #555; }
+.toolbar .pager button { padding: 4px 10px; }
 </style>
 </head>
 <body>
@@ -137,6 +151,28 @@ tr:hover { background: #f8f9fa; }
         <button class="btn btn-success" onclick="runFixSelected()">🛠️ 加固选中</button>
         <label style="margin-left:10px;font-size:13px"><input type="checkbox" id="parallelFix"> 并行执行</label>
         <button class="btn btn-warning" onclick="loadItems()">🔄 刷新</button>
+      </div>
+      <div class="toolbar">
+        <input type="search" id="itemSearch" placeholder="搜索编号/描述..." oninput="onItemFilterChange()">
+        <select id="itemSeverity" onchange="onItemFilterChange()">
+          <option value="">全部危害</option>
+          <option value="high">高危</option>
+          <option value="medium">中危</option>
+          <option value="low">低危</option>
+        </select>
+        <label style="font-size:13px;color:#555"><input type="checkbox" id="itemOnlyFail" onchange="onItemFilterChange()"> 只看未通过</label>
+        <span id="itemCount" class="item-count"></span>
+        <span class="pager">
+          <button class="btn btn-sm" onclick="itemPage(-1)">‹</button>
+          <span id="itemPageInfo"></span>
+          <button class="btn btn-sm" onclick="itemPage(1)">›</button>
+          <select id="itemPageSize" onchange="onItemPageSizeChange()">
+            <option value="20">20/页</option>
+            <option value="50" selected>50/页</option>
+            <option value="100">100/页</option>
+            <option value="500">全部</option>
+          </select>
+        </span>
       </div>
       <div id="itemsTable"><div class="loading">加载中...</div></div>
     </div>
@@ -284,6 +320,46 @@ tr:hover { background: #f8f9fa; }
 
 <script>
 let allItems = [];
+let itemState = { page: 1, pageSize: 50, search: '', severity: '', onlyFail: false };
+let _searchTimer = null;
+
+function onItemFilterChange() {
+  // 搜索防抖(300ms), 避免每次按键都重渲染; 其他过滤立即生效
+  clearTimeout(_searchTimer);
+  _searchTimer = setTimeout(() => {
+    itemState.search = document.getElementById('itemSearch').value.toLowerCase();
+    itemState.severity = document.getElementById('itemSeverity').value;
+    itemState.onlyFail = document.getElementById('itemOnlyFail').checked;
+    itemState.page = 1;
+    renderItems(allItems);
+  }, 300);
+}
+
+function onItemPageSizeChange() {
+  itemState.pageSize = parseInt(document.getElementById('itemPageSize').value);
+  itemState.page = 1;
+  renderItems(allItems);
+}
+
+function itemPage(delta) {
+  const total = filteredItems().length;
+  const pages = Math.max(1, Math.ceil(total / itemState.pageSize));
+  itemState.page = Math.min(pages, Math.max(1, itemState.page + delta));
+  renderItems(allItems);
+}
+
+function filteredItems() {
+  return allItems.filter(it => {
+    if (itemState.severity && it.severity !== itemState.severity) return false;
+    if (itemState.onlyFail && it.satisfied === true) return false;
+    if (itemState.search) {
+      const hay = (it.id + ' ' + (it.description || '')).toLowerCase();
+      if (hay.indexOf(itemState.search) < 0) return false;
+    }
+    return true;
+  });
+}
+
 
 function showToast(msg, type) {
   const t = document.getElementById('toast');
@@ -315,22 +391,40 @@ function loadItems() {
 }
 
 function renderItems(items) {
+  const filtered = filteredItems();
+  const total = filtered.length;
+  const pageSize = itemState.pageSize;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  if (itemState.page > pages) itemState.page = pages;
+  const start = (itemState.page - 1) * pageSize;
+  const pageItems = filtered.slice(start, start + pageSize);
+
   let html = '<table><thead><tr><th><input type="checkbox" id="selectAll" onchange="toggleAll(this)"></th>' +
-    '<th>编号</th><th>加固项</th><th>危害</th><th>类型</th><th>详情</th><th>操作</th></tr></thead><tbody>';
-  items.forEach(it => {
+    '<th>编号</th><th>加固项</th><th>危害</th><th>类型</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+  if (pageItems.length === 0) {
+    html += '<tr><td colspan="7" style="text-align:center;color:#95a5a6;padding:2em">无匹配项</td></tr>';
+  }
+  pageItems.forEach(it => {
+    const statusBadge = it.satisfied === true ? '<span class="badge ok">满足</span>'
+      : it.satisfied === false ? '<span class="badge fail">未通过</span>'
+      : '<span style="color:#95a5a6">-</span>';
     html += '<tr>' +
       '<td><input type="checkbox" class="item-check" data-id="' + it.id + '"></td>' +
       '<td>' + it.id + '</td>' +
       '<td>' + it.description + '</td>' +
       '<td><span class="badge ' + it.severity + '">' + it.severity + '</span></td>' +
       '<td>' + (it.type === 'declarative' ? '声明式' : '内置') + '</td>' +
-        '<td><button class="btn btn-primary btn-sm" onclick="viewItemPlan('' + it.id + '')">详情</button></td>' +
-        '<td><button class="btn btn-success btn-sm" onclick="confirmFixItem('' + it.id + '')">加固</button> ' +
-        '<button class="btn btn-warning btn-sm" onclick="recoverItem('' + it.id + '')">恢复</button></td>' +
+      '<td>' + statusBadge + '</td>' +
+      '<td>' +
+      '<button class="btn btn-primary btn-sm" onclick="viewItemPlan(' + it.id + ')">详情</button> ' +
+      '<button class="btn btn-success btn-sm" onclick="confirmFixItem(' + it.id + ')">加固</button> ' +
+      '<button class="btn btn-warning btn-sm" onclick="recoverItem(' + it.id + ')">恢复</button></td>' +
       '</tr>';
   });
   html += '</tbody></table>';
   document.getElementById('itemsTable').innerHTML = html;
+  document.getElementById('itemCount').textContent = '共 ' + total + ' 项';
+  document.getElementById('itemPageInfo').textContent = itemState.page + ' / ' + pages;
 }
 
 function toggleAll(cb) {
@@ -347,7 +441,11 @@ function runCheck() {
   showToast('正在检测...', 'info');
   api('/api/check', {method: 'POST'}).then(d => {
     showToast('检测完成: ' + d.passed + ' 通过 / ' + d.failed + ' 未通过', 'success');
-    renderCheckResults(d.results);
+    // check 结果状态写回 allItems(让'只看未通过'与状态列生效, 数据源统一)
+    const map = {};
+    (d.results || []).forEach(r => map[r.id] = r.satisfied);
+    allItems.forEach(it => { if (it.id in map) it.satisfied = map[it.id]; });
+    renderItems(allItems);
   });
 }
 
