@@ -26,6 +26,7 @@ try:
     import access_fixed_ext
     import service_security_ext
     import dengbao_identity_ext
+    import dengbao_audit_ext
     _EXT_MODULES = (
         account_fixed_ext,
         network_fixed_ext,
@@ -36,6 +37,7 @@ try:
         access_fixed_ext,
         service_security_ext,
         dengbao_identity_ext,
+        dengbao_audit_ext,
     )
 except ImportError:
     _EXT_MODULES = ()
