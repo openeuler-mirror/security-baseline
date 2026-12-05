@@ -299,7 +299,14 @@ def append_line(new_line, file, dedup=True):  # 向文件添加一行
         existing = grep_find("^" + _grep_escape(new_line) + "$", file)
         if existing:
             return False
-    command = 'echo "' + new_line + '" >>' + shlex.quote(file)
+    # shell 特殊字符防护(历史缺陷修复):
+    #   旧实现用双引号包裹: 含 `"` 时引号被吃掉(内容失真);
+    #   含 `$`/反引号被 shell 变量展开/命令替换(配置写入值完全失真,
+    #   且反引号会真实执行命令, 属安全风险)。
+    #   改为单引号包裹 + 内部单引号转义('\''): 单引号内全字面量,
+    #   echo 原样输出, 彻底规避双引号/变量展开/命令替换。
+    safe_line = new_line.replace("'", "'\\''")
+    command = "echo '" + safe_line + "' >>" + shlex.quote(file)
     run_shell(command)
     return True
 
