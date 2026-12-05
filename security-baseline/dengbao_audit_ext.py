@@ -174,6 +174,21 @@ class RESTRICT_CRON(BaseFix):  # 等保 8.1.4.2 限制 cron 使用
         return _file_exists("/etc/cron.allow")
 
     def run(self):
+        # 记录 cron.allow/cron.deny 初始状态(是否存在 + 内容), recovery 精确还原
+        # (修复硬编码 rm cron.allow 回滚: 初始已有 cron.allow 被删后回滚不一致)
+        import json
+        state_file = os.path.join(Initial_dir, "cron_restrict_state.json")
+        os.makedirs(Initial_dir, exist_ok=True)
+        state = {
+            "allow_exists": _file_exists("/etc/cron.allow"),
+            "deny_exists": _file_exists("/etc/cron.deny"),
+            "allow_content": open("/etc/cron.allow", encoding="utf-8").read()
+                if _file_exists("/etc/cron.allow") else "",
+            "deny_content": open("/etc/cron.deny", encoding="utf-8").read()
+                if _file_exists("/etc/cron.deny") else "",
+        }
+        with open(state_file, "w", encoding="utf-8") as f:
+            json.dump(state, f)
         # 建立白名单(默认 root), 删除 deny 使白名单生效
         if not _file_exists("/etc/cron.allow"):
             with open("/etc/cron.allow", "w", encoding="utf-8") as f:
@@ -182,7 +197,24 @@ class RESTRICT_CRON(BaseFix):  # 等保 8.1.4.2 限制 cron 使用
             run_shell("rm -f /etc/cron.deny", False)
 
     def recovery(self, backup_path=Initial_dir):
-        run_shell("rm -f /etc/cron.allow", False)
+        # 从 JSON 记录精确还原 cron.allow/cron.deny 初始状态
+        import json
+        state_file = os.path.join(backup_path, "cron_restrict_state.json")
+        if not _file_exists(state_file):
+            return
+        with open(state_file, encoding="utf-8") as f:
+            state = json.load(f)
+        # cron.allow: 初始无则删, 初始有则恢复原内容
+        if state["allow_exists"]:
+            with open("/etc/cron.allow", "w", encoding="utf-8") as f:
+                f.write(state["allow_content"])
+        else:
+            run_shell("rm -f /etc/cron.allow", False)
+        # cron.deny: 初始有则恢复原内容(recovery 时被 run 删了)
+        if state["deny_exists"]:
+            with open("/etc/cron.deny", "w", encoding="utf-8") as f:
+                f.write(state["deny_content"])
+        run_shell("rm -f " + state_file, False)
 
 
 class RESTRICT_AT(BaseFix):  # 等保 8.1.4.2 限制 at 使用
@@ -198,6 +230,21 @@ class RESTRICT_AT(BaseFix):  # 等保 8.1.4.2 限制 at 使用
         return _file_exists("/etc/at.allow")
 
     def run(self):
+        # 记录 at.allow/at.deny 初始状态(是否存在 + 内容), recovery 精确还原
+        # (与 362 同缺陷: 硬编码 rm at.allow, 初始已有文件被删后回滚不一致)
+        import json
+        state_file = os.path.join(Initial_dir, "at_restrict_state.json")
+        os.makedirs(Initial_dir, exist_ok=True)
+        state = {
+            "allow_exists": _file_exists("/etc/at.allow"),
+            "deny_exists": _file_exists("/etc/at.deny"),
+            "allow_content": open("/etc/at.allow", encoding="utf-8").read()
+                if _file_exists("/etc/at.allow") else "",
+            "deny_content": open("/etc/at.deny", encoding="utf-8").read()
+                if _file_exists("/etc/at.deny") else "",
+        }
+        with open(state_file, "w", encoding="utf-8") as f:
+            json.dump(state, f)
         if not _file_exists("/etc/at.allow"):
             with open("/etc/at.allow", "w", encoding="utf-8") as f:
                 f.write("root\n")
@@ -205,7 +252,22 @@ class RESTRICT_AT(BaseFix):  # 等保 8.1.4.2 限制 at 使用
             run_shell("rm -f /etc/at.deny", False)
 
     def recovery(self, backup_path=Initial_dir):
-        run_shell("rm -f /etc/at.allow", False)
+        # 从 JSON 记录精确还原 at.allow/at.deny 初始状态
+        import json
+        state_file = os.path.join(backup_path, "at_restrict_state.json")
+        if not _file_exists(state_file):
+            return
+        with open(state_file, encoding="utf-8") as f:
+            state = json.load(f)
+        if state["allow_exists"]:
+            with open("/etc/at.allow", "w", encoding="utf-8") as f:
+                f.write(state["allow_content"])
+        else:
+            run_shell("rm -f /etc/at.allow", False)
+        if state["deny_exists"]:
+            with open("/etc/at.deny", "w", encoding="utf-8") as f:
+                f.write(state["deny_content"])
+        run_shell("rm -f " + state_file, False)
 
 
 class GRUB_PASSWORD(BaseFix):  # 等保 8.1.4.4 引导安全
