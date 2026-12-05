@@ -80,32 +80,53 @@ class LOCKING_INVAILD_USER(BaseFix):  # 锁定无效账号
         self.suggestion = "锁定 listen/gdm/webservd/nobody 等无效账户, 防止被用作后门"
 
     def run(self):
+        # 记录初始状态: useradd 文件备份 + 各 Lock_user 锁定状态
+        # (修复硬编码 INACTIVE=-1/无条件解锁回滚: 初始已加固态被破坏)
+        import json
+        state_file = os.path.join(Initial_dir, "lock_user_state.json")
+        os.makedirs(Initial_dir, exist_ok=True)
+        backup_file(Initial_dir, "/etc/default/useradd")
         Lock_users = self.config.Lock_users
+        lock_state = {}
+        for Lock_user in Lock_users:
+            command = "passwd -S " + Lock_user + " 2>/dev/null"
+            out = run_shell(command, False)
+            if out:
+                lock_state[Lock_user] = out[0].split(" ")[1]  # LK/PS/NP
+        with open(state_file, "w", encoding="utf-8") as f:
+            json.dump(lock_state, f)
         for Lock_user in Lock_users:
             command = "id " + Lock_user + " 2>/dev/null | wc -l"
             num = run_shell(command, False)[0]
             if num == "1" or num == 1:
                 command = "passwd -l " + Lock_user + " &>/dev/null"
                 run_shell(command, False)
-        sed_replace(
-            grep_find("^INACTIVE", "/etc/default/useradd")[0],
-            "INACTIVE=0",
-            "/etc/default/useradd",
-        )
+        flags = grep_find("^INACTIVE", "/etc/default/useradd")
+        if flags:
+            sed_replace(flags[0], "INACTIVE=0", "/etc/default/useradd")
+        else:
+            append_line("INACTIVE=0", "/etc/default/useradd")
 
     def recovery(self, backup_path=""):  # 对锁定的账户予以解封
-        Lock_users = self.config.Lock_users
-        for Lock_user in Lock_users:
+        # 1. useradd 文件从备份恢复(初始 INACTIVE 值精确还原)
+        reset_file(backup_path or Initial_dir, "/etc/default/useradd")
+        # 2. 各 Lock_user 按记录的初始锁定状态还原(初始 LK 保持锁,
+        #    初始 PS 解锁; 修复无条件解锁导致已锁定账户被解开)
+        import json
+        state_file = os.path.join(backup_path or Initial_dir, "lock_user_state.json")
+        if not os.path.exists(state_file):
+            return
+        with open(state_file, encoding="utf-8") as f:
+            lock_state = json.load(f)
+        for Lock_user, init_status in lock_state.items():
             command = "id " + Lock_user + " 2>/dev/null | wc -l"
             num = run_shell(command, False)[0]
             if num == "1" or num == 1:
-                command = "passwd -u " + Lock_user + " &>/dev/null"
-                run_shell(command, False)
-        sed_replace(
-            grep_find("^INACTIVE", "/etc/default/useradd")[0],
-            "INACTIVE=-1",
-            "/etc/default/useradd",
-        )
+                if init_status == "LK":
+                    run_shell("passwd -l " + Lock_user + " &>/dev/null", False)
+                else:
+                    run_shell("passwd -u " + Lock_user + " &>/dev/null", False)
+        run_shell("rm -f " + state_file, False)
 
     def check(self):
         Lock_users = self.config.Lock_users
@@ -531,13 +552,9 @@ class SYSLOG(BaseFix):  # 配置系统日志到路径
         self.suggestion = "配置本地日志分级存储(messages/cron/secure), 便于审计与追溯"
 
     def run(self):
-        # remove_line('^*.err;kern.debug;daemon.notice',path)
-        # remove_line('^cron.*', path)
-        # remove_line("^authpriv.*",path)
-
-        # append_line('*.err;kern.debug;daemon.notice;        /var/log/messages',path)
-        # append_line('cron.*                                 /var/log/cron',path)
-        # append_line('authpriv.*                             /var/log/secure',path)
+        # 先备份 rsyslog.conf, recovery 恢复原始行内容
+        # (修复注释化回滚: 初始有效行被注释后 check=False 不一致)
+        backup_file(Initial_dir, self.path)
         try:
             sed_replace(
                 grep_find("^*.err;kern.debug;daemon.notice", self.path)[0],
@@ -571,9 +588,9 @@ class SYSLOG(BaseFix):  # 配置系统日志到路径
         run_shell("systemctl restart rsyslog")
 
     def recovery(self, backup_path=Initial_dir):
-        comment_out_line(self.path, "*.err;kern.debug;daemon.notice", "#")
-        comment_out_line(self.path, "cron.*", "#")
-        comment_out_line(self.path, "authpriv.*", "#")
+        # 从备份恢复原始 rsyslog.conf 内容(初始有效行恢复有效行,
+        # 初始无行回到无行; 比注释化更精确)
+        reset_file(backup_path, self.path)
         run_shell("systemctl restart rsyslog")  # 生效设置
 
     def check(self, backup_path=Initial_dir):
