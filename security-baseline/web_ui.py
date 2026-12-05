@@ -111,6 +111,11 @@ tr:hover { background: #f8f9fa; }
 .user-badge { font-size: 13px; color: #7f8c8d; }
 .user-badge a { text-decoration: none; }
 
+/* 报告签名标记(报告已嵌入 HMAC-SHA256 防篡改签名) */
+.sign-badge { font-size: 12px; background: #27ae60; color: #fff;
+              padding: 3px 10px; border-radius: 12px; font-weight: 600;
+              cursor: help; }
+
 /* 系统管理(tab-sysadmin)美化 */
 .sysadmin-section { background: #fff; border-radius: 8px; padding: 18px;
                     margin-bottom: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.08);
@@ -209,6 +214,12 @@ tr:hover { background: #f8f9fa; }
         <button class="btn btn-success" onclick="runFixSelected()">🛠️ 加固选中</button>
         <label style="margin-left:10px;font-size:13px"><input type="checkbox" id="parallelFix"> 并行执行</label>
         <button class="btn btn-warning" onclick="loadItems()">🔄 刷新</button>
+        <span style="margin-left:auto;display:flex;gap:8px;align-items:center">
+          <button class="btn btn-primary" onclick="downloadReport('html')">📥 下载报告(HTML)</button>
+          <button class="btn btn-primary" onclick="downloadReport('json')">📥 下载报告(JSON)</button>
+          <button class="btn btn-warning" onclick="showVerifyReportModal()">🔏 验证报告</button>
+          <span id="reportSignBadge" class="sign-badge" style="display:none" title="报告已嵌入 HMAC-SHA256 防篡改签名">🔏 已签名</span>
+        </span>
       </div>
       <div class="toolbar">
         <input type="search" id="itemSearch" placeholder="搜索编号/描述..." oninput="onItemFilterChange()">
@@ -723,6 +734,81 @@ function getSelectedIds() {
   const ids = [];
   document.querySelectorAll('.item-check:checked').forEach(c => ids.push(parseInt(c.dataset.id)));
   return ids;
+}
+
+// ============ 报告下载与验证(防篡改签名) ============
+
+// 下载报告(带防篡改签名, 浏览器触发附件下载)
+function downloadReport(fmt) {
+  showToast('正在生成报告(带防篡改签名)...', 'info');
+  fetch('/api/report/download?fmt=' + fmt, {credentials: 'same-origin'}).then(r => {
+    if (r.status !== 200) {
+      return r.json().then(d => { showToast(d.error || '生成报告失败', 'error'); });
+    }
+    const signed = r.headers.get('X-Report-Signed') === 'true';
+    const sigPrefix = r.headers.get('X-Report-Signature') || '';
+    const sigTs = r.headers.get('X-Report-Signature-Ts') || '';
+    const sigHost = r.headers.get('X-Report-Signature-Hostname') || '';
+    return r.text().then(content => {
+      const blob = new Blob([content], {type: fmt === 'json' ? 'application/json' : 'text/html'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const ts = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      a.download = 'security-baseline-report-' + ts + '.' + fmt;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      const badge = document.getElementById('reportSignBadge');
+      if (signed && badge) {
+        badge.style.display = 'inline-block';
+        badge.title = '报告已嵌入 HMAC-SHA256 防篡改签名\n签名前缀: ' + sigPrefix + '\n时间: ' + sigTs + '\n主机: ' + sigHost;
+      }
+      showToast('报告已下载(带防篡改签名 ' + sigPrefix + ')', 'success');
+    });
+  }).catch(e => {
+    if (e && e.need_login) return;
+    showToast('下载报告失败: ' + (e.message || e), 'error');
+  });
+}
+
+// 验证报告防篡改签名弹窗(粘贴报告内容验证完整性)
+function showVerifyReportModal() {
+  let html = '<h3>验证报告防篡改签名</h3>' +
+    '<p style="color:#7f8c8d;font-size:13px">粘贴基线扫描报告内容(HTML 或 JSON), 验证 HMAC-SHA256 签名是否匹配(报告未被篡改)</p>' +
+    '<div class="form-group"><label>报告格式</label><select id="vrFmt"><option value="html">HTML</option><option value="json">JSON</option></select></div>' +
+    '<div class="form-group"><label>报告内容</label><textarea id="vrContent" rows="10" style="width:100%;font-family:monospace;font-size:12px" placeholder="粘贴报告内容..."></textarea></div>' +
+    '<div id="vrResult" style="min-height:40px;margin:10px 0"></div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+    '<button class="btn" onclick="hideModal()">关闭</button>' +
+    '<button class="btn btn-primary" onclick="verifyReport()">验证签名</button></div>';
+  showModal('验证报告防篡改签名', html);
+}
+
+function verifyReport() {
+  const fmt = document.getElementById('vrFmt').value;
+  const content = document.getElementById('vrContent').value;
+  const resultEl = document.getElementById('vrResult');
+  if (!content.trim()) { showToast('请粘贴报告内容', 'error'); return; }
+  resultEl.innerHTML = '<div class="loading">验证中...</div>';
+  api('/api/report/verify', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({content: content, fmt: fmt})}).then(d => {
+    if (d.error) { resultEl.innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.valid) {
+      resultEl.innerHTML = '<div style="background:#d4edda;color:#155724;padding:12px;border-radius:6px;border-left:4px solid #27ae60">' +
+        '<b>✓ 签名验证通过</b><br>' + d.message +
+        (d.signature_prefix ? '<br><small>签名前缀: ' + d.signature_prefix + '</small>' : '') +
+        (d.ts ? '<br><small>时间: ' + d.ts + '</small>' : '') +
+        (d.hostname ? '<br><small>主机: ' + d.hostname + '</small>' : '') + '</div>';
+    } else {
+      resultEl.innerHTML = '<div style="background:#f8d7da;color:#721c24;padding:12px;border-radius:6px;border-left:4px solid #c0392b">' +
+        '<b>✗ 签名验证失败</b><br>' + d.message + '</div>';
+    }
+  }).catch(e => {
+    if (e && e.need_login) return;
+    resultEl.innerHTML = '<div class="error">验证请求失败</div>';
+  });
 }
 
 function runCheck() {
