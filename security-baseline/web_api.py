@@ -2224,6 +2224,112 @@ def api_system_certificate_detail(request):
         return _error("获取证书详情失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/integrity")
+def api_system_integrity(request):
+    """文件完整性变更检测(与基线比对, 发现新增/删除/修改/权限变更)。
+
+    查询参数 ?files=/etc/passwd,/etc/shadow(逗号分隔, 缺省默认 12 个关键文件):
+    返回 {changes: [{path, change_type, detail, severity}],
+    total_changes, has_critical, baseline_ts, checked_files}:
+    change_type: modified/deleted/created/mode_changed/missing;
+    severity: critical/high/medium(critical 在前)。
+    """
+    try:
+        import sysadmin
+        watch_files = None
+        files_param = request.query_get("files") if hasattr(request, "query_get") else None
+        if files_param:
+            watch_files = [f.strip() for f in files_param.split(",") if f.strip()]
+        result = sysadmin.check_integrity(watch_files=watch_files)
+        if "error" in result:
+            return _error(result["error"], 400)
+        return _json(result)
+    except Exception as e:
+        return _error("检测文件完整性失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/integrity/baseline")
+def api_system_integrity_baseline(request):
+    """建立文件完整性基线(记录关键文件当前状态, 供后续变更检测)。
+
+    请求体 {"files": ["/etc/passwd", "/etc/shadow"]}(可选, 缺省默认 12 个):
+    返回 {created, total, updated, baseline_file, ts, files}:
+    created 为新建/更新状态, total 为记录文件数。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        body = {}
+    watch_files = body.get("files") if isinstance(body, dict) else None
+    try:
+        import sysadmin
+        result = sysadmin.build_integrity_baseline(watch_files=watch_files)
+        if not result.get("created"):
+            return _error(result.get("message", "建立基线失败"), 500)
+        return _json(result)
+    except Exception as e:
+        return _error("建立完整性基线失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/integrity/watch-files")
+def api_system_integrity_watch_files(request):
+    """列出当前监控的文件列表(基线中的文件及其状态)。
+
+    返回 {files: [{path, exists, md5_prefix, size, mode, checked_at, custom}],
+    total, baseline_file, baseline_ts}:
+    custom 标记自定义添加的监控文件(区别于默认列表)。
+    """
+    try:
+        import sysadmin
+        result = sysadmin.list_watch_files()
+        return _json(result)
+    except Exception as e:
+        return _error("获取监控文件列表失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/integrity/watch-files")
+def api_system_integrity_add_watch(request):
+    """添加监控文件到基线(自定义监控文件, 高危操作记录审计日志)。
+
+    请求体 {"path": "/etc/custom.conf"}: 必须是绝对路径。
+    返回添加结果; 下次 check_integrity 将检测此文件变更。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    path = (body.get("path") or "").strip()
+    if not path:
+        return _error("缺少必填参数 path(绝对路径)", 400)
+    try:
+        import sysadmin
+        success, msg = sysadmin.add_watch_file(path)
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("添加监控文件失败: %s" % e, 500)
+
+
+@route("DELETE", "/api/system/integrity/watch-files")
+def api_system_integrity_remove_watch(request):
+    """从基线移除监控文件(停止监控, 高危操作记录审计日志)。
+
+    查询参数 ?path=<文件路径>(必填): 返回移除结果。
+    """
+    path = request.query_get("path") if hasattr(request, "query_get") else None
+    if not path:
+        return _error("缺少必填参数 path(文件路径)", 400)
+    try:
+        import sysadmin
+        success, msg = sysadmin.remove_watch_file(path)
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 404)
+    except Exception as e:
+        return _error("移除监控文件失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/status-summary")
 def api_system_status_summary(request):
     """系统状态摘要(系统信息 + 关键服务状态 + 网络摘要, 一页看板)。
