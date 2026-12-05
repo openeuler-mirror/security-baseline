@@ -53,6 +53,13 @@ DEFAULT_POLICY = {
         "password": None,         # GRUB 引导口令(等保364), 缺省 None 时 run 生成随机口令并警告,
                                   # 生产环境必须设置自定义强口令: --mode policy --schedule-action set --ext-name grub.password --file <强口令>
     },
+    "lean": {
+        # 精简模式包含的加固项 ID 集合(默认最初 22 个内置项 ID 1~28 去 15~20)。
+        # 用户可配置为任意 ID 列表自定义精简范围: --mode policy --policy-action set
+        #   --ext-name lean.items --file "[1,2,3,4,340,341]"
+        # 设为 null 回退默认(22 内置项); 设为空列表 [] 表示不启用精简过滤。
+        "items": None,
+    },
 }
 
 _POLICY_CACHE = None
