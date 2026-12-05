@@ -2943,8 +2943,30 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         raise
     except Exception as e:
+        # 全局异常兜底: 给用户友好的错误提示(类型/简要原因/建议),
+        # 完整堆栈写日志文件(不直接抛裸 traceback 给用户看)
         logger.error("未捕获异常: %s: %s", type(e).__name__, e)
         logger.debug("未捕获异常堆栈", exc_info=True)
-        raise
+        err_type = type(e).__name__
+        err_msg = str(e)
+        # 常见错误的友好建议
+        hints = {
+            "PermissionError": "权限不足, 请用 root 或 sudo 执行",
+            "FileNotFoundError": "文件不存在, 检查路径是否正确或系统环境差异",
+            "UnboundLocalError": "代码缺陷(局部变量未赋值), 请反馈给维护者",
+            "JSONDecodeError": "配置文件 JSON 格式错误, 检查 policy.json/groups.json 语法",
+            "ConnectionError": "网络连接失败, 检查网络/防火墙/目标地址可达性",
+            "TimeoutError": "操作超时, 可能是命令卡死或系统负载过高, 可增大 --item-timeout",
+            "OSError": "系统调用失败, 检查磁盘空间/文件系统只读/权限",
+        }
+        print_line()
+        cprint("操作失败: %s" % err_type, "red")
+        if err_msg:
+            cprint("原因: %s" % err_msg[:200], "red")
+        hint = hints.get(err_type)
+        if hint:
+            cprint("建议: %s" % hint, "yellow")
+        cprint("详细堆栈已写入日志(/var/log/security-baseline/), 排查请加 --debug 或查看日志", "blue")
+        sys.exit(1)
 
     # if config.mode=='fix':
