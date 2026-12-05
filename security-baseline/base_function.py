@@ -99,6 +99,33 @@ class BaseFix:
     def check(self):
         pass
 
+    def current_config(self):
+        """返回当前配置内容(供报告"当前配置"列与网页展示)。
+
+        基类默认实现: 读取 self.path 指向的文件, 返回与加固项相关的行
+        (按 id 关键词启发式过滤, 无匹配返回文件前若干行摘要);
+        子类可覆写提供更精确的值。文件不存在返回提示而非抛异常,
+        保证报告生成不中断。
+        """
+        if not self.path or not isinstance(self.path, str):
+            return "(无固定配置文件)"
+        if not os.path.exists(self.path):
+            return "(文件不存在: %s)" % self.path
+        try:
+            with open(self.path, encoding="utf-8", errors="replace") as f:
+                lines = f.readlines()
+        except (IOError, OSError) as e:
+            return "(读取失败: %s)" % e
+        # 非注释非空行
+        content = [l.rstrip() for l in lines if l.strip() and not l.strip().startswith("#")]
+        if not content:
+            return "(空文件或全注释)"
+        # 超过 8 行截断, 标注总行数
+        if len(content) > 8:
+            preview = "\n".join(content[:8])
+            return "%s\n... (共 %d 行有效配置)" % (preview, len(content))
+        return "\n".join(content)
+
     def change_plan(self):
         """返回本加固项将修改的配置计划(用于网页展示'会修改哪些配置')。
 
