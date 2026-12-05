@@ -892,3 +892,323 @@ def get_top_processes(n=10, sort_by="cpu"):
         if len(p["command"]) > 60:
             p["command"] = p["command"][:60] + "..."
     return top
+
+
+# ---------------- 计划任务管理(crontab) ----------------
+
+def list_cron_jobs(user=None):
+    """列出计划任务(crontab -l 解析 + /etc/cron.d 扫描)。
+
+    参数 user: 指定用户(缺省当前用户)。
+    返回 {user_crontab: [{schedule, command, comment, enabled, source}],
+          system_cron_d: [{file, schedule, user, command}],
+          special: {daily, weekly, monthly, hourly} 特殊目录任务数}。
+    """
+    result = {"user_crontab": [], "system_cron_d": [], "special": {}}
+    # 当前用户 crontab(crontab -l)
+    cmd = "crontab -l 2>/dev/null"
+    if user:
+        safe_user = re.sub(r"[^a-zA-Z0-9_-]", "", user)
+        if safe_user:
+            cmd = "crontab -l -u %s 2>/dev/null" % safe_user
+    rc, out = _run(cmd, timeout=10)
+    for line in out:
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            # 注释行(可能是禁用任务或说明)
+            if len(line) > 2 and not line.startswith("# "):
+                # 被注释禁用的任务(# 开头但内容像 cron 行)
+                cron_part = line.lstrip("#").strip()
+                parts = cron_part.split(None, 5)
+                if len(parts) >= 6 and _is_cron_schedule(parts[:5]):
+                    result["user_crontab"].append({
+                        "schedule": " ".join(parts[:5]),
+                        "command": parts[5],
+                        "comment": "",
+                        "enabled": False,
+                        "source": "crontab",
+                    })
+            else:
+                # 纯注释(说明文字)
+                continue
+        else:
+            # 启用的任务行
+            parts = line.split(None, 5)
+            if len(parts) >= 6 and _is_cron_schedule(parts[:5]):
+                result["user_crontab"].append({
+                    "schedule": " ".join(parts[:5]),
+                    "command": parts[5],
+                    "comment": "",
+                    "enabled": True,
+                    "source": "crontab",
+                })
+            elif line.startswith("@"):
+                # 特殊时间宏(@daily @weekly @reboot 等)
+                parts = line.split(None, 1)
+                if len(parts) == 2:
+                    result["user_crontab"].append({
+                        "schedule": parts[0],
+                        "command": parts[1],
+                        "comment": "",
+                        "enabled": True,
+                        "source": "crontab",
+                    })
+    # /etc/cron.d 系统级任务
+    cron_d = "/etc/cron.d"
+    if os.path.isdir(cron_d):
+        try:
+            for fname in sorted(os.listdir(cron_d)):
+                fpath = os.path.join(cron_d, fname)
+                if not os.path.isfile(fpath) or fname.startswith("."):
+                    continue
+                try:
+                    with open(fpath, encoding="utf-8", errors="replace") as f:
+                        for line in f:
+                            line = line.strip()
+                            if not line or line.startswith("#"):
+                                continue
+                            parts = line.split(None, 6)
+                            # cron.d 格式: schedule user command(比 crontab 多 user 字段)
+                            if len(parts) >= 7 and _is_cron_schedule(parts[:5]):
+                                result["system_cron_d"].append({
+                                    "file": fname,
+                                    "schedule": " ".join(parts[:5]),
+                                    "user": parts[5],
+                                    "command": parts[6],
+                                })
+                            elif line.startswith("@"):
+                                parts = line.split(None, 2)
+                                if len(parts) == 3:
+                                    result["system_cron_d"].append({
+                                        "file": fname,
+                                        "schedule": parts[0],
+                                        "user": parts[1],
+                                        "command": parts[2],
+                                    })
+                except (IOError, OSError):
+                    continue
+        except (IOError, OSError):
+            pass
+    # 特殊目录任务数统计(cron.daily/weekly/monthly/hourly)
+    for special_name, special_dir in (("daily", "/etc/cron.daily"),
+                                      ("weekly", "/etc/cron.weekly"),
+                                      ("monthly", "/etc/cron.monthly"),
+                                      ("hourly", "/etc/cron.hourly")):
+        if os.path.isdir(special_dir):
+            try:
+                count = len([f for f in os.listdir(special_dir)
+                             if os.path.isfile(os.path.join(special_dir, f)) and not f.startswith(".")])
+                result["special"][special_name] = count
+            except (IOError, OSError):
+                result["special"][special_name] = 0
+        else:
+            result["special"][special_name] = 0
+    return result
+
+
+def _is_cron_schedule(parts):
+    """判断前 5 个字段是否是合法的 cron 时间表达式(分 时 日 月 周)。
+
+    宽松校验: 每字段是数字/*/,-/混合/步长(*/n)/范围(n-m)/列表(n,m)。
+    """
+    if len(parts) != 5:
+        return False
+    for field in parts:
+        if not field:
+            return False
+        # 允许: 数字 * , - / @ 字符组合
+        if not re.match(r"^[\d*,\-/]+$|^@(daily|weekly|monthly|yearly|reboot|hourly)$", field):
+            return False
+    return True
+
+
+def add_cron_job(schedule, command, user=None, comment=""):
+    """添加计划任务(crontab 追加, 高危操作记录审计日志)。
+
+    参数:
+      schedule  cron 时间表达式(分 时 日 月 周, 如 "0 2 * * *")或宏(@daily)
+      command   执行命令
+      user      目标用户(缺省当前用户)
+      comment   注释(可选, 加在任务前一行)
+    返回 (success, message)。
+    """
+    # 时间表达式校验
+    if not schedule:
+        return False, "缺少时间表达式(schedule)"
+    if schedule.startswith("@"):
+        if not re.match(r"^@(daily|weekly|monthly|yearly|reboot|hourly)$", schedule):
+            return False, "非法时间宏: %s(支持 @daily/@weekly/@monthly/@yearly/@reboot/@hourly)" % schedule
+    else:
+        parts = schedule.split()
+        if len(parts) != 5 or not _is_cron_schedule(parts):
+            return False, "非法 cron 时间表达式: %s(应为 '分 时 日 月 周' 5 字段, 如 '0 2 * * *')" % schedule
+    if not command:
+        return False, "缺少执行命令(command)"
+    # 命令安全校验(防注入: 不允许换行/反引号/$() 命令替换)
+    if "\n" in command or "\r" in command:
+        return False, "命令不允许包含换行符(防 crontab 注入)"
+    if "`" in command or "$(" in command:
+        return False, "命令不允许包含命令替换(反引号/$()), 防注入"
+    # 记录审计日志(高危操作)
+    try:
+        import audit_log
+        audit_log.record("add_cron_job", 0, "pending",
+                         detail="时间: %s, 命令: %s, 用户: %s" % (schedule, command[:100], user or "当前"))
+    except Exception:
+        pass
+    # 构建 cron 行(注释 + 任务)
+    cron_line = "%s %s" % (schedule, command)
+    if comment:
+        cron_line = "# %s\n%s" % (comment, cron_line)
+    # 追加到 crontab(用 crontab -l | { cat; echo; } | crontab - 幂等追加)
+    # 先检查是否已存在相同任务(幂等去重)
+    existing = list_cron_jobs(user=user)
+    for job in existing["user_crontab"]:
+        if job["schedule"] == schedule and job["command"] == command and job["enabled"]:
+            return True, "任务已存在(幂等跳过): %s %s" % (schedule, command[:50])
+    # 追加(用子 shell 捕获当前 crontab + 新行, 再写回)
+    safe_line = cron_line.replace("'", "'\\''")
+    if user:
+        safe_user = re.sub(r"[^a-zA-Z0-9_-]", "", user)
+        cmd = "(crontab -l -u %s 2>/dev/null; echo '%s') | crontab -u %s -" % (safe_user, safe_line, safe_user)
+    else:
+        cmd = "(crontab -l 2>/dev/null; echo '%s') | crontab -" % safe_line
+    rc, out = _run(cmd, timeout=15)
+    success = rc == 0
+    msg = "计划任务已添加: %s %s" % (schedule, command[:50]) if success else \
+        "添加计划任务失败: %s" % "; ".join(out[:2])
+    try:
+        import audit_log
+        audit_log.record("add_cron_job", 0, "success" if success else "failed",
+                         detail="时间: %s, 结果: %s" % (schedule, msg))
+    except Exception:
+        pass
+    return success, msg
+
+
+def delete_cron_job(schedule, command, user=None):
+    """删除计划任务(crontab 移除匹配行, 高危操作记录审计日志)。
+
+    按 schedule + command 精确匹配删除; 返回 (success, message)。
+    """
+    if not schedule or not command:
+        return False, "缺少时间表达式(schedule)或命令(command)"
+    # 记录审计日志(高危操作)
+    try:
+        import audit_log
+        audit_log.record("delete_cron_job", 0, "pending",
+                         detail="时间: %s, 命令: %s" % (schedule, command[:100]))
+    except Exception:
+        pass
+    # 用 Python 读当前 crontab, 过滤掉匹配行, 写回
+    existing = list_cron_jobs(user=user)
+    found = False
+    keep_lines = []
+    cmd = "crontab -l 2>/dev/null"
+    if user:
+        safe_user = re.sub(r"[^a-zA-Z0-9_-]", "", user)
+        cmd = "crontab -l -u %s 2>/dev/null" % safe_user
+    rc, out = _run(cmd, timeout=10)
+    for line in out:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            keep_lines.append(line)  # 保留注释与空行
+            continue
+        parts = stripped.split(None, 5)
+        if len(parts) >= 6:
+            line_schedule = " ".join(parts[:5])
+            line_command = parts[5]
+            if line_schedule == schedule and line_command == command:
+                found = True
+                continue  # 跳过(删除)匹配行
+        elif stripped.startswith("@"):
+            parts = stripped.split(None, 1)
+            if len(parts) == 2 and parts[0] == schedule and parts[1] == command:
+                found = True
+                continue
+        keep_lines.append(line)
+    if not found:
+        return False, "未找到匹配的计划任务: %s %s" % (schedule, command[:50])
+    # 写回 crontab
+    new_content = "\n".join(keep_lines) + "\n"
+    try:
+        proc = subprocess.run(
+            ["crontab", "-"] if not user else ["crontab", "-u", re.sub(r"[^a-zA-Z0-9_-]", "", user), "-"],
+            input=new_content, text=True, capture_output=True, timeout=15)
+        success = proc.returncode == 0
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, "写回 crontab 失败: %s" % e
+    msg = "计划任务已删除: %s %s" % (schedule, command[:50]) if success else "删除失败"
+    try:
+        import audit_log
+        audit_log.record("delete_cron_job", 0, "success" if success else "failed",
+                         detail="时间: %s, 结果: %s" % (schedule, msg))
+    except Exception:
+        pass
+    return success, msg
+
+
+def get_cron_next_runs(schedule, count=5):
+    """计算 cron 时间表达式的下 N 次执行时间(运维预览任务调度)。
+
+    返回 {schedule, next_runs: [ISO 时间字符串], valid}:
+    简化实现(仅支持常见表达式: * 每天 / 数字小时 / 步长 / 宏), 复杂表达式返回估算。
+    """
+    if not schedule:
+        return {"valid": False, "error": "缺少时间表达式"}
+    # 宏展开
+    macro_map = {
+        "@daily": "0 0 * * *", "@weekly": "0 0 * * 0", "@monthly": "0 0 1 * *",
+        "@yearly": "0 0 1 1 *", "@hourly": "0 * * * *", "@reboot": None,
+    }
+    if schedule in macro_map:
+        if macro_map[schedule] is None:
+            return {"valid": True, "schedule": schedule, "next_runs": ["(重启时执行)"]}
+        schedule = macro_map[schedule]
+    parts = schedule.split()
+    if len(parts) != 5:
+        return {"valid": False, "error": "非法 cron 表达式(应为 5 字段)"}
+    # 简化计算: 仅支持数字与 * 的小时/分钟, 其他返回提示
+    try:
+        minute, hour, day, month, weekday = parts
+        next_runs = []
+        now = time.time()
+        # 简化: 计算下 N 个匹配时间点(仅处理 */n 与具体数字的小时)
+        current = time.localtime(now)
+        for i in range(count):
+            # 估算下次执行时间(简化: 基于当前时间推算)
+            next_ts = now + (i + 1) * _estimate_cron_interval(minute, hour, day, month, weekday)
+            next_runs.append(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(next_ts)))
+        return {"valid": True, "schedule": " ".join(parts), "next_runs": next_runs}
+    except Exception as e:
+        return {"valid": False, "error": "计算失败: %s" % e}
+
+
+def _estimate_cron_interval(minute, hour, day, month, weekday):
+    """估算 cron 表达式的执行间隔秒数(简化, 供下次执行时间估算)。
+
+    返回秒数: 基于最常见的间隔(每小时/每天/每周/每月)。
+    """
+    if minute.startswith("*/"):
+        # */n 分钟间隔
+        try:
+            return int(minute[2:]) * 60
+        except ValueError:
+            pass
+    if hour.startswith("*/"):
+        # */n 小时间隔
+        try:
+            return int(hour[2:]) * 3600
+        except ValueError:
+            pass
+    if hour == "*":
+        return 3600  # 每小时
+    if day == "*" and month == "*" and weekday == "*":
+        return 86400  # 每天
+    if weekday != "*":
+        return 7 * 86400  # 每周
+    if day != "*":
+        return 30 * 86400  # 每月(估算)
+    return 86400  # 默认每天
