@@ -26,11 +26,18 @@ def _suggestion_of(item):
     return "建议执行加固: " + (item.description or "未命名加固项")
 
 
+# 当前配置内容上限保护: 防止加固项返回超大内容(如整个日志文件)导致
+# 报告生成 OOM 或响应体过大; 上限取 32KB(远大于正常配置文件几 KB,
+# 配置过长时不截断丢失而是完整保留, 仅对异常超大内容兜底截断并标注)
+_CONFIG_MAX_CHARS = 32768
+
+
 def _current_config_of(item):
     """获取当前配置内容; 加固项可覆写 current_config() 提供精确值。
 
-    返回值强制转 str 并截断, 防止加固项返回非字符串类型
-    (如 MagicMock/自定义对象)导致报告 JSON 序列化失败。
+    返回值强制转 str; 不再硬截断到 500 字符(配置过长时丢失信息),
+    改为完整返回并加 32KB 上限保护(防异常超大内容 OOM,
+    超上限时截断并追加标注提示用户查看原文件)。
     """
     fn = getattr(item, "current_config", None)
     if callable(fn):
@@ -38,7 +45,12 @@ def _current_config_of(item):
             value = fn()
             if not isinstance(value, str):
                 value = str(value)
-            return value[:500]  # 截断防止超长
+            # 完整保留配置内容(不硬截断), 仅对异常超大内容(>32KB)兜底截断并标注
+            if len(value) > _CONFIG_MAX_CHARS:
+                return value[:_CONFIG_MAX_CHARS] + (
+                    "\n... (内容超过 %d 字符, 已截断防止报告过大; "
+                    "完整内容请查看原配置文件)" % _CONFIG_MAX_CHARS)
+            return value
         except Exception as e:  # 报告生成不应被单个加固项的读取错误拖死
             return "(读取失败: %s)" % e
     return "-"
@@ -128,15 +140,20 @@ def render_html(rows, title="安全基线扫描报告"):
         trs = []
         for r in group_rows:
             cfg = str(r["current_config"])
-            cfg_short = esc(cfg[:120])
-            cfg_more = ""
-            if len(cfg) > 120:
-                cfg_more = ('<details class="cfg-more"><summary>展开</summary>'
-                            '<pre>%s</pre></details>') % esc(cfg)
+            # 防截断: 不再硬截断到 120 字符, 配置过长时完整保留并用
+            # <details> 折叠展示(默认折叠, 点击展开查看全部, 不丢信息);
+            # 短配置(<=200 字符)直接完整显示, 长配置折叠
+            cfg_display = ""
+            if len(cfg) > 200:
+                cfg_display = (
+                    '<details class="cfg-more"><summary>查看完整配置(%d 字符)</summary>'
+                    '<pre>%s</pre></details>') % (len(cfg), esc(cfg))
+            else:
+                cfg_display = '<pre class="cfg-inline">%s</pre>' % esc(cfg)
             trs.append(
                 '<tr class="%s" data-search="%s">'
                 "<td>%d</td><td>%s</td><td>%s</td><td>%s</td>"
-                "<td>%s%s</td><td>%s</td><td><code>%s</code></td>"
+                "<td>%s</td><td>%s</td><td><code>%s</code></td>"
                 "</tr>" % (
                     "row-fail" if not r["satisfied"] else "row-ok",
                     esc(("%d %s %s" % (r["id"], r["description"], cfg)).lower()),
@@ -144,7 +161,7 @@ def render_html(rows, title="安全基线扫描报告"):
                     esc(r["description"]),
                     status_badge(r["satisfied"]),
                     sev_badge(r["severity"]),
-                    cfg_short, cfg_more,
+                    cfg_display,
                     esc(r["suggestion"]),
                     esc(r["command"]),
                 )
@@ -200,6 +217,7 @@ code{background:#f4f4f4;padding:1px 4px;border-radius:3px;font-size:12px;word-br
 .st-ok{background:#27ae60}.st-fail{background:#c0392b}
 .cfg-more summary{color:#3498db;cursor:pointer;font-size:12px}
 .cfg-more pre{background:#f8f9fa;padding:8px;border-radius:4px;white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:300px;overflow:auto}
+.cfg-inline{background:transparent;padding:0;margin:0;white-space:pre-wrap;word-break:break-all;font-size:12px;font-family:inherit}
 #top{position:fixed;right:1.5em;bottom:1.5em;background:#3498db;color:#fff;border:none;border-radius:50%%;width:44px;height:44px;font-size:20px;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.2);display:none}
 .empty{text-align:center;color:#7f8c8d;padding:2em}
 </style></head><body>
