@@ -102,6 +102,9 @@ class REQUIRE_SUDO_PASSWORD(BaseFix):  # sudo 需要密码
         self.suggestion = "删除 sudoers 中 NOPASSWD 配置, sudo 必须验证密码防未授权提权"
 
     def run(self):
+        # 备份供 recovery 恢复原始 NOPASSWD 配置(修复取消注释误伤
+        # 本就注释的行: 初始已注释的 NOPASSWD 行被误取消注释变成生效行)
+        backup_file(Initial_dir, self.path)
         flags = grep_find("NOPASSWD", self.path)
         for flag in flags:
             if not flag.startswith("#"):
@@ -110,10 +113,9 @@ class REQUIRE_SUDO_PASSWORD(BaseFix):  # sudo 需要密码
                 sed_replace(flag, new_line, self.path)
 
     def recovery(self, backup_path=Initial_dir):
-        flags = grep_find("^#.*NOPASSWD", self.path)
-        for flag in flags:
-            uncommented = flag.lstrip("#").strip()
-            sed_replace(flag, uncommented, self.path)
+        # 从备份恢复原始 sudoers(初始生效行恢复生效, 初始注释行保持注释,
+        # 比取消注释更精确, 不误伤本就注释的行)
+        reset_file(backup_path, self.path)
 
     def check(self):
         flags = grep_find("NOPASSWD", self.path)
