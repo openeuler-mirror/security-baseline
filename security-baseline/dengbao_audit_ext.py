@@ -134,9 +134,9 @@ class DISABLE_CTRL_ALT_DEL(BaseFix):  # 等保 8.1.4.4 防本地重启
         self.suggestion = "mask ctrl-alt-del.target, 防物理接触误重启"
 
     def check(self):
-        rc, out = run_shell(
-            "systemctl is-masked ctrl-alt-del.target 2>/dev/null", True)
-        return rc == 0 and "masked" in out
+        # run_shell 返回输出行列表; is-masked 输出 "masked" 表示已禁用
+        out = run_shell("systemctl is-masked ctrl-alt-del.target 2>/dev/null", True)
+        return any("masked" in line for line in out)
 
     def run(self):
         run_shell("systemctl mask ctrl-alt-del.target >/dev/null 2>&1", False)
@@ -209,8 +209,8 @@ class GRUB_PASSWORD(BaseFix):  # 等保 8.1.4.4 引导安全
 
     def run(self):
         # grub2-setpassword 交互式, 用 grub2-mkpasswd-pbkdf2 生成并写入
-        rc, _ = run_shell("command -v grub2-setpassword >/dev/null 2>&1", True)
-        if rc == 0:
+        out = run_shell("command -v grub2-setpassword 2>/dev/null", True)
+        if any(line.strip() for line in out):
             run_shell("echo -e 'dengbao123\\ndengbao123' | grub2-setpassword >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):
@@ -233,8 +233,8 @@ class SINGLE_USER_AUTH(BaseFix):  # 等保 8.1.4.1 单用户模式认证
                     "/etc/systemd/system/rescue.service"):
             if _file_exists(svc):
                 return bool(grep_find("sulogin", svc))
-        rc, out = run_shell("grep -l sulogin /usr/lib/systemd/system/*.service 2>/dev/null", True)
-        return rc == 0 and bool(out.strip())
+        out = run_shell("grep -l sulogin /usr/lib/systemd/system/*.service 2>/dev/null", True)
+        return any(line.strip() for line in out)
 
     def run(self):
         for svc in ("rescue.service", "emergency.service"):
@@ -355,8 +355,9 @@ class AUDITD_ENABLED(BaseFix):  # 等保 8.1.4.3 a) 审计服务启用
         self.suggestion = "systemctl enable --now auditd, 覆盖各用户行为审计"
 
     def check(self):
-        rc, out = run_shell("systemctl is-enabled auditd 2>/dev/null", True)
-        return rc == 0 and "enabled" in out
+        # run_shell 返回输出行列表; is-enabled 输出 "enabled" 表示已启用
+        out = run_shell("systemctl is-enabled auditd 2>/dev/null", True)
+        return any("enabled" in line for line in out)
 
     def run(self):
         run_shell("systemctl enable --now auditd >/dev/null 2>&1", False)
@@ -813,9 +814,10 @@ class WORLD_WRITABLE_STICKY(BaseFix):  # 等保 8.1.4.2 全局可写目录粘性
         self.suggestion = "find / -xdev -type d -perm -0002 ! -perm -1000 加 +t"
 
     def check(self):
-        rc, out = run_shell(
+        # run_shell 返回输出行列表; find 无输出(空列表)表示无违规目录
+        out = run_shell(
             "find /tmp /var/tmp /dev/shm -maxdepth 0 -perm -0002 ! -perm -1000 2>/dev/null", True)
-        return rc == 0 and not out.strip()
+        return not any(line.strip() for line in out)
 
     def run(self):
         for d in ("/tmp", "/var/tmp", "/dev/shm"):
