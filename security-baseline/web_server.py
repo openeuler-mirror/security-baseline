@@ -24,9 +24,11 @@ from urllib.parse import urlparse, parse_qs
 # handler 签名: handler(request) -> Response 或 dict(自动转 JSON 200)
 _ROUTES = {}
 
-# 认证白名单: 不需要登录即可访问的路径(登录页/登录接口/健康检查/静态资源)
+# 认证白名单: 不需要登录即可访问的路径(登录页/登录接口/健康检查/静态资源/首页)
 # 前缀匹配, 以 / 结尾表示前缀; 否则精确匹配
 _AUTH_EXEMPT = {
+    "/",                # 首页 HTML(未登录时返回, 前端 JS 显示登录覆盖层;
+                        # 所有数据 API 仍需登录, 首页本身不含敏感数据)
     "/api/login",
     "/api/logout",
     "/api/health",      # 健康探活(负载均衡/监控, 不含敏感信息)
@@ -48,10 +50,19 @@ def set_auth_enabled(enabled):
 
 
 def _is_auth_exempt(path):
-    """判断路径是否在认证白名单(不需要登录)。"""
+    """判断路径是否在认证白名单(不需要登录)。
+
+    精确匹配优先; 前缀匹配仅限以 / 结尾的白名单(如 /static/)。
+    修复前缀匹配缺陷: 白名单含 "/" 时, exempt.endswith("/") 对所有
+    以 / 开头的路径(包括 /api/items)都误判为前缀白名单放行;
+    "/" 是特殊路径(仅首页), 只能精确匹配不做前缀匹配。
+    """
     if path in _AUTH_EXEMPT:
         return True
     for exempt in _AUTH_EXEMPT:
+        # "/" 只能精确匹配(已在上面处理), 不做前缀匹配
+        if exempt == "/":
+            continue
         if exempt.endswith("/") and path.startswith(exempt):
             return True
     return False
