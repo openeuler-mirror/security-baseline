@@ -308,6 +308,9 @@ class SET_CRACK(
         self.suggestion = "启用密码复杂度: 至少包含大小写字母/数字/特殊字符中的三类"
 
     def run(self):
+        # 先备份 system-auth, recovery 恢复原始行(而非删除,
+        # 避免初始已有自定义复杂度配置时被删行导致状态不一致)
+        backup_file(Initial_dir, self.path)
         flag = grep_find("^password    requisite     pam_pwquality.so", self.path)
         if flag != []:  # 若检测到满足的行,直接替换后取值即可
             sed_replace(
@@ -322,10 +325,9 @@ class SET_CRACK(
             )
 
     def recovery(self, backup_path=Initial_dir):
-        # 回滚到加固前: 移除 pam_pwquality 复杂度限制行
-        # (加固前状态可能无此行, 也可能有不同参数的行; 保守移除该行,
-        #  若加固前有备份则由快照恢复, 否则回到无复杂度限制的默认状态)
-        remove_line("^password    requisite     pam_pwquality.so", self.path)
+        # 从备份恢复原始 system-auth 内容(初始有行则恢复该行原参数,
+        # 初始无行则回到无行状态; 比 remove_line 更精确)
+        reset_file(backup_path, self.path)
 
     def check(self):
         flag = True
