@@ -1805,6 +1805,121 @@ def api_system_set_hostname(request):
         return _error("设置主机名失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/processes")
+def api_system_processes(request):
+    """系统进程列表(ps aux 解析, 按 CPU/内存/PID 排序)。
+
+    查询参数 ?sort=cpu|mem|pid(缺省 cpu) & ?limit=N(缺省 100 最大 500):
+    返回 {processes: [{pid, user, cpu_percent, mem_percent, vsz_mb, rss_mb,
+    tty, stat, start, command}], total, sort_by}。
+    """
+    try:
+        import sysadmin
+        sort_by = request.query_get("sort", "cpu") if hasattr(request, "query_get") else "cpu"
+        limit = 100
+        if hasattr(request, "query_get"):
+            raw = request.query_get("limit")
+            if raw and str(raw).isdigit():
+                limit = min(int(raw), 500)
+        if sort_by not in ("cpu", "mem", "pid"):
+            sort_by = "cpu"
+        processes = sysadmin.list_processes(sort_by=sort_by, limit=limit)
+        return _json({"processes": processes, "total": len(processes), "sort_by": sort_by})
+    except Exception as e:
+        return _error("获取进程列表失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/processes/")
+def api_system_process_detail(request):
+    """单个进程详情(路径前缀匹配 /api/system/processes/{pid})。
+
+    返回 {pid, name, state, ppid, user, cpu_percent, mem_percent, rss_mb,
+    threads, started_at, cmdline, cwd, exe}。
+    """
+    pid_str = request.path.rstrip("/").split("/")[-1]
+    if not pid_str or not pid_str.isdigit():
+        return _error("非法 PID 参数", 400)
+    try:
+        import sysadmin
+        result = sysadmin.get_process_detail(int(pid_str))
+        if "error" in result:
+            return _error(result["error"], 404)
+        return _json(result)
+    except Exception as e:
+        return _error("获取进程详情失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/processes/tree")
+def api_system_process_tree(request):
+    """进程树(祖先链 + 子进程, 路径参数 ?pid=N)。
+
+    返回 {pid, tree: [{pid, name} 从根到当前], children: [{pid, name}]}。
+    """
+    pid_str = request.query_get("pid") if hasattr(request, "query_get") else None
+    if not pid_str or not str(pid_str).isdigit():
+        return _error("缺少必填参数 pid", 400)
+    try:
+        import sysadmin
+        result = sysadmin.get_process_tree(int(pid_str))
+        if "error" in result:
+            return _error(result["error"], 404)
+        return _json(result)
+    except Exception as e:
+        return _error("获取进程树失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/processes/top")
+def api_system_processes_top(request):
+    """资源占用最高的 N 个进程(运维快速定位高负载)。
+
+    查询参数 ?n=N(缺省 10 最大 50) & ?sort=cpu|mem(缺省 cpu):
+    返回 {processes: [{pid, user, cpu_percent, mem_percent, rss_mb, command}],
+    sort_by}。
+    """
+    try:
+        import sysadmin
+        n = 10
+        sort_by = request.query_get("sort", "cpu") if hasattr(request, "query_get") else "cpu"
+        if hasattr(request, "query_get"):
+            raw = request.query_get("n")
+            if raw and str(raw).isdigit():
+                n = min(int(raw), 50)
+        if sort_by not in ("cpu", "mem"):
+            sort_by = "cpu"
+        processes = sysadmin.get_top_processes(n=n, sort_by=sort_by)
+        return _json({"processes": processes, "sort_by": sort_by, "n": len(processes)})
+    except Exception as e:
+        return _error("获取 TOP 进程失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/processes/kill")
+def api_system_process_kill(request):
+    """结束进程(kill, 高危操作记录审计日志)。
+
+    请求体 {"pid": 1234, "signal": 15|9, "force": false}:
+    signal=15(SIGTERM 优雅停止, 默认) / 9(SIGKILL 强制); force=true 强制 SIGKILL。
+    安全保护: PID 1(init/systemd)与自身进程禁止杀死(防系统故障/面板中断)。
+    操作结果记录审计日志(谁/何时/对哪个进程/什么信号/结果)。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    pid = body.get("pid")
+    signal_num = body.get("signal", 15)
+    force = bool(body.get("force", False))
+    if not pid or not str(pid).isdigit():
+        return _error("缺少必填参数 pid(数字)", 400)
+    try:
+        import sysadmin
+        success, msg = sysadmin.kill_process(int(pid), signal_num=signal_num, force=force)
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("结束进程失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/status-summary")
 def api_system_status_summary(request):
     """系统状态摘要(系统信息 + 关键服务状态 + 网络摘要, 一页看板)。
