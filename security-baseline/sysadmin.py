@@ -1435,3 +1435,174 @@ def get_firewall_rules_summary():
         "total_rules": total_rules,
         "default_policy": default_policy,
     }
+
+
+# ---------------- 系统更新检查 ----------------
+
+def list_updates(limit=100, security_only=False):
+    """列出可更新的软件包(yum check-update / apt list --upgradable)。
+
+    参数:
+      limit         返回条数(默认 100, 上限 500 防响应过大)
+      security_only 仅返回安全更新(yum updateinfo security / apt 标记)
+    返回 {updates: [{name, version, repo, security}], total, package_manager,
+          security_count}:
+    优先 yum(CTyunOS/CentOS/RHEL), 其次 apt(Debian/Ubuntu)。
+    """
+    limit = min(int(limit or 100), 500)
+    updates = []
+    security_count = 0
+    pm = None
+    # yum(CTyunOS/CentOS/RHEL)
+    if shutil.which("yum"):
+        pm = "yum"
+        # 先收集安全更新列表(yum updateinfo security, 标记安全包)
+        security_pkgs = set()
+        if security_only or True:  # 总是收集安全标记(标注用)
+            rc, out = _run("yum updateinfo security --quiet 2>/dev/null | grep -E '^\\s+[A-Z]' | awk '{print $1}' | head -200", timeout=30)
+            for line in out:
+                line = line.strip()
+                if line and not line.startswith(("updateinfo", "Security", "===")):
+                    # 安全公告关联的包名(格式: RHSA-2024:xxx 或包名)
+                    for token in line.split():
+                        if token and not token.startswith(("RHSA", "CTSA", "CVE", "Important", "Moderate", "Low")):
+                            security_pkgs.add(token.split(".")[0].split("-")[0])
+        # yum check-update 可更新列表
+        rc, out = _run("yum check-update --quiet 2>/dev/null | head -%d" % (limit * 2), timeout=60)
+        for line in out:
+            line = line.strip()
+            if not line or line.startswith(("Loaded", "Loading", "Last", "Obsoleting", "Security", "updateinfo")):
+                continue
+            parts = line.split()
+            # yum check-update 格式: name.arch version repo(3 列)
+            if len(parts) >= 3 and "." in parts[0]:
+                name = parts[0].split(".")[0]
+                version = parts[1]
+                repo = parts[2] if len(parts) > 2 else ""
+                is_security = name in security_pkgs or parts[0] in security_pkgs
+                if is_security:
+                    security_count += 1
+                if security_only and not is_security:
+                    continue
+                updates.append({
+                    "name": name,
+                    "version": version,
+                    "repo": repo,
+                    "security": is_security,
+                })
+                if len(updates) >= limit:
+                    break
+    # apt(Debian/Ubuntu)
+    elif shutil.which("apt"):
+        pm = "apt"
+        rc, out = _run("apt list --upgradable 2>/dev/null | grep -v '^Listing' | head -%d" % (limit * 2), timeout=30)
+        for line in out:
+            line = line.strip()
+            if not line:
+                continue
+            # apt list --upgradable 格式: name/repo version arch [upgradable from: old]
+            if "/" in line and "upgradable" in line:
+                name = line.split("/")[0]
+                try:
+                    version = line.split()[1]
+                except IndexError:
+                    version = ""
+                repo = line.split("/")[1].split()[0] if "/" in line else ""
+                # apt 安全更新标记(含 -security 仓库名)
+                is_security = "security" in repo.lower() or "-security" in line.lower()
+                if is_security:
+                    security_count += 1
+                if security_only and not is_security:
+                    continue
+                updates.append({
+                    "name": name,
+                    "version": version,
+                    "repo": repo,
+                    "security": is_security,
+                })
+                if len(updates) >= limit:
+                    break
+    else:
+        return {"error": "不支持的包管理器(仅支持 yum/apt)", "updates": [], "total": 0}
+    return {
+        "updates": updates,
+        "total": len(updates),
+        "package_manager": pm,
+        "security_count": security_count,
+    }
+
+
+def check_security_updates():
+    """检查安全更新(仅安全相关的可更新包, 运维优先处理)。
+
+    返回 {updates: [{name, version, repo}], count, has_critical}:
+    has_critical 标记是否有高危安全更新(需优先处理)。
+    """
+    result = list_updates(limit=500, security_only=True)
+    if "error" in result:
+        return result
+    updates = result["updates"]
+    # 简化: 有安全更新即提示(不区分严重级别, 运维自行判断)
+    has_critical = len(updates) > 0
+    return {
+        "updates": updates,
+        "count": len(updates),
+        "has_critical": has_critical,
+        "package_manager": result.get("package_manager"),
+    }
+
+
+def get_update_history(limit=50):
+    """获取更新历史(yum history / apt 日志解析, 运维追溯更新记录)。
+
+    返回 {history: [{date, action, packages, user}], total, source}:
+    优先 yum history(RHEL 系), 其次 /var/log/apt/history.log(Debian 系)。
+    """
+    history = []
+    source = ""
+    # yum history(RHEL 系)
+    if shutil.which("yum"):
+        source = "yum"
+        rc, out = _run("yum history --quiet 2>/dev/null | head -%d" % (limit * 2), timeout=20)
+        for line in out:
+            line = line.strip()
+            if not line or line.startswith(("ID", "===")):
+                continue
+            # yum history 格式: ID | 日期时间 | 操作 | 包数
+            if "|" in line:
+                parts = [p.strip() for p in line.split("|")]
+                if len(parts) >= 3:
+                    history.append({
+                        "id": parts[0],
+                        "date": parts[1] if len(parts) > 1 else "",
+                        "action": parts[2] if len(parts) > 2 else "",
+                        "packages": parts[3] if len(parts) > 3 else "",
+                        "user": parts[4] if len(parts) > 4 else "",
+                    })
+                if len(history) >= limit:
+                    break
+    # apt 日志(Debian 系)
+    elif os.path.exists("/var/log/apt/history.log"):
+        source = "apt"
+        rc, out = _run("grep -E 'Start-Date|Commandline|Install|Upgrade|Remove' /var/log/apt/history.log 2>/dev/null | tail -%d" % (limit * 3), timeout=15)
+        current = {}
+        for line in out:
+            line = line.strip()
+            if line.startswith("Start-Date:"):
+                if current:
+                    history.append(current)
+                current = {"date": line.split(":", 1)[1].strip(), "action": "", "packages": "", "user": ""}
+            elif line.startswith("Commandline:"):
+                current["action"] = line.split(":", 1)[1].strip()[:100]
+            elif line.startswith(("Install:", "Upgrade:", "Remove:")):
+                action_type = line.split(":")[0].lower()
+                pkgs = line.split(":", 1)[1].strip()[:80]
+                current["action"] = current.get("action", "") + " " + action_type
+                current["packages"] = pkgs
+            if len(history) >= limit:
+                break
+        if current and len(history) < limit:
+            history.append(current)
+    else:
+        return {"error": "无更新历史记录(yum/apt 均不可用)", "history": [], "total": 0}
+    return {"history": history, "total": len(history), "source": source}
