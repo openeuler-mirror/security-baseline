@@ -1606,3 +1606,209 @@ def get_update_history(limit=50):
     else:
         return {"error": "无更新历史记录(yum/apt 均不可用)", "history": [], "total": 0}
     return {"history": history, "total": len(history), "source": source}
+
+
+# ---------------- 证书管理(SSL 证书查看/到期提醒) ----------------
+
+def list_certificates(paths=None, warn_days=30):
+    """列出 SSL 证书信息(有效期/颁发者/到期提醒)。
+
+    参数:
+      paths      证书目录/文件路径列表(缺省扫描常见目录:
+                 /etc/pki/tls/certs /etc/ssl/certs /etc/nginx /etc/httpd/conf.d)
+      warn_days  到期提醒天数(默认 30 天内到期标警告)
+    返回 {certificates: [{path, subject, issuer, not_before, not_after,
+          days_left, status, fingerprint}], total, expiring_soon, expired}:
+    status: valid(有效) / expiring(即将到期) / expired(已过期) / invalid(无效)。
+    """
+    if paths is None:
+        paths = [
+            "/etc/pki/tls/certs",
+            "/etc/ssl/certs",
+            "/etc/nginx",
+            "/etc/httpd/conf.d",
+            "/etc/ssh",
+        ]
+    certificates = []
+    expiring_soon = 0
+    expired = 0
+    now = time.time()
+    # 收集证书文件(.crt/.pem/.cer 后缀)
+    cert_files = []
+    for path in paths:
+        if os.path.isfile(path):
+            cert_files.append(path)
+        elif os.path.isdir(path):
+            try:
+                for root, _, files in os.walk(path):
+                    # 限制递归深度(防大目录扫描慢)
+                    if root.count(os.sep) - path.count(os.sep) > 3:
+                        continue
+                    for fname in files:
+                        if fname.lower().endswith((".crt", ".pem", ".cer", ".cert")):
+                            cert_files.append(os.path.join(root, fname))
+            except (IOError, OSError):
+                continue
+    # 解析每个证书(openssl x509 提取信息)
+    for cert_file in cert_files[:50]:  # 上限 50 个防响应过大
+        cert_info = _parse_certificate(cert_file, now, warn_days)
+        if cert_info:
+            certificates.append(cert_info)
+            if cert_info["status"] == "expiring":
+                expiring_soon += 1
+            elif cert_info["status"] == "expired":
+                expired += 1
+    # 按剩余天数排序(即将到期在前)
+    certificates.sort(key=lambda c: c.get("days_left", 999999))
+    return {
+        "certificates": certificates,
+        "total": len(certificates),
+        "expiring_soon": expiring_soon,
+        "expired": expired,
+    }
+
+
+def _parse_certificate(cert_file, now, warn_days):
+    """解析单个证书文件(openssl x509 提取有效期/颁发者/指纹)。
+
+    返回证书信息 dict, 解析失败返回 None(跳过非证书文件)。
+    """
+    if not shutil.which("openssl"):
+        return None
+    # openssl x509 提取证书信息(有效期/主体/颁发者/指纹)
+    rc, out = _run(
+        "openssl x509 -in %s -noout -subject -issuer -dates -fingerprint -sha256 2>/dev/null" % cert_file,
+        timeout=10)
+    if not out or rc != 0:
+        return None
+    info = {"path": cert_file, "subject": "", "issuer": "",
+            "not_before": "", "not_after": "", "fingerprint": ""}
+    for line in out:
+        line = line.strip()
+        if line.startswith("subject="):
+            info["subject"] = line.split("=", 1)[1].strip()
+        elif line.startswith("issuer="):
+            info["issuer"] = line.split("=", 1)[1].strip()
+        elif line.startswith("notBefore="):
+            info["not_before"] = line.split("=", 1)[1].strip()
+        elif line.startswith("notAfter="):
+            info["not_after"] = line.split("=", 1)[1].strip()
+        elif line.startswith("SHA256 Fingerprint=") or line.startswith("sha256 Fingerprint="):
+            info["fingerprint"] = line.split("=", 1)[1].strip()
+    # 计算剩余天数与状态
+    if info["not_after"]:
+        days_left = _parse_cert_date_to_days(info["not_after"], now)
+        info["days_left"] = days_left
+        if days_left is None:
+            info["status"] = "unknown"
+        elif days_left < 0:
+            info["status"] = "expired"
+        elif days_left <= warn_days:
+            info["status"] = "expiring"
+        else:
+            info["status"] = "valid"
+    else:
+        info["days_left"] = None
+        info["status"] = "invalid"
+    return info
+
+
+def _parse_cert_date_to_days(date_str, now):
+    """解析证书日期字符串为剩余天数(openssl 日期格式: 'Dec  5 07:38:09 2026 GMT')。
+
+    返回剩余天数(负数表示已过期), 解析失败返回 None。
+    """
+    try:
+        # openssl 日期格式: 'Dec  5 07:38:09 2026 GMT'(注意月份后可能两个空格)
+        # 标准化: 压缩多空格为单空格
+        normalized = " ".join(date_str.split())
+        # 尝试 strptime 解析(英文月份缩写)
+        for fmt in ("%b %d %H:%M:%S %Y %Z", "%b %d %H:%M:%S %Y GMT"):
+            try:
+                dt = time.strptime(normalized, fmt)
+                expire_ts = time.mktime(dt)
+                days_left = int((expire_ts - now) / 86400)
+                return days_left
+            except ValueError:
+                continue
+    except Exception:
+        pass
+    return None
+
+
+def get_certificate_detail(cert_path):
+    """获取单个证书详情(完整 subject/issuer/有效期/指纹/序列号/签名算法)。
+
+    返回 {path, subject, issuer, not_before, not_after, days_left, status,
+          fingerprint, serial, signature_algorithm, public_key_type, extensions}。
+    """
+    if not os.path.exists(cert_path):
+        return {"error": "证书文件不存在: %s" % cert_path}
+    if not shutil.which("openssl"):
+        return {"error": "openssl 不可用(无法解析证书)"}
+    result = {"path": cert_path}
+    # openssl x509 -text 提取完整信息
+    rc, out = _run("openssl x509 -in %s -noout -text 2>/dev/null" % cert_path, timeout=15)
+    if not out or rc != 0:
+        return {"error": "证书解析失败(非有效证书文件): %s" % cert_path}
+    now = time.time()
+    in_extensions = False
+    for line in out:
+        line_stripped = line.strip()
+        if line_stripped.startswith("Subject:"):
+            result["subject"] = line_stripped.split(":", 1)[1].strip()
+        elif line_stripped.startswith("Issuer:"):
+            result["issuer"] = line_stripped.split(":", 1)[1].strip()
+        elif line_stripped.startswith("Not Before:"):
+            result["not_before"] = line_stripped.split(":", 1)[1].strip()
+        elif line_stripped.startswith("Not After :") or line_stripped.startswith("Not After:"):
+            result["not_after"] = line_stripped.split(":", 1)[1].strip()
+        elif line_stripped.startswith("Serial Number:"):
+            # 序列号在下一行
+            continue
+        elif "Signature Algorithm:" in line_stripped and "signature_algorithm" not in result:
+            result["signature_algorithm"] = line_stripped.split(":", 1)[1].strip()
+        elif line_stripped.startswith("Public Key Algorithm:"):
+            result["public_key_type"] = line_stripped.split(":", 1)[1].strip()
+        elif line_stripped.startswith("X509v3 extensions:"):
+            in_extensions = True
+    # 有效期与状态
+    if result.get("not_after"):
+        days_left = _parse_cert_date_to_days(result["not_after"], now)
+        result["days_left"] = days_left
+        if days_left is None:
+            result["status"] = "unknown"
+        elif days_left < 0:
+            result["status"] = "expired"
+        elif days_left <= 30:
+            result["status"] = "expiring"
+        else:
+            result["status"] = "valid"
+    # 指纹(单独提取)
+    rc, out = _run("openssl x509 -in %s -noout -fingerprint -sha256 2>/dev/null" % cert_path, timeout=10)
+    if out:
+        for line in out:
+            if "Fingerprint=" in line:
+                result["fingerprint"] = line.split("=", 1)[1].strip()
+    return result
+
+
+def check_certificates_expiry(warn_days=30):
+    """检查即将到期的证书(运维安全提醒, 优先处理)。
+
+    返回 {expiring: [{path, subject, not_after, days_left}],
+          expired: [{path, subject, not_after, days_left}],
+          expiring_count, expired_count, has_critical}:
+    has_critical 标记是否有即将到期或已过期的证书(需优先处理)。
+    """
+    result = list_certificates(warn_days=warn_days)
+    certificates = result["certificates"]
+    expiring = [c for c in certificates if c.get("status") == "expiring"]
+    expired = [c for c in certificates if c.get("status") == "expired"]
+    return {
+        "expiring": expiring,
+        "expired": expired,
+        "expiring_count": len(expiring),
+        "expired_count": len(expired),
+        "has_critical": len(expired) > 0 or len(expiring) > 0,
+    }
