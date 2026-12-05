@@ -322,23 +322,51 @@ def diff_snapshots(sid_a, sid_b):
         elif fb is None:
             entry["status"] = "仅 %s 有" % sid_a
         else:
-            ca = _read_text(fa)
-            cb = _read_text(fb)
-            if ca == cb:
-                entry["status"] = "一致"
-            else:
+            # 先用文件大小预判(性能+正确性双赢):
+            # - 大小不同: 直接报"有差异"(不用读内容, 避免大文件读取;
+            #   且修复截断副作用: 超上限文件追加内容被截断后误报"一致")
+            # - 大小相同: 读内容比较(可能截断, 但内容级一致才算真一致)
+            size_a = os.path.getsize(fa) if os.path.exists(fa) else -1
+            size_b = os.path.getsize(fb) if os.path.exists(fb) else -1
+            if size_a != size_b:
                 entry["status"] = "有差异"
-                entry["diff"] = list(difflib.unified_diff(
-                    ca, cb, fromfile=sid_a, tofile=sid_b, lineterm=""))
+                entry["diff"] = ["(文件大小不同: %d 字节 -> %d 字节, 内容有差异)" % (size_a, size_b)]
+            else:
+                ca = _read_text(fa)
+                cb = _read_text(fb)
+                if ca == cb:
+                    entry["status"] = "一致"
+                else:
+                    entry["status"] = "有差异"
+                    entry["diff"] = list(difflib.unified_diff(
+                        ca, cb, fromfile=sid_a, tofile=sid_b, lineterm=""))
         result.append(entry)
     return result
 
 
-def _read_text(path):
+# 快照 diff 单文件读取行数上限: 超大文件(如 /var/log/messages 几十 MB)全量
+# readlines() 会把整个文件读进内存, diff 两个快照时内存爆掉(OOM 风险);
+# 超过上限截断并标注(快照文件是配置备份, 通常远小于此上限, 日志类才触发)
+_DIFF_READ_MAX_LINES = 50000
+
+
+def _read_text(path, max_lines=_DIFF_READ_MAX_LINES):
+    """读取文件内容为行列表(快照 diff 用), 超行数上限截断并标注。
+
+    内存保护(修复大文件全量读 OOM 风险): readlines() 把整个文件读进内存,
+    超大日志文件 diff 时内存爆掉; 限制 max_lines 行, 超出截断并在末尾
+    追加标注行(让 diff 仍能显示前 N 行差异而非 OOM 崩溃)。
+    """
     if not os.path.exists(path):
         return []
+    lines = []
     with open(path, errors="replace") as f:
-        return f.readlines()
+        for i, line in enumerate(f):
+            if i >= max_lines:
+                lines.append("... (文件超过 %d 行, 已截断防止内存溢出)\n" % max_lines)
+                break
+            lines.append(line)
+    return lines
 
 
 def delete_snapshot(snapshot_id):
