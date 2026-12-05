@@ -44,6 +44,7 @@ class SECURE_SU_ROOT(BaseFix):  # 限制 su 到 root 的权限(仅 wheel 组)
         # 取消 pam_wheel.so 行的注释(启用 wheel 限制):
         # comment_out_line 只能注释掉行, 没有取消注释的反向操作,
         # 改用 sed_replace 把注释行替换为生效行
+        backup_file(Initial_dir, self.path)
         flags = grep_find("^#.*pam_wheel.so", self.path)
         for flag in flags:
             # 去掉行首 # 与空格, 恢复为生效行
@@ -55,10 +56,9 @@ class SECURE_SU_ROOT(BaseFix):  # 限制 su 到 root 的权限(仅 wheel 组)
         run_shell("grep -q '^auth.*required.*pam_wheel.so' %s || echo 'auth required pam_wheel.so use_uid' >> %s" % (self.path, self.path), False)
 
     def recovery(self, backup_path=Initial_dir):
-        # 恢复: 注释掉 pam_wheel.so 行
-        flags = grep_find("^auth.*required.*pam_wheel.so", self.path)
-        for flag in flags:
-            comment_out_line(flag, self.path)
+        # 从备份恢复原始 pam.d/su 内容(初始有有效行恢复有效行,
+        # 初始只有注释行回到注释态; 修复 comment_out_line 参数错乱的崩溃)
+        reset_file(backup_path, self.path)
         run_shell("systemctl restart systemd-logind >/dev/null 2>&1 || true", False)
 
     def check(self):

@@ -39,6 +39,8 @@ class SSH_DISABLE_X11_FORWARD(BaseFix):  # SSH 禁用 X11 转发
 
     def run(self):
         line = "X11Forwarding no"
+        # 修改前备份供 recovery 恢复
+        backup_file(Initial_dir, self.path)
         flags = grep_find("^X11Forwarding", self.path)
         if flags:
             for flag in flags:
@@ -48,7 +50,9 @@ class SSH_DISABLE_X11_FORWARD(BaseFix):  # SSH 禁用 X11 转发
         run_shell("systemctl reload sshd >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):
-        remove_line("^X11Forwarding no", self.path)
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, self.path)
         run_shell("systemctl reload sshd >/dev/null 2>&1", False)
 
     def check(self):
@@ -73,6 +77,8 @@ class SSH_DISABLE_AGENT_FORWARD(BaseFix):  # SSH 禁用代理转发
 
     def run(self):
         line = "AllowAgentForwarding no"
+        # 修改前备份供 recovery 恢复
+        backup_file(Initial_dir, self.path)
         flags = grep_find("^AllowAgentForwarding", self.path)
         if flags:
             for flag in flags:
@@ -82,7 +88,9 @@ class SSH_DISABLE_AGENT_FORWARD(BaseFix):  # SSH 禁用代理转发
         run_shell("systemctl reload sshd >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):
-        remove_line("^AllowAgentForwarding no", self.path)
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, self.path)
         run_shell("systemctl reload sshd >/dev/null 2>&1", False)
 
     def check(self):
@@ -107,6 +115,8 @@ class SSH_DISABLE_TCP_FORWARD(BaseFix):  # SSH 禁用 TCP 转发
 
     def run(self):
         line = "AllowTcpForwarding no"
+        # 修改前备份供 recovery 恢复
+        backup_file(Initial_dir, self.path)
         flags = grep_find("^AllowTcpForwarding", self.path)
         if flags:
             for flag in flags:
@@ -116,7 +126,9 @@ class SSH_DISABLE_TCP_FORWARD(BaseFix):  # SSH 禁用 TCP 转发
         run_shell("systemctl reload sshd >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):
-        remove_line("^AllowTcpForwarding no", self.path)
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, self.path)
         run_shell("systemctl reload sshd >/dev/null 2>&1", False)
 
     def check(self):
@@ -144,6 +156,8 @@ class SSH_PERMIT_LISTEN_ADDRESS(BaseFix):  # SSH 限制监听地址
         out = run_shell("ip -4 addr show | grep -oP '(?<=inet\\s)\\d+(\\.\\d+){3}' | grep -v '^127\\.' | head -1", False)
         listen_ip = out[0] if out else "0.0.0.0"
         line = "ListenAddress %s" % listen_ip
+        # 修改前备份供 recovery 恢复
+        backup_file(Initial_dir, self.path)
         flags = grep_find("^ListenAddress", self.path)
         if flags:
             for flag in flags:
@@ -153,7 +167,9 @@ class SSH_PERMIT_LISTEN_ADDRESS(BaseFix):  # SSH 限制监听地址
         run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):
-        remove_line("^ListenAddress", self.path)
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, self.path)
         run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def check(self):
@@ -181,6 +197,8 @@ class SSH_MAX_STARTUPS(BaseFix):  # SSH 限制并发连接数
 
     def run(self):
         line = "MaxStartups 10:30:60"
+        # 修改前备份供 recovery 恢复
+        backup_file(Initial_dir, self.path)
         flags = grep_find("^MaxStartups", self.path)
         if flags:
             for flag in flags:
@@ -190,7 +208,9 @@ class SSH_MAX_STARTUPS(BaseFix):  # SSH 限制并发连接数
         run_shell("systemctl reload sshd >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):
-        remove_line("^MaxStartups", self.path)
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, self.path)
         run_shell("systemctl reload sshd >/dev/null 2>&1", False)
 
     def check(self):
@@ -215,6 +235,8 @@ class SSH_DISABLE_HOST_AUTH(BaseFix):  # SSH 禁用主机认证
 
     def run(self):
         line = "HostbasedAuthentication no"
+        # 修改前备份供 recovery 恢复
+        backup_file(Initial_dir, self.path)
         flags = grep_find("^HostbasedAuthentication", self.path)
         if flags:
             for flag in flags:
@@ -224,7 +246,9 @@ class SSH_DISABLE_HOST_AUTH(BaseFix):  # SSH 禁用主机认证
         run_shell("systemctl reload sshd >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):
-        remove_line("^HostbasedAuthentication no", self.path)
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, self.path)
         run_shell("systemctl reload sshd >/dev/null 2>&1", False)
 
     def check(self):
@@ -253,6 +277,8 @@ class NGINX_HIDE_VERSION(BaseFix):  # Nginx 隐藏版本号
         if not os.path.exists(self.path):
             return
         line = "    server_tokens off;"
+        # 修改前备份供 recovery 恢复
+        backup_file(Initial_dir, self.path)
         flags = grep_find("server_tokens", self.path)
         if not flags:
             # 在 http 块内追加
@@ -263,7 +289,9 @@ class NGINX_HIDE_VERSION(BaseFix):  # Nginx 隐藏版本号
         run_shell("nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):
-        remove_line("server_tokens", self.path)
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, self.path)
         run_shell("systemctl reload nginx >/dev/null 2>&1", False)
 
     def check(self):
@@ -295,6 +323,8 @@ class HTTPD_HIDE_VERSION(BaseFix):  # Apache 隐藏版本号
             return
         for key, value in (("ServerTokens", "Prod"), ("ServerSignature", "Off")):
             line = "%s %s" % (key, value)
+            # 修改前备份供 recovery 恢复
+            backup_file(Initial_dir, self.path)
             flags = grep_find("^" + key, self.path)
             if flags:
                 for flag in flags:
@@ -410,19 +440,23 @@ class MYSQL_BIND_LOCALHOST(BaseFix):  # MySQL 绑定本地地址
             if not os.path.exists(conf_file):
                 continue
             line = "bind-address = 127.0.0.1"
+            # 修改前备份 conf_file 供 recovery 恢复(每个候选文件独立备份)
+            backup_file(Initial_dir, conf_file)
             flags = grep_find("^bind-address", conf_file)
             if flags:
                 for flag in flags:
-                    sed_replace(flag, line, conf_file)
+                                        sed_replace(flag, line, conf_file)
             else:
-                append_line(line, conf_file)
+                                append_line(line, conf_file)
         run_shell("systemctl restart mysqld >/dev/null 2>&1 || systemctl restart mariadb >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):
         for conf_file in ("/etc/my.cnf", "/etc/mysql/my.cnf", "/etc/my.cnf.d/server.cnf"):
             if not os.path.exists(conf_file):
                 continue
-            remove_line("^bind-address", conf_file)
+            # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+            # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+            reset_file(backup_path, conf_file)
         run_shell("systemctl restart mysqld >/dev/null 2>&1 || systemctl restart mariadb >/dev/null 2>&1", False)
 
     def check(self):
@@ -453,19 +487,23 @@ class MYSQL_DISABLE_LOCAL_INFILE(BaseFix):  # MySQL 禁用 LOCAL INFILE
             if not os.path.exists(conf_file):
                 continue
             line = "local-infile = 0"
+            # 修改前备份 conf_file 供 recovery 恢复(每个候选文件独立备份)
+            backup_file(Initial_dir, conf_file)
             flags = grep_find("^local-infile", conf_file)
             if flags:
                 for flag in flags:
-                    sed_replace(flag, line, conf_file)
+                                        sed_replace(flag, line, conf_file)
             else:
-                append_line(line, conf_file)
+                                append_line(line, conf_file)
         run_shell("systemctl restart mysqld >/dev/null 2>&1 || systemctl restart mariadb >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):
         for conf_file in ("/etc/my.cnf", "/etc/mysql/my.cnf", "/etc/my.cnf.d/server.cnf"):
             if not os.path.exists(conf_file):
                 continue
-            remove_line("^local-infile", conf_file)
+            # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+            # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+            reset_file(backup_path, conf_file)
         run_shell("systemctl restart mysqld >/dev/null 2>&1 || systemctl restart mariadb >/dev/null 2>&1", False)
 
     def check(self):
@@ -496,19 +534,23 @@ class REDIS_BIND_LOCALHOST(BaseFix):  # Redis 绑定本地地址
             if not os.path.exists(conf_file):
                 continue
             line = "bind 127.0.0.1"
+            # 修改前备份 conf_file 供 recovery 恢复(每个候选文件独立备份)
+            backup_file(Initial_dir, conf_file)
             flags = grep_find("^bind", conf_file)
             if flags:
                 for flag in flags:
-                    sed_replace(flag, line, conf_file)
+                                        sed_replace(flag, line, conf_file)
             else:
-                append_line(line, conf_file)
+                                append_line(line, conf_file)
         run_shell("systemctl restart redis >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):
         for conf_file in ("/etc/redis.conf", "/etc/redis/redis.conf"):
             if not os.path.exists(conf_file):
                 continue
-            remove_line("^bind 127.0.0.1", conf_file)
+            # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+            # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+            reset_file(backup_path, conf_file)
         run_shell("systemctl restart redis >/dev/null 2>&1", False)
 
     def check(self):
@@ -542,12 +584,14 @@ class REDIS_REQUIRE_PASS(BaseFix):  # Redis 启用密码认证
             import secrets
             password = secrets.token_hex(16)
             line = "requirepass %s" % password
+            # 修改前备份 conf_file 供 recovery 恢复(每个候选文件独立备份)
+            backup_file(Initial_dir, conf_file)
             flags = grep_find("^requirepass", conf_file)
             if flags:
                 for flag in flags:
-                    sed_replace(flag, line, conf_file)
+                                        sed_replace(flag, line, conf_file)
             else:
-                append_line(line, conf_file)
+                                append_line(line, conf_file)
             print("Redis 密码已设置: %s (请记录并更新应用配置)" % password)
         run_shell("systemctl restart redis >/dev/null 2>&1", False)
 
@@ -555,7 +599,9 @@ class REDIS_REQUIRE_PASS(BaseFix):  # Redis 启用密码认证
         for conf_file in ("/etc/redis.conf", "/etc/redis/redis.conf"):
             if not os.path.exists(conf_file):
                 continue
-            remove_line("^requirepass", conf_file)
+            # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+            # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+            reset_file(backup_path, conf_file)
         run_shell("systemctl restart redis >/dev/null 2>&1", False)
 
     def check(self):
@@ -590,16 +636,20 @@ class REDIS_DISABLE_DANGEROUS_COMMANDS(BaseFix):  # Redis 禁用危险命令
                 continue
             for cmd in ("FLUSHALL", "CONFIG", "KEYS", "DEBUG", "SHUTDOWN"):
                 line = "rename-command %s \"\"" % cmd
+                # 修改前备份 conf_file 供 recovery 恢复(每个候选文件独立备份)
+                backup_file(Initial_dir, conf_file)
                 flags = grep_find("^rename-command %s" % cmd, conf_file)
                 if not flags:
-                    append_line(line, conf_file)
+                                        append_line(line, conf_file)
         run_shell("systemctl restart redis >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):
         for conf_file in ("/etc/redis.conf", "/etc/redis/redis.conf"):
             if not os.path.exists(conf_file):
                 continue
-            remove_line("^rename-command", conf_file)
+            # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+            # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+            reset_file(backup_path, conf_file)
         run_shell("systemctl restart redis >/dev/null 2>&1", False)
 
     def check(self):
@@ -630,19 +680,23 @@ class POSTGRES_BIND_LOCALHOST(BaseFix):  # PostgreSQL 绑定本地地址
             if not os.path.exists(conf_file):
                 continue
             line = "listen_addresses = 'localhost'"
+            # 修改前备份 conf_file 供 recovery 恢复(每个候选文件独立备份)
+            backup_file(Initial_dir, conf_file)
             flags = grep_find("^listen_addresses", conf_file)
             if flags:
                 for flag in flags:
-                    sed_replace(flag, line, conf_file)
+                                        sed_replace(flag, line, conf_file)
             else:
-                append_line(line, conf_file)
+                                append_line(line, conf_file)
         run_shell("systemctl restart postgresql >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):
         for conf_file in ("/var/lib/pgsql/data/postgresql.conf", "/etc/postgresql/postgresql.conf"):
             if not os.path.exists(conf_file):
                 continue
-            remove_line("^listen_addresses", conf_file)
+            # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+            # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+            reset_file(backup_path, conf_file)
         run_shell("systemctl restart postgresql >/dev/null 2>&1", False)
 
     def check(self):
