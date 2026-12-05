@@ -37,6 +37,8 @@ class CHECK_EMPTY_PASS(BaseFix):
         self.suggestion = "为空口令账户设置强密码或禁用该账户; 排查是否有人利用空口令登录"
 
     def run(self):  # 空口令账户检查
+        # 先备份 shadow, recovery 可恢复原始口令字段(真不可逆缺陷修复)
+        backup_file(Initial_dir, self.path)
         New_Pass = self.config.UserPass  #'"1230"'
         Empty_Users = split_file_by_line(
             self.path, ":", "", 1, 0
@@ -44,6 +46,10 @@ class CHECK_EMPTY_PASS(BaseFix):
         for Empty_User in Empty_Users:
             command = 'echo "' + Empty_User + ":" + New_Pass + '" | chpasswd'
             run_shell(command, False)
+
+    def recovery(self, backup_path=Initial_dir):
+        # 从备份恢复 shadow(被设密码的空口令账户回到加固前状态)
+        reset_file(backup_path, self.path)
 
     def reset(self, backup_path=Initial_dir):
         reset_file(backup_path, self.path)
@@ -133,6 +139,8 @@ class CHECK_UID_ZERO(BaseFix):  # 检测UID权限为0的账户,并删除
         self.suggestion = "删除或降权 UID=0 的非 root 账户, 该账户拥有与 root 等同权限, 属严重后门"
 
     def run(self):
+        # 先备份 passwd, recovery 可恢复被删的 UID0 账户(真不可逆缺陷修复)
+        backup_file(Initial_dir, self.path)
         UidZeroUser = split_file_by_line("/etc/passwd", ":", "0", 2, 0)
 
         if len(UidZeroUser) != 1 and UidZeroUser != ["root"]:
@@ -152,6 +160,11 @@ class CHECK_UID_ZERO(BaseFix):  # 检测UID权限为0的账户,并删除
                         "chown -R " + ZeroUser + " " + os.path.join("/home/", ZeroUser)
                     )
                     run_shell("chmod 700 " + os.path.join("/home/", ZeroUser))
+
+    def recovery(self, backup_path=Initial_dir):
+        # 从备份恢复 passwd(被删的 UID0 非 root 账户还原;
+        # 注意: userdel 同时删了 home 目录的无法恢复, 仅 passwd 条目还原)
+        reset_file(backup_path, self.path)
 
     def check(self):
         UidZeroUser = split_file_by_line("/etc/passwd", ":", "0", 2, 0)
@@ -307,6 +320,12 @@ class SET_CRACK(
                 "password    requisite     pam_pwquality.so difok=3 dcredit=-1 lcredit=-1 ucredit=-1 ocredit=-1",
                 self.path,
             )
+
+    def recovery(self, backup_path=Initial_dir):
+        # 回滚到加固前: 移除 pam_pwquality 复杂度限制行
+        # (加固前状态可能无此行, 也可能有不同参数的行; 保守移除该行,
+        #  若加固前有备份则由快照恢复, 否则回到无复杂度限制的默认状态)
+        remove_line("^password    requisite     pam_pwquality.so", self.path)
 
     def check(self):
         flag = True

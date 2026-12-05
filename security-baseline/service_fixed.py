@@ -8,6 +8,7 @@ Authors:
 
 # 服务相关加固项,编号从21开始
 import os.path
+import shlex
 from do_shell import run_shell
 from base_function import (
     split_file_by_line,
@@ -252,11 +253,37 @@ class DEL_DANGER_FILE(BaseFix):  # 删除对系统安全构成威胁的文件
         self.suggestion = "删除 ~/.netrc ~/.rhosts, 这些文件含明文凭据可被直接利用"
 
     def run(self):
+        # 先备份再删除, recovery 可恢复(真不可逆缺陷修复)
+        backup_dir = os.path.join(Initial_dir, ".netrc_backup")
+        os.makedirs(backup_dir, exist_ok=True)
+        # 按原路径结构备份(路径中 / 替换为 __ 防目录嵌套)
+        for fname in (".netrc", ".rhosts"):
+            files = run_shell('find / -type f -name "%s" 2>/dev/null' % fname, False)
+            for fpath in files:
+                fpath = fpath.strip()
+                if not fpath:
+                    continue
+                safe_name = fpath.replace("/", "__")
+                run_shell("cp -p %s %s/%s 2>/dev/null" % (
+                    shlex.quote(fpath), backup_dir, safe_name), False)
         run_shell('find / -type f -name ".netrc"  2>/dev/null | xargs rm -f')
         run_shell('find / -type f -name ".rhosts" 2>/dev/null | xargs rm -f')
 
     def recovery(self, backup_path=Initial_dir):
-        pass
+        # 从备份恢复被删除的 .netrc/.rhosts 文件
+        backup_dir = os.path.join(backup_path, ".netrc_backup")
+        if not os.path.isdir(backup_dir):
+            return
+        for fname in os.listdir(backup_dir):
+            # safe_name 中 __ 还原为 /(首个 __ 前的部分还原为 /)
+            # 原路径如 /root/.netrc -> __root__.netrc, 还原为 /root/.netrc
+            src = os.path.join(backup_dir, fname)
+            # 还原路径: __root__.netrc -> /root/.netrc
+            # 首个 __ 是路径分隔, 后续 __ 也是路径分隔
+            restored = fname.replace("__", "/")
+            if restored.startswith("/"):
+                run_shell("cp -p %s %s 2>/dev/null" % (
+                    shlex.quote(src), shlex.quote(restored)), False)
 
     def check(self):
         flag = True
@@ -353,11 +380,17 @@ class DELETE_KEYWORD(BaseFix):  # 删除带有特定记录的log,防止因log泄
         self.suggestion = "清理日志中的敏感记录(如密码/密钥片段), 防止日志泄漏被利用"
 
     def run(self):
+        # 先备份再删行, recovery 可恢复(真不可逆缺陷修复)
+        backup_file(Initial_dir, self.path)
         remove_line("virtio", self.path)
         remove_line("kvm", self.path)
         remove_line("KVM", self.path)
         remove_line("Cloud", self.path)
         remove_line("cloudw", self.path)
+
+    def recovery(self, backup_path=Initial_dir):
+        # 从备份恢复原始 log 内容(被删的 virtio/kvm 等记录行还原)
+        reset_file(backup_path, self.path)
 
     def check(self):
         flag = (

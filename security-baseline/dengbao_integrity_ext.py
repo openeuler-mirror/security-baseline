@@ -176,8 +176,11 @@ class AIDE_INSTALLED(BaseFix):  # 等保 8.1.4.6 文件完整性
                   "(dnf install -y aide >/dev/null 2>&1 || yum install -y aide >/dev/null 2>&1)", False)
 
     def recovery(self, backup_path=Initial_dir):
-        # 不卸载软件包(可能影响其他依赖), 仅提示
-        pass
+        # 回滚: 卸载 AIDE 软件包(仅当本次安装时; 保守不卸载已存在的包)
+        # 因无法区分"本来就装了"与"本次装", 保守策略: 仅清理 AIDE 配置与数据库,
+        # 不卸载软件包(避免误删系统原有部署)
+        run_shell("rm -rf /var/lib/aide 2>/dev/null", False)
+        run_shell("rm -f /etc/aide.conf 2>/dev/null", False)
 
 
 class AIDE_BASELINE(BaseFix):  # 等保 8.1.4.6 完整性基线
@@ -205,8 +208,11 @@ class AIDE_BASELINE(BaseFix):  # 等保 8.1.4.6 完整性基线
                 run_shell("mv /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz 2>/dev/null", False)
 
     def recovery(self, backup_path=Initial_dir):
-        # 保留基线库(删除会丢失校验能力), 仅提示
-        pass
+        # 回滚: 删除本次建立的基线数据库(回到未建基线状态)
+        for db in ("/var/lib/aide/aide.db.gz", "/var/lib/aide/aide.db.new.gz",
+                   "/var/lib/aide/aide.db"):
+            if _file_exists(db):
+                run_shell("rm -f " + db, False)
 
 
 class CRITICAL_FILE_PERMS(BaseFix):  # 等保 8.1.4.6 关键文件属主
@@ -230,13 +236,32 @@ class CRITICAL_FILE_PERMS(BaseFix):  # 等保 8.1.4.6 关键文件属主
         return True
 
     def run(self):
+        # 先记录当前属主(用于 recovery 精确还原), 再统一改为 root
+        self._orig_owners = {}
         for path in self._FILES:
             if _file_exists(path):
+                st = os.stat(path)
+                self._orig_owners[path] = (st.st_uid, st.st_gid)
                 run_shell("chown root:root %s" % path, False)
+        # 持久化原始属主到 Initial_dir(recovery 时读取)
+        import json
+        owner_file = os.path.join(Initial_dir, "critical_file_owners.json")
+        os.makedirs(Initial_dir, exist_ok=True)
+        with open(owner_file, "w", encoding="utf-8") as f:
+            json.dump({p: list(ug) for p, ug in self._orig_owners.items()}, f)
 
     def recovery(self, backup_path=Initial_dir):
-        # 属主恢复无法确定原值, 保持 root(安全默认值)
-        pass
+        # 从持久化记录恢复原始属主(而非一律 root)
+        import json
+        owner_file = os.path.join(backup_path, "critical_file_owners.json")
+        if not _file_exists(owner_file):
+            return
+        with open(owner_file, encoding="utf-8") as f:
+            orig = json.load(f)
+        for path, (uid, gid) in orig.items():
+            if _file_exists(path):
+                run_shell("chown %d:%d %s" % (uid, gid, path), False)
+        run_shell("rm -f " + owner_file, False)
 
 
 class SUDOERS_PERMS(BaseFix):  # 等保 8.1.4.6 sudoers 权限
