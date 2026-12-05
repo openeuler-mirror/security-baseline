@@ -1920,6 +1920,106 @@ def api_system_process_kill(request):
         return _error("结束进程失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/cron")
+def api_system_cron_list(request):
+    """计划任务列表(crontab -l 用户任务 + /etc/cron.d 系统任务 + 特殊目录统计)。
+
+    查询参数 ?user=用户名(缺省当前用户):
+    返回 {user_crontab: [{schedule, command, comment, enabled, source}],
+    system_cron_d: [{file, schedule, user, command}],
+    special: {daily, weekly, monthly, hourly} 特殊目录任务数}。
+    """
+    try:
+        import sysadmin
+        user = request.query_get("user") if hasattr(request, "query_get") else None
+        result = sysadmin.list_cron_jobs(user=user)
+        return _json(result)
+    except Exception as e:
+        return _error("获取计划任务列表失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/cron")
+def api_system_cron_add(request):
+    """添加计划任务(crontab 追加, 高危操作记录审计日志)。
+
+    请求体 {"schedule": "0 2 * * *", "command": "/path/to/script.sh",
+    "user": "root", "comment": "每日备份"}:
+    schedule 为 5 字段 cron 表达式或宏(@daily/@weekly 等);
+    命令注入防护(无换行/无命令替换); 幂等去重(相同任务跳过)。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    schedule = (body.get("schedule") or "").strip()
+    command = (body.get("command") or "").strip()
+    user = (body.get("user") or "").strip() or None
+    comment = (body.get("comment") or "").strip()
+    if not schedule or not command:
+        return _error("缺少必填参数 schedule/command", 400)
+    try:
+        import sysadmin
+        success, msg = sysadmin.add_cron_job(schedule, command, user=user, comment=comment)
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("添加计划任务失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/cron/delete")
+def api_system_cron_delete(request):
+    """删除计划任务(crontab 移除匹配行, 高危操作记录审计日志)。
+
+    请求体 {"schedule": "0 2 * * *", "command": "/path/to/script.sh", "user": "root"}:
+    按 schedule + command 精确匹配删除; 返回删除结果。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    schedule = (body.get("schedule") or "").strip()
+    command = (body.get("command") or "").strip()
+    user = (body.get("user") or "").strip() or None
+    if not schedule or not command:
+        return _error("缺少必填参数 schedule/command", 400)
+    try:
+        import sysadmin
+        success, msg = sysadmin.delete_cron_job(schedule, command, user=user)
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 404)
+    except Exception as e:
+        return _error("删除计划任务失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/cron/next-runs")
+def api_system_cron_next_runs(request):
+    """计算 cron 表达式的下 N 次执行时间(运维预览任务调度)。
+
+    查询参数 ?schedule=<cron表达式> & ?count=N(缺省 5 最大 20):
+    返回 {schedule, next_runs: [ISO 时间字符串], valid}:
+    支持 5 字段表达式与宏(@daily/@weekly/@reboot 等);
+    @reboot 返回'(重启时执行)'提示。
+    """
+    schedule = request.query_get("schedule") if hasattr(request, "query_get") else None
+    count = 5
+    if hasattr(request, "query_get"):
+        raw = request.query_get("count")
+        if raw and str(raw).isdigit():
+            count = min(int(raw), 20)
+    if not schedule:
+        return _error("缺少必填参数 schedule(cron 表达式)", 400)
+    try:
+        import sysadmin
+        result = sysadmin.get_cron_next_runs(schedule, count=count)
+        if not result.get("valid"):
+            return _error(result.get("error", "非法表达式"), 400)
+        return _json(result)
+    except Exception as e:
+        return _error("计算下次执行时间失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/status-summary")
 def api_system_status_summary(request):
     """系统状态摘要(系统信息 + 关键服务状态 + 网络摘要, 一页看板)。
