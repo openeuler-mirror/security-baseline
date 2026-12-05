@@ -200,6 +200,7 @@ tr:hover { background: #f8f9fa; }
       <button class="tab" data-tab="groups">分组管理</button>
       <button class="tab" data-tab="policy">策略配置</button>
       <button class="tab" data-tab="sysadmin">系统管理</button>
+      <button class="tab" data-tab="users">用户管理</button>
     </div>
 
     <div id="tab-items" class="tab-content active">
@@ -389,6 +390,33 @@ tr:hover { background: #f8f9fa; }
           <input id="newHostname" placeholder="新主机名" style="width:200px">
           <button class="btn btn-primary" onclick="setHostname()">设置</button>
         </div>
+      </div>
+    </div>
+
+    <div id="tab-users" class="tab-content">
+      <div class="sysadmin-section">
+        <h3>👥 用户管理(系统管理员账户)</h3>
+        <div class="actions" style="margin-bottom:12px">
+          <button class="btn btn-primary" onclick="showCreateUserModal()">➕ 创建用户</button>
+          <button class="btn btn-warning" onclick="loadUsers()">🔄 刷新</button>
+        </div>
+        <div id="usersTable"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
+        <h3>🔑 修改当前用户密码</h3>
+        <div class="form-group" style="max-width:400px">
+          <label>旧密码</label>
+          <input id="ucOldPass" type="password" placeholder="输入当前密码">
+        </div>
+        <div class="form-group" style="max-width:400px">
+          <label>新密码(至少 8 位)</label>
+          <input id="ucNewPass" type="password" placeholder="输入新密码">
+        </div>
+        <div class="form-group" style="max-width:400px">
+          <label>确认新密码</label>
+          <input id="ucNewPass2" type="password" placeholder="再次输入新密码">
+        </div>
+        <button class="btn btn-primary" onclick="changeMyPassword()">修改密码</button>
       </div>
     </div>
 
@@ -1526,6 +1554,90 @@ function setHostname() {
   });
 }
 
+// ============ 用户管理(tab-users) ============
+
+// 用户列表(管理员账户 CRUD)
+function loadUsers() {
+  api('/api/users').then(d => {
+    if (d.error) { document.getElementById('usersTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    const users = d.users || [];
+    let html = '<table><thead><tr><th>用户名</th><th>角色</th><th>创建时间</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+    if (users.length === 0) html += '<tr><td colspan="5" style="text-align:center;color:#95a5a6;padding:2em">暂无用户</td></tr>';
+    users.forEach(u => {
+      const roleBadge = u.role === 'admin' ? '<span class="badge medium">管理员</span>' : '<span class="badge low">' + u.role + '</span>';
+      const statusBadge = u.must_change_password ? '<span class="badge fail">需改密</span>' : '<span class="badge ok">正常</span>';
+      html += '<tr><td><code>' + u.username + '</code></td><td>' + roleBadge + '</td>' +
+        '<td style="font-size:12px;color:#7f8c8d">' + (u.created_at || '-') + '</td><td>' + statusBadge + '</td>' +
+        '<td><button class="btn btn-danger btn-sm" onclick="deleteUser(\'' + u.username + '\')">删除</button></td></tr>';
+    });
+    html += '</tbody></table>';
+    document.getElementById('usersTable').innerHTML = html;
+  });
+}
+
+// 创建用户弹窗
+function showCreateUserModal() {
+  let html = '<h3>创建用户</h3>' +
+    '<div class="form-group"><label>用户名(字母数字下划线连字符)</label><input id="nuUsername" placeholder="如 operator"></div>' +
+    '<div class="form-group"><label>密码(至少 8 位)</label><input id="nuPassword" type="password" placeholder="输入密码"></div>' +
+    '<div class="form-group"><label>确认密码</label><input id="nuPassword2" type="password" placeholder="再次输入密码"></div>' +
+    '<div class="form-group"><label>角色</label><select id="nuRole"><option value="admin">系统管理员(可登录面板)</option><option value="viewer">只读查看(预留)</option></select></div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+    '<button class="btn" onclick="hideModal()">取消</button>' +
+    '<button class="btn btn-primary" onclick="createUser()">创建</button></div>';
+  showModal('创建用户', html);
+}
+
+function createUser() {
+  const username = document.getElementById('nuUsername').value.trim();
+  const password = document.getElementById('nuPassword').value;
+  const password2 = document.getElementById('nuPassword2').value;
+  const role = document.getElementById('nuRole').value;
+  if (!username || !password) { showToast('请输入用户名和密码', 'error'); return; }
+  if (password !== password2) { showToast('两次输入的密码不一致', 'error'); return; }
+  if (password.length < 8) { showToast('密码至少 8 位', 'error'); return; }
+  api('/api/users', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({username: username, password: password, role: role})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast('用户 ' + username + ' 已创建', 'success');
+    hideModal();
+    loadUsers();
+  });
+}
+
+// 删除用户(不能删最后一个管理员)
+function deleteUser(username) {
+  if (!confirm('确定删除用户 ' + username + ' 吗? 该用户的所有会话将被注销。')) return;
+  api('/api/users/' + encodeURIComponent(username), {method: 'DELETE'}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    loadUsers();
+  });
+}
+
+// 修改当前用户密码(验证旧密码, 修改后强制重新登录)
+function changeMyPassword() {
+  const oldPass = document.getElementById('ucOldPass').value;
+  const newPass = document.getElementById('ucNewPass').value;
+  const newPass2 = document.getElementById('ucNewPass2').value;
+  if (!oldPass || !newPass) { showToast('请输入旧密码和新密码', 'error'); return; }
+  if (newPass !== newPass2) { showToast('两次输入的新密码不一致', 'error'); return; }
+  if (newPass.length < 8) { showToast('新密码至少 8 位', 'error'); return; }
+  // 当前登录用户名(从用户徽章取)
+  const username = currentUser;
+  if (!username) { showToast('未获取到当前登录用户', 'error'); return; }
+  api('/api/users/change-password', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({username: username, old_password: oldPass, new_password: newPass})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast('密码已修改, 请用新密码重新登录', 'success');
+    // 清空输入框
+    document.getElementById('ucOldPass').value = '';
+    document.getElementById('ucNewPass').value = '';
+    document.getElementById('ucNewPass2').value = '';
+    // 修改后强制重新登录(服务端已注销会话)
+    setTimeout(() => doLogout(), 1500);
+  });
+}
+
 // ============ 策略配置(tab-policy) ============
 let policyData = null;
 
@@ -1654,6 +1766,7 @@ document.querySelectorAll('.tab').forEach(tab => {
       loadSysLogs();
       loadSysNetConfig();
     }
+    if (tab.dataset.tab === 'users') loadUsers();
   });
 });
 
