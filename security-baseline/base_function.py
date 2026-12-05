@@ -283,34 +283,49 @@ def split_file_by_line(
 def grep_find(para, file):  # 寻找指定的行
     """在文件中 grep 匹配 pattern 的行, 返回行列表。
 
-    shell 特殊字符防护(历史缺陷修复):
-      旧实现用双引号包裹 pattern: 含 `"` 时直接 shell 语法错误
-      (stderr 被当结果返回, 调用方误以为是匹配行); 含 `$`/反引号
-      会被 shell 展开/命令替换导致匹配目标失真。
-      改为单引号包裹 + 内部单引号转义('\''): 单引号内除单引号本身外
-      所有字符都是字面量, 彻底规避双引号/变量展开/命令替换问题。
+    实现: subprocess 参数列表(不走 shell), 彻底规避 shell 注入/
+    变量展开/命令替换问题(旧字符串拼命令曾踩双引号截断/$展开坑)。
+    pattern 作为独立参数传给 grep, 保留 grep 基本正则语义。
+    文件不存在或无匹配返回空列表(grep exit 1 属正常, 非异常)。
     """
-    safe_para = para.replace("'", "'\\''")
-    command = "grep '" + safe_para + "' " + shlex.quote(file)
-    return run_shell(command, False)
+    import subprocess
+    if not os.path.exists(file):
+        return []
+    try:
+        proc = subprocess.Popen(
+            ["grep", para, file],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            universal_newlines=True,
+        )
+        out, _ = proc.communicate()
+    except (OSError, ValueError):
+        return []
+    return [line.rstrip("\n") for line in out.splitlines()] if out else []
 
 
 def sed_replace(raw, new, file):  # 用new替换掉raw行
     """把文件中匹配 raw(sed正则) 的内容替换为 new。
 
-    特殊字符防护(历史缺陷修复):
-      - new 侧的 `&` 在 sed 替换里是"匹配到的整段文本"反向引用,
-        不转义会把值里的 `a&b` 错误展开成 `a<匹配内容>b`(数据损坏);
-      - 分隔符固定为 `#`, new/raw 里的 `#` 会破坏命令结构导致静默失败
-        (sed 报错被 run_shell 吞掉, 文件内容不变且无告警)。
-
-    处理: new 侧转义 `&` 与 `#`; raw 是调用方给的 sed 正则,
-    只转义其中的 `#`(其余正则元字符是调用方有意为之, 不干预)。
+    实现: subprocess 参数列表(不走 shell), 彻底规避 shell 注入/
+    转义问题(旧字符串拼命令曾踩 `&` 反向引用/`#` 分隔符冲突坑)。
+    sed 表达式 's#raw#new#g' 作为单个参数传给 sed, 正则语义由 sed 解析;
+    new 侧的 `&`/`#` 仍需按 sed 语法转义(这是 sed 自身语义, 与 shell 无关)。
     """
+    import subprocess
+    if not os.path.exists(file):
+        return
     new_escaped = new.replace("&", "\\&").replace("#", "\\#")
     raw_escaped = raw.replace("#", "\\#")
-    command = 'sed -i "s#' + raw_escaped + "#" + new_escaped + '#g" ' + shlex.quote(file)
-    run_shell(command, False)
+    expr = "s#" + raw_escaped + "#" + new_escaped + "#g"
+    try:
+        subprocess.Popen(
+            ["sed", "-i", expr, file],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).wait()
+    except (OSError, ValueError):
+        pass
 
 
 def append_line(new_line, file, dedup=True):  # 向文件添加一行
@@ -326,15 +341,14 @@ def append_line(new_line, file, dedup=True):  # 向文件添加一行
         existing = grep_find("^" + _grep_escape(new_line) + "$", file)
         if existing:
             return False
-    # shell 特殊字符防护(历史缺陷修复):
-    #   旧实现用双引号包裹: 含 `"` 时引号被吃掉(内容失真);
-    #   含 `$`/反引号被 shell 变量展开/命令替换(配置写入值完全失真,
-    #   且反引号会真实执行命令, 属安全风险)。
-    #   改为单引号包裹 + 内部单引号转义('\''): 单引号内全字面量,
-    #   echo 原样输出, 彻底规避双引号/变量展开/命令替换。
-    safe_line = new_line.replace("'", "'\\''")
-    command = "echo '" + safe_line + "' >>" + shlex.quote(file)
-    run_shell(command)
+    # 直接以 Python 追加写入(不走 shell echo), 彻底规避 shell 注入/
+    # 变量展开/命令替换(旧 echo 拼命令曾踩双引号被吃/$展开/反引号执行坑)。
+    # 返回值语义不变: True 实际追加, False 已存在被跳过。
+    try:
+        with open(file, "a", encoding="utf-8") as f:
+            f.write(new_line + "\n")
+    except (IOError, OSError):
+        return False
     return True
 
 
@@ -353,14 +367,24 @@ def _grep_escape(text):
 def remove_line(line, file):  # 删除文件中有特定内容中的行
     """删除文件中匹配 line(sed正则) 的行。
 
-    特殊字符防护(历史缺陷修复):
-      - line 含 `/` 时与 sed 地址分隔符冲突(直接语法错误), 转义为 `\\/`;
-      - line 含 `"` 时双引号包裹被截断(shell 语法错误), 转义为 `\\"`;
-      - 分隔符保留 `/`(GNU/POSIX sed 对自定义分隔符如 `|` 支持不一, 已实测踩坑)。
+    实现: subprocess 参数列表(不走 shell), 彻底规避 shell 注入/
+    转义问题(旧字符串拼命令曾踩 `/` 分隔符冲突/双引号截断坑)。
+    sed 表达式 '/line/d' 作为单个参数传给 sed, 正则语义由 sed 解析;
+    line 侧的 `/` 需按 sed 语法转义(这是 sed 自身语义, 与 shell 无关)。
     """
-    safe_line = line.replace("\\", "\\\\").replace("/", "\\/").replace('"', '\\"')
-    command = 'sed -i "/' + safe_line + '/d" ' + shlex.quote(file) + " &> /dev/null"
-    run_shell(command)
+    import subprocess
+    if not os.path.exists(file):
+        return
+    safe_line = line.replace("\\", "\\\\").replace("/", "\\/")
+    expr = "/" + safe_line + "/d"
+    try:
+        subprocess.Popen(
+            ["sed", "-i", expr, file],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).wait()
+    except (OSError, ValueError):
+        pass
 
 
 def cp_file(raw_path, new_path, show=True):
