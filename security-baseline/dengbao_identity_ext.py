@@ -22,6 +22,7 @@ from base_function import (
 )
 from do_shell import run_shell
 from config import fixed_config
+from policy_config import get_policy
 
 config = fixed_config()
 Initial_dir = config.Initial_dir
@@ -108,12 +109,13 @@ class PASSWORD_MIN_LEN(BaseFix):  # 等保 8.1.4.1 a) 口令最小长度
         flags = grep_find("^PASS_MIN_LEN", LOGIN_DEFS)
         for flag in flags:
             parts = flag.split()
-            if len(parts) >= 2 and parts[-1].isdigit() and int(parts[-1]) >= 8:
+            if len(parts) >= 2 and parts[-1].isdigit() and \
+                    int(parts[-1]) >= int(get_policy("password.min_length", 8)):
                 return True
         return False
 
     def run(self):
-        _set_kv(LOGIN_DEFS, "PASS_MIN_LEN", "8")
+        _set_kv(LOGIN_DEFS, "PASS_MIN_LEN", str(get_policy("password.min_length", 8)))
 
     def recovery(self, backup_path=Initial_dir):
         # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
@@ -172,12 +174,13 @@ class PASSWORD_MAX_DAYS(BaseFix):  # 等保 8.1.4.1 b) 口令定期更换
         flags = grep_find("^PASS_MAX_DAYS", LOGIN_DEFS)
         for flag in flags:
             parts = flag.split()
-            if len(parts) >= 2 and parts[-1].isdigit() and 0 < int(parts[-1]) <= 90:
+            if len(parts) >= 2 and parts[-1].isdigit() and \
+                    0 < int(parts[-1]) <= int(get_policy("password.max_days", 90)):
                 return True
         return False
 
     def run(self):
-        _set_kv(LOGIN_DEFS, "PASS_MAX_DAYS", "90")
+        _set_kv(LOGIN_DEFS, "PASS_MAX_DAYS", str(get_policy("password.max_days", 90)))
 
     def recovery(self, backup_path=Initial_dir):
         # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
@@ -200,12 +203,13 @@ class PASSWORD_MIN_DAYS(BaseFix):  # 等保 8.1.4.1 b) 口令最短使用期
         flags = grep_find("^PASS_MIN_DAYS", LOGIN_DEFS)
         for flag in flags:
             parts = flag.split()
-            if len(parts) >= 2 and parts[-1].isdigit() and int(parts[-1]) >= 1:
+            if len(parts) >= 2 and parts[-1].isdigit() and \
+                    int(parts[-1]) >= int(get_policy("password.min_days", 1)):
                 return True
         return False
 
     def run(self):
-        _set_kv(LOGIN_DEFS, "PASS_MIN_DAYS", "1")
+        _set_kv(LOGIN_DEFS, "PASS_MIN_DAYS", str(get_policy("password.min_days", 1)))
 
     def recovery(self, backup_path=Initial_dir):
         # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
@@ -228,12 +232,13 @@ class PASSWORD_WARN_AGE(BaseFix):  # 等保 8.1.4.1 b) 口令到期提醒
         flags = grep_find("^PASS_WARN_AGE", LOGIN_DEFS)
         for flag in flags:
             parts = flag.split()
-            if len(parts) >= 2 and parts[-1].isdigit() and int(parts[-1]) >= 7:
+            if len(parts) >= 2 and parts[-1].isdigit() and \
+                    int(parts[-1]) >= int(get_policy("password.warn_age", 7)):
                 return True
         return False
 
     def run(self):
-        _set_kv(LOGIN_DEFS, "PASS_WARN_AGE", "7")
+        _set_kv(LOGIN_DEFS, "PASS_WARN_AGE", str(get_policy("password.warn_age", 7)))
 
     def recovery(self, backup_path=Initial_dir):
         # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
