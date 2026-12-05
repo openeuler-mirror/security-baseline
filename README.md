@@ -63,9 +63,30 @@ security-baseline --mode fix --opt 1 4 7
 
 - 高危项(22 禁root SSH / 23 改SSH端口)默认被护栏拦截,
   防止误操作导致管理通道中断; 显式 `--allow-dangerous` 才放行
+- **风险确认机制**: 所有有风险加固项(改 SSH/重启服务/SELinux/密码锁定/
+  关键内核/挂载/设备禁用/PAM 认证/GRUB 引导等)执行前统一提醒风险原因,
+  并要求**确认一次**(而非逐项确认); 非 TTY(脚本/pipe)默认拒绝,
+  `--yes` 或 `--allow-dangerous` 显式确认跳过:
+  ```bash
+  security-baseline --mode fix --opt 348        # 非TTY执行SSH风险项会被拒绝并提示
+  security-baseline --mode fix --opt 348 --yes  # --yes 跳过确认
+  ```
+  风险等级: critical(管理通道级: SSH断开/SELinux失效/锁死会话) /
+  high(服务中断级: 重启关键服务/防火墙清空/GRUB) / medium(配置生效级: PAM/内核/挂载/设备)。
 - `--dry-run`: fix/recovery/reset/restore 演练模式, 只打印不执行
 - `--atomic`: fix 事务模式, 任一项失败自动用本轮快照回滚
 - `--sandbox DIR`: 模拟加固, 改动只发生在副本上, 执行后打印 diff
+
+##### 前置系统检查(preflight)
+
+fix 前自动执行环境检查, 避免因环境问题导致加固失败或系统故障:
+
+- **error 级(拒绝执行)**: root 权限 / 磁盘空间(≥100MB) / /etc 与 /var/log 可写 /
+  文件系统非只读 / 备份快照系统可用 / 必需命令存在(systemctl/grep/sed)
+- **warning 级(提示不拒绝)**: 可用内存偏低(<128MB, 大批量/并行可能触发 OOM) /
+  SELinux enforcing 模式(部分加固项可能被拦截) /
+  **当前正通过 SSH 远程操作**(改 SSH 配置/重启 sshd 可能断开当前会话,
+  建议准备带外管理 IPMI/控制台备用通道) / 可选命令缺失(semanage/iptables)
 
 ##### 快照与备份
 
