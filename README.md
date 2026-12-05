@@ -14,6 +14,10 @@ security-baseline是天翼云科技有限公司孵化的自主创新项目，旨
 - 设置备份： 在进行加固操作之前，Security-Baseline 会自动备份涉及的设置文件。这一功能确保用户在加固过程中可以随时回退到之前的状态，避免因加固操作导致的系统异常或功能失效。
 - 加固还原： 当加固操作导致系统出现异常时，Security-Baseline 支持将加固项还原到加固之前的状态。如果没有可还原的备份设置文件，工具还能够将加固项还原到系统的初始状态，确保系统的稳定性和可用性。
 - 持续监测：Security-Baseline能够实时检测系统设置项是否符合安全基线规范要求，如不符合，可通过用户设定的渠道（如邮箱、企业微信、钉钉）告知用户，或根据用户设定自动修改。
+- 等保2.0 基线：按 GB/T 22239-2019 三级安全计算环境要求内置 83 个等保加固项(ID 340~422)，覆盖身份鉴别/访问控制/安全审计/入侵防范/恶意代码防范/可信验证/数据备份恢复各控制点，全部支持可回退。
+- 监测细化配置：各加固项监测阈值(短口令长度/登录锁定次数/会话超时等)集中在 policy.json 配置，CLI 与 Web 面板可视化调整，即时生效于 check 判定，无需改代码。
+- 登录界面提醒：支持 /etc/issue|motd|issue.net 登录前/后法律警示横幅加固(等保合规要求)。
+- 能力清单：Web API /api/capabilities 返回全部 CLI mode(36+)与 Web 端点(48+)，供前端动态生成操作界面；/api/health 轻量探活，/api/version 版本信息。
 
 
 #### 安装教程
@@ -147,9 +151,9 @@ security-baseline --mode fix --group nginx      # 按服务加固 Nginx
 网页面板 → 分组管理: 创建/编辑/删除自定义分组, 勾选调整分组内加固项,
 内置分组只读。自定义分组保存到 /etc/security-baseline/groups.json。
 
-##### 扩展加固项(ID 200~251)
+##### 扩展加固项(ID 200~339, 81 项)
 
-参考 Linux 安全加固标准(CIS/STIG/等保)新增的 26 个加固项,
+参考 Linux 安全加固标准(CIS/STIG/等保)新增的 81 个加固项,
 全部支持可回退(run/recovery 配对):
 
 - **账户与认证扩展(200~205)**: su 到 root 仅 wheel 组/密码历史(5 次)/
@@ -159,6 +163,19 @@ security-baseline --mode fix --group nginx      # 按服务加固 Nginx
 - **服务与进程扩展(240~251)**: SSH 协议 v2/最大认证尝试(3)/最大会话数(4)/
   空闲超时(300s)/禁用空密码/禁用用户环境变量/强制加密算法/强制 MAC 算法/
   登录宽限(30s)/禁用 rpcbind/禁用 avahi/禁用 cups
+- **文件系统与权限扩展(260~269)**: shadow/gshadow/passwd/group 权限/
+  sudoers 权限/sshd_config 权限/禁用 core dump/tmp noexec/禁用 USB 存储/
+  GRUB 配置权限
+- **内核与系统扩展(280~292)**: 禁用 kexec/SysRq 魔术键/ASLR/Yama ptrace/
+  非特权命名空间/perf 事件/内核指针暴露/dmesg 限制/模块加载/
+  内存安全/auditd 启用/日志轮转/审计规则不可变
+- **访问控制扩展(300~308)**: root 控制台登录限制/sudo 命令范围/sudo 密码验证/
+  sudo root shell 禁用/su 仅 wheel 组/禁用访客账户/TTY 审计/匿名 root 禁用/
+  系统 umask 027
+- **服务安全扩展(320~339)**: SSH X11/Agent/TCP 转发禁用/监听地址/MaxStartups/
+  HostbasedAuthentication/Nginx 隐藏版本号/Apache 隐藏版本号/WebDAV 禁用/
+  服务信息页面禁用/MySQL 绑定本地/禁用 LOCAL INFILE/Redis 绑定本地/
+  Redis 密码认证/Redis 禁用危险命令/PostgreSQL 绑定本地
 
 ```bash
 security-baseline --mode check --opt 200 220 240   # 检测扩展项
@@ -184,9 +201,10 @@ security-baseline --mode web --web-status             # 查看运行状态(跨�
 security-baseline --mode web --web-stop               # 停止面板(跨进程)
 ```
 
-Web 面板功能: 状态统计卡片(总数/满足/未通过/高危未过)、加固项表格、
-检测/加固/恢复操作、快照管理、定时任务管理、加固日志查询、隔离环境、
-30 秒自动刷新。
+Web 面板功能: 状态统计卡片(总数/满足/未通过/高危未过)、加固项表格
+(搜索防抖/危害过滤/只看未通过/分页)、检测/加固/恢复操作、快照管理、
+定时任务管理、加固日志查询、隔离环境、分组管理、策略配置(阈值可视化编辑,
+短口令长度/锁定次数/超时等即时生效)、30 秒自动刷新。
 daemon 模式启动时自动开启 Web 面板(一直开, 随 daemon 生命周期)。
 
 ##### Web 隔离环境
@@ -221,11 +239,76 @@ security-baseline --mode fix-state             # 加固状态追踪
 security-baseline --mode restore-fix           # 恢复被还原的加固项
 ```
 
+##### 等保2.0 加固项(ID 340~422, 83 项)
+
+按 GB/T 22239-2019(等保2.0)三级安全计算环境要求扩充的 83 个加固项,
+全部支持 check/run/recovery 三态可回退:
+
+- **身份鉴别 8.1.4.1(340~359, 420~422)**: 口令策略(长度/复杂度/周期/历史)/
+  登录失败锁定(root 不豁免)/SSH 加密(协议v2/强算法/强MAC/禁空口令)/
+  会话超时/默认 umask/sudo 审计/系统账户禁登录/su 提权限制/
+  登录界面警示横幅(/etc/issue|motd|issue.net)
+- **访问控制 8.1.4.2(360/362/363/386/387)**: hosts.deny 默认拒绝/
+  cron/at 白名单/敏感文件权限/全局可写目录粘滞位
+- **安全审计 8.1.4.3(369~378)**: auditd 启用/日志轮转/时间账户网络登录权限
+  审计/未授权访问审计/日志远程转发/日志权限
+- **入侵防范 8.1.4.4(361/364~368/379~385/388/389/400~419)**: CtrlAltDel/
+  GRUB 口令/单用户认证/禁用文件系统/USB 存储/tmp 安全挂载/coredump/ASLR/
+  ptrace/dmesg/kptr/硬软链接/rsh 移除/IPv6 禁用/内核参数加固/外设禁用
+- **恶意代码防范 8.1.4.5(390~392)**: 危险命令管控/进程记账/罕见协议禁用
+- **可信验证 8.1.4.6(393~397)**: AIDE 部署与基线/关键文件属主/sudoers 权限
+- **数据备份恢复 8.1.4.8(398~399)**: 配置备份脚本/定时任务
+
+```bash
+security-baseline --mode check --group dengbao          # 全部等保项体检
+security-baseline --mode fix --group dengbao-audit      # 按控制点加固(安全审计)
+security-baseline --mode check --group dengbao-identity # 身份鉴别子组
+security-baseline --mode fix --group minimal            # 仅高危项快速达标(16 项)
+security-baseline --mode fix --group cloud              # 云主机适用(排除物理管控)
+```
+
+等保分组体系: `dengbao`(80 项总组) + 7 个控制点子组(identity/audit/access/
+hardening/integrity/backup/network) + 4 个 identity 细分组(password/lock/ssh/
+session) + 场景分组(minimal 高危/server-basic 基础/cloud 云主机/physical 物理机)。
+
+##### 监测细化配置(短口令等加固项阈值可调)
+
+各加固项的监测阈值(短口令长度/登录锁定次数/会话超时等)集中在
+`/etc/security-baseline/policy.json` 配置, 改 JSON 无需改代码即可调整
+监测口径, 即时生效于 check 判定:
+
+```bash
+security-baseline --mode policy --policy-action list                          # 查看全部策略(表格+已修改标记)
+security-baseline --mode policy --policy-action set --ext-name password.min_length --file 12  # 设置短口令最小长度为 12
+security-baseline --mode policy --policy-action set --ext-name login_lock.deny --file 3      # 连续失败 3 次锁定
+security-baseline --mode policy --policy-action reset                         # 重置为默认策略
+```
+
+可调策略(默认值为等保2.0三级基线口径):
+- `password.*`: min_length(8)/max_days(90)/min_days(1)/warn_age(7)/history(5)/min_class(3)
+- `login_lock.*`: deny(5)/unlock_time(600)/even_deny_root(true)
+- `session.*`: tmout(300)/login_grace_time(60)/max_auth_tries(4)/umask(027)
+- `audit.*`: log_keep_months(6)/max_log_file(100)/num_logs(180)
+- `backup.*`: keep_days(30)/schedule_hour(2)
+- `grub.password`: GRUB 引导口令(缺省 None 时 run 生成随机口令并警告, 生产必须设置)
+
+Web 面板 → 策略配置 tab 可视化编辑(与 CLI 数据同源), 支持内联编辑/
+已修改高亮/重置为默认。
+
+##### 报告样式
+
+`--mode baseline-report --report html` 生成基线检查报告:
+顶部统计卡片(总数/满足/未通过/高危未过) + 通过率进度条 +
+按危害等级分组折叠(组内未通过排前) + 搜索框实时过滤(编号/描述/当前配置) +
+只看未通过开关 + 当前配置超长展开 + 表头吸顶 + 返回顶部。
+
 ##### 配置文件
 
 `/etc/security-baseline.conf` 与 `~/.security-baseline.conf` 提供默认值,
 命令行显式参数始终优先。格式 `key = value`, 支持 mode/interval/
 backup_path/snapshot_max/template/severity/report/output/sandbox。
+
+策略阈值配置见上文"监测细化配置"(`/etc/security-baseline/policy.json`)。
 
 #### 参与贡献
 
