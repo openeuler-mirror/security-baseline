@@ -384,6 +384,38 @@ tr:hover { background: #f8f9fa; }
         <div id="sysLogsView" class="log-view"><div class="loading">加载中...</div></div>
       </div>
       <div class="sysadmin-section">
+        <h3>🔝 TOP 进程 <button class="btn btn-sm btn-warning" onclick="loadTopProcesses()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <select id="topProcSort" onchange="loadTopProcesses()" style="padding:6px">
+            <option value="cpu">按 CPU 降序</option>
+            <option value="mem">按内存降序</option>
+          </select>
+          <select id="topProcN" onchange="loadTopProcesses()" style="padding:6px">
+            <option value="10">前 10 个</option>
+            <option value="20">前 20 个</option>
+            <option value="50">前 50 个</option>
+          </select>
+          <input type="search" id="procSearch" placeholder="搜索进程名/命令..." oninput="onProcSearchChange()" style="flex:1;max-width:220px">
+        </div>
+        <div id="topProcessesTable"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
+        <h3>📋 进程列表 <button class="btn btn-sm btn-warning" onclick="loadSysProcesses()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <select id="procSortBy" onchange="loadSysProcesses()" style="padding:6px">
+            <option value="cpu">按 CPU 降序</option>
+            <option value="mem">按内存降序</option>
+            <option value="pid">按 PID 升序</option>
+          </select>
+          <select id="procLimit" onchange="loadSysProcesses()" style="padding:6px">
+            <option value="100">100 个</option>
+            <option value="200" selected>200 个</option>
+            <option value="500">500 个</option>
+          </select>
+        </div>
+        <div id="sysProcessesTable"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
         <h3>💻 模拟终端(受限命令)</h3>
         <div class="actions" style="margin-bottom:10px">
           <input id="termCwd" placeholder="cwd(缺省 /root)" style="width:150px">
@@ -1580,6 +1612,147 @@ function viewPackageDetail(name) {
 }
 
 // 系统日志查看(源/行数/服务过滤)
+// TOP 进程(资源占用最高 N 个, 运维快速定位高负载)
+let topProcessesData = [];
+
+function loadTopProcesses() {
+  const sort = document.getElementById('topProcSort').value;
+  const n = document.getElementById('topProcN').value;
+  api('/api/system/processes/top?n=' + n + '&sort=' + sort).then(d => {
+    if (d.error) { document.getElementById('topProcessesTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    topProcessesData = d.processes || [];
+    renderTopProcesses(topProcessesData);
+  });
+}
+
+let _procSearchTimer = null;
+function onProcSearchChange() {
+  clearTimeout(_procSearchTimer);
+  _procSearchTimer = setTimeout(() => {
+    const q = document.getElementById('procSearch').value.toLowerCase();
+    const filtered = topProcessesData.filter(p => (p.command || '').toLowerCase().includes(q) || String(p.pid).includes(q));
+    renderTopProcesses(filtered);
+  }, 300);
+}
+
+function renderTopProcesses(processes) {
+  let html = '<table><thead><tr><th>PID</th><th>用户</th><th>CPU%</th><th>内存%</th><th>RSS(MB)</th><th>命令</th><th>操作</th></tr></thead><tbody>';
+  if (processes.length === 0) html += '<tr><td colspan="7" style="text-align:center;color:#95a5a6;padding:2em">无匹配进程</td></tr>';
+  processes.forEach(p => {
+    const cpuColor = p.cpu_percent > 50 ? '#c0392b' : p.cpu_percent > 20 ? '#e67e22' : '#2c3e50';
+    const memColor = p.mem_percent > 20 ? '#c0392b' : p.mem_percent > 10 ? '#e67e22' : '#2c3e50';
+    html += '<tr><td><code>' + p.pid + '</code></td><td>' + p.user + '</td>' +
+      '<td style="color:' + cpuColor + ';font-weight:' + (p.cpu_percent > 50 ? '700' : '400') + '">' + p.cpu_percent + '</td>' +
+      '<td style="color:' + memColor + '">' + p.mem_percent + '</td>' +
+      '<td>' + p.rss_mb + '</td>' +
+      '<td style="font-size:12px;word-break:break-all;max-width:300px">' + (p.command || '').substring(0, 60) + '</td>' +
+      '<td><button class="btn btn-primary btn-sm" onclick="viewProcessDetail(' + p.pid + ')">详情</button> ' +
+      '<button class="btn btn-danger btn-sm" onclick="killProcess(' + p.pid + ')">结束</button></td></tr>';
+  });
+  html += '</tbody></table>';
+  document.getElementById('topProcessesTable').innerHTML = html;
+}
+
+// 进程列表(全部进程, 排序/分页)
+let sysProcessesData = [];
+
+function loadSysProcesses() {
+  const sort = document.getElementById('procSortBy').value;
+  const limit = document.getElementById('procLimit').value;
+  api('/api/system/processes?sort=' + sort + '&limit=' + limit).then(d => {
+    if (d.error) { document.getElementById('sysProcessesTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    sysProcessesData = d.processes || [];
+    renderSysProcesses(sysProcessesData);
+  });
+}
+
+function renderSysProcesses(processes) {
+  let html = '<table><thead><tr><th>PID</th><th>用户</th><th>CPU%</th><th>内存%</th><th>VSZ(MB)</th><th>RSS(MB)</th><th>状态</th><th>命令</th><th>操作</th></tr></thead><tbody>';
+  if (processes.length === 0) html += '<tr><td colspan="9" style="text-align:center;color:#95a5a6;padding:2em">无进程</td></tr>';
+  processes.slice(0, 100).forEach(p => {
+    const statusBadge = (p.stat || '').startsWith('R') ? '<span class="badge ok">运行</span>'
+      : (p.stat || '').startsWith('S') ? '<span class="badge low">睡眠</span>'
+      : (p.stat || '').startsWith('Z') ? '<span class="badge fail">僵尸</span>'
+      : '<span class="badge medium">' + (p.stat || '-') + '</span>';
+    html += '<tr><td><code>' + p.pid + '</code></td><td>' + p.user + '</td>' +
+      '<td>' + p.cpu_percent + '</td><td>' + p.mem_percent + '</td>' +
+      '<td>' + p.vsz_mb + '</td><td>' + p.rss_mb + '</td><td>' + statusBadge + '</td>' +
+      '<td style="font-size:12px;word-break:break-all;max-width:240px">' + (p.command || '').substring(0, 50) + '</td>' +
+      '<td><button class="btn btn-primary btn-sm" onclick="viewProcessDetail(' + p.pid + ')">详情</button></td></tr>';
+  });
+  html += '</tbody></table>';
+  if (processes.length > 100) html += '<div class="hint" style="color:#7f8c8d;font-size:12px;padding:8px">仅显示前 100 个, 共 ' + processes.length + ' 个</div>';
+  document.getElementById('sysProcessesTable').innerHTML = html;
+}
+
+// 进程详情弹窗(进程树/命令行/资源占用)
+function viewProcessDetail(pid) {
+  Promise.all([
+    api('/api/system/processes/' + pid),
+    api('/api/system/processes/tree?pid=' + pid),
+  ]).then(([detail, tree]) => {
+    if (detail.error) { showToast(detail.error, 'error'); return; }
+    let html = '<h3>进程 ' + detail.pid + ': ' + (detail.name || '-') + '</h3>' +
+      '<p><b>状态:</b> ' + (detail.state || '-') + ' <b>用户:</b> ' + (detail.user || '-') +
+      ' <b>父进程:</b> ' + (detail.ppid || '-') + ' <b>线程数:</b> ' + (detail.threads || '-') + '</p>' +
+      '<p><b>CPU:</b> ' + (detail.cpu_percent || 0) + '% <b>内存:</b> ' + (detail.mem_percent || 0) + '% (' + (detail.rss_mb || 0) + ' MB)</p>' +
+      '<p><b>启动时间:</b> ' + (detail.started_at || '-') + '</p>' +
+      '<p><b>命令行:</b> <code style="font-size:12px;word-break:break-all">' + (detail.cmdline || '-').substring(0, 200) + '</code></p>' +
+      (detail.cwd ? '<p><b>工作目录:</b> <code>' + detail.cwd + '</code></p>' : '') +
+      (detail.exe ? '<p><b>可执行文件:</b> <code>' + detail.exe + '</code></p>' : '');
+    // 进程树(祖先链)
+    if (tree.tree && tree.tree.length > 0) {
+      html += '<h4>进程树(祖先链):</h4><div style="font-size:12px">';
+      tree.tree.forEach((node, idx) => {
+        html += '<div style="margin-left:' + (idx * 16) + 'px">└─ ' + node.name + ' (PID ' + node.pid + ')' +
+          (node.pid === detail.pid ? ' <span class="badge ok">当前</span>' : '') + '</div>';
+      });
+      html += '</div>';
+    }
+    // 子进程
+    if (tree.children && tree.children.length > 0) {
+      html += '<h4 style="margin-top:12px">子进程(' + tree.children.length + ' 个):</h4><div style="font-size:12px">';
+      tree.children.slice(0, 20).forEach(child => {
+        html += '<div>├─ ' + child.name + ' (PID ' + child.pid + ')</div>';
+      });
+      if (tree.children.length > 20) html += '<div>... 共 ' + tree.children.length + ' 个</div>';
+      html += '</div>';
+    }
+    html += '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">' +
+      '<button class="btn" onclick="hideModal()">关闭</button>' +
+      '<button class="btn btn-danger" onclick="killProcessFromModal(' + detail.pid + ')">结束进程</button></div>';
+    showModal('进程详情: PID ' + detail.pid, html);
+  });
+}
+
+// 结束进程(SIGTERM 优雅停止 / SIGKILL 强制)
+function killProcess(pid) {
+  if (!confirm('确定结束进程 PID ' + pid + ' 吗?(先 SIGTERM 优雅停止, 失败可强制 SIGKILL)')) return;
+  api('/api/system/processes/kill', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({pid: pid, signal: 15})}).then(d => {
+    if (d.success) {
+      showToast(d.message, 'success');
+      loadTopProcesses();
+      loadSysProcesses();
+    } else {
+      // SIGTERM 失败时提示可强制 SIGKILL
+      if (confirm(d.error + '\n\n是否强制 SIGKILL(9) 杀死进程 PID ' + pid + '?')) {
+        api('/api/system/processes/kill', {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({pid: pid, signal: 9, force: true})}).then(d2 => {
+          showToast(d2.message || d2.error, d2.error ? 'error' : 'success');
+          loadTopProcesses();
+          loadSysProcesses();
+        });
+      }
+    }
+  });
+}
+
+function killProcessFromModal(pid) {
+  hideModal();
+  killProcess(pid);
+}
+
 function loadSysLogs() {
   const source = document.getElementById('logSource').value;
   const lines = document.getElementById('logLines').value;
@@ -1851,6 +2024,8 @@ document.querySelectorAll('.tab').forEach(tab => {
       loadSysPackages();
       loadSysLogs();
       loadSysNetConfig();
+      loadTopProcesses();
+      loadSysProcesses();
     }
     if (tab.dataset.tab === 'users') loadUsers();
   });
