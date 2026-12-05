@@ -384,6 +384,16 @@ tr:hover { background: #f8f9fa; }
         <div id="sysLogsView" class="log-view"><div class="loading">加载中...</div></div>
       </div>
       <div class="sysadmin-section">
+        <h3>⏰ 计划任务(crontab) <button class="btn btn-sm btn-warning" onclick="loadCronJobs()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <button class="btn btn-primary" onclick="showAddCronModal()">➕ 添加任务</button>
+          <button class="btn btn-warning" onclick="showCronNextRunsModal()">⏱️ 预览执行时间</button>
+          <input id="cronUser" placeholder="用户(缺省当前用户)" style="width:150px;margin-left:auto">
+          <button class="btn btn-warning" onclick="loadCronJobs()">查询</button>
+        </div>
+        <div id="cronJobsTable"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
         <h3>🔝 TOP 进程 <button class="btn btn-sm btn-warning" onclick="loadTopProcesses()" style="margin-left:10px">🔄</button></h3>
         <div class="actions" style="margin-bottom:10px">
           <select id="topProcSort" onchange="loadTopProcesses()" style="padding:6px">
@@ -1612,6 +1622,141 @@ function viewPackageDetail(name) {
 }
 
 // 系统日志查看(源/行数/服务过滤)
+// 计划任务管理(crontab 列表/添加/删除/下次执行时间预览)
+let cronJobsData = null;
+
+function loadCronJobs() {
+  const user = document.getElementById('cronUser').value.trim();
+  let url = '/api/system/cron';
+  if (user) url += '?user=' + encodeURIComponent(user);
+  api(url).then(d => {
+    if (d.error) { document.getElementById('cronJobsTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    cronJobsData = d;
+    renderCronJobs(d);
+  });
+}
+
+function renderCronJobs(d) {
+  let html = '';
+  // 用户 crontab 任务
+  const userJobs = d.user_crontab || [];
+  html += '<h4>用户计划任务(' + userJobs.length + ' 项)</h4>';
+  if (userJobs.length === 0) {
+    html += '<p style="color:#95a5a6;font-size:13px">(无用户计划任务)</p>';
+  } else {
+    html += '<table><thead><tr><th>时间表达式</th><th>命令</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+    userJobs.forEach((job, idx) => {
+      const statusBadge = job.enabled ? '<span class="badge ok">启用</span>' : '<span class="badge medium">禁用</span>';
+      html += '<tr><td><code>' + job.schedule + '</code></td>' +
+        '<td style="font-size:12px;word-break:break-all;max-width:300px">' + job.command + '</td>' +
+        '<td>' + statusBadge + '</td>' +
+        '<td><button class="btn btn-danger btn-sm" onclick="deleteCronJob(\'' + job.schedule.replace(/'/g, "\\'") + '\',\'' + job.command.replace(/'/g, "\\'").substring(0, 80) + '\')">删除</button></td></tr>';
+    });
+    html += '</tbody></table>';
+  }
+  // 系统级 /etc/cron.d 任务
+  const sysJobs = d.system_cron_d || [];
+  html += '<h4 style="margin-top:16px">系统级任务(/etc/cron.d, ' + sysJobs.length + ' 项)</h4>';
+  if (sysJobs.length === 0) {
+    html += '<p style="color:#95a5a6;font-size:13px">(无系统级计划任务)</p>';
+  } else {
+    html += '<table><thead><tr><th>文件</th><th>时间表达式</th><th>用户</th><th>命令</th></tr></thead><tbody>';
+    sysJobs.forEach(job => {
+      html += '<tr><td><code>' + job.file + '</code></td><td><code>' + job.schedule + '</code></td>' +
+        '<td>' + job.user + '</td><td style="font-size:12px;word-break:break-all;max-width:300px">' + job.command + '</td></tr>';
+    });
+    html += '</tbody></table>';
+  }
+  // 特殊目录任务数统计
+  const special = d.special || {};
+  html += '<h4 style="margin-top:16px">特殊目录任务</h4><div style="display:flex;gap:14px;flex-wrap:wrap">';
+  for (const [name, count] of Object.entries(special)) {
+    const nameMap = {daily: '每日', weekly: '每周', monthly: '每月', hourly: '每小时'};
+    html += '<div class="sys-card" style="min-width:110px;flex:0 1 auto"><div class="sys-card-label">' + (nameMap[name] || name) + '</div><div class="sys-card-value" style="font-size:18px">' + count + '</div></div>';
+  }
+  html += '</div>';
+  document.getElementById('cronJobsTable').innerHTML = html;
+}
+
+// 添加计划任务弹窗
+function showAddCronModal() {
+  let html = '<h3>添加计划任务</h3>' +
+    '<div class="form-group"><label>时间表达式(5 字段: 分 时 日 月 周, 或宏 @daily/@weekly)</label><input id="acSchedule" placeholder="如 0 2 * * *(每日 2 点) 或 @daily"></div>' +
+    '<div class="form-group"><label>执行命令</label><input id="acCommand" placeholder="如 /usr/local/sbin/backup.sh"></div>' +
+    '<div class="form-group"><label>目标用户(缺省当前用户)</label><input id="acUser" placeholder="root"></div>' +
+    '<div class="form-group"><label>注释(可选)</label><input id="acComment" placeholder="每日备份"></div>' +
+    '<div id="acNextRuns" style="margin:10px 0;font-size:12px;color:#7f8c8d"></div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+    '<button class="btn" onclick="hideModal()">取消</button>' +
+    '<button class="btn btn-warning" onclick="previewCronNextRuns()">预览执行时间</button>' +
+    '<button class="btn btn-primary" onclick="addCronJob()">添加</button></div>';
+  showModal('添加计划任务', html);
+}
+
+// 预览 cron 表达式的下次执行时间(添加前预览)
+function previewCronNextRuns() {
+  const schedule = document.getElementById('acSchedule').value.trim();
+  const resultEl = document.getElementById('acNextRuns');
+  if (!schedule) { showToast('请输入时间表达式', 'error'); return; }
+  api('/api/system/cron/next-runs?schedule=' + encodeURIComponent(schedule) + '&count=3').then(d => {
+    if (d.error) { resultEl.innerHTML = '<span style="color:#c0392b">' + d.error + '</span>'; return; }
+    resultEl.innerHTML = '<b>下 3 次执行时间:</b><br>' + (d.next_runs || []).join('<br>');
+  });
+}
+
+// 添加计划任务(校验后提交)
+function addCronJob() {
+  const schedule = document.getElementById('acSchedule').value.trim();
+  const command = document.getElementById('acCommand').value.trim();
+  const user = document.getElementById('acUser').value.trim();
+  const comment = document.getElementById('acComment').value.trim();
+  if (!schedule || !command) { showToast('请输入时间表达式和执行命令', 'error'); return; }
+  api('/api/system/cron', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({schedule: schedule, command: command, user: user || null, comment: comment})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) {
+      hideModal();
+      loadCronJobs();
+    }
+  });
+}
+
+// 删除计划任务(确认后提交)
+function deleteCronJob(schedule, command) {
+  if (!confirm('确定删除计划任务吗?\n时间: ' + schedule + '\n命令: ' + command)) return;
+  const user = document.getElementById('cronUser').value.trim();
+  api('/api/system/cron/delete', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({schedule: schedule, command: command, user: user || null})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    loadCronJobs();
+  });
+}
+
+// 预览任意 cron 表达式的下次执行时间弹窗
+function showCronNextRunsModal() {
+  let html = '<h3>预览 cron 执行时间</h3>' +
+    '<div class="form-group"><label>时间表达式(5 字段或宏)</label><input id="nrSchedule" placeholder="如 0 2 * * * 或 @daily"></div>' +
+    '<div class="form-group"><label>预览次数</label><select id="nrCount"><option value="3">3 次</option><option value="5" selected>5 次</option><option value="10">10 次</option></select></div>' +
+    '<div id="nrResult" style="min-height:60px;margin:10px 0"></div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+    '<button class="btn" onclick="hideModal()">关闭</button>' +
+    '<button class="btn btn-primary" onclick="queryCronNextRuns()">计算</button></div>';
+  showModal('预览 cron 执行时间', html);
+}
+
+function queryCronNextRuns() {
+  const schedule = document.getElementById('nrSchedule').value.trim();
+  const count = document.getElementById('nrCount').value;
+  const resultEl = document.getElementById('nrResult');
+  if (!schedule) { showToast('请输入时间表达式', 'error'); return; }
+  resultEl.innerHTML = '<div class="loading">计算中...</div>';
+  api('/api/system/cron/next-runs?schedule=' + encodeURIComponent(schedule) + '&count=' + count).then(d => {
+    if (d.error) { resultEl.innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    resultEl.innerHTML = '<b>下 ' + (d.next_runs || []).length + ' 次执行时间:</b><br>' +
+      (d.next_runs || []).map((t, i) => (i + 1) + '. ' + t).join('<br>');
+  });
+}
+
 // TOP 进程(资源占用最高 N 个, 运维快速定位高负载)
 let topProcessesData = [];
 
@@ -2026,6 +2171,7 @@ document.querySelectorAll('.tab').forEach(tab => {
       loadSysNetConfig();
       loadTopProcesses();
       loadSysProcesses();
+      loadCronJobs();
     }
     if (tab.dataset.tab === 'users') loadUsers();
   });
