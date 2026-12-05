@@ -1212,3 +1212,226 @@ def _estimate_cron_interval(minute, hour, day, month, weekday):
     if day != "*":
         return 30 * 86400  # 每月(估算)
     return 86400  # 默认每天
+
+
+# ---------------- 防火墙与 SELinux 状态 ----------------
+
+def get_firewall_status():
+    """获取防火墙状态(firewalld 运行状态 + iptables 规则摘要)。
+
+    返回 {firewalld: {active, enabled, zone, default_zone},
+          iptables: {rules_count, chains: [{chain, policy, rules_count}]},
+          nftables: {active, tables_count}}:
+    优先 firewalld(CTyunOS/CentOS/RHEL), 其次 iptables, 再次 nftables。
+    """
+    result = {"firewalld": {}, "iptables": {}, "nftables": {}}
+    # firewalld 状态
+    if shutil.which("firewall-cmd"):
+        rc, out = _run("firewall-cmd --state 2>/dev/null", timeout=10)
+        result["firewalld"]["active"] = out and out[0].strip() == "running"
+        rc, out = _run("systemctl is-enabled firewalld 2>/dev/null", timeout=5)
+        result["firewalld"]["enabled"] = out[0].strip() if out and rc == 0 else "unknown"
+        # 默认 zone
+        rc, out = _run("firewall-cmd --get-default-zone 2>/dev/null", timeout=5)
+        if out:
+            result["firewalld"]["default_zone"] = out[0].strip()
+        # 活动 zone 与规则摘要
+        if result["firewalld"]["active"]:
+            rc, out = _run("firewall-cmd --get-active-zones 2>/dev/null", timeout=10)
+            zones = {}
+            current_zone = None
+            for line in out:
+                line = line.strip()
+                if line and not line.startswith(" "):
+                    current_zone = line
+                    zones[current_zone] = {"interfaces": [], "sources": []}
+                elif current_zone and ":" in line:
+                    key, val = line.split(":", 1)
+                    key = key.strip()
+                    if key == "interfaces":
+                        zones[current_zone]["interfaces"] = val.strip().split()
+                    elif key == "sources":
+                        zones[current_zone]["sources"] = val.strip().split()
+            result["firewalld"]["zones"] = zones
+            # 各 zone 规则摘要(services/ports)
+            rc, out = _run("firewall-cmd --list-all 2>/dev/null", timeout=10)
+            services = []
+            ports = []
+            for line in out:
+                line = line.strip()
+                if line.startswith("services:"):
+                    services = line.split(":", 1)[1].strip().split()
+                elif line.startswith("ports:"):
+                    ports = line.split(":", 1)[1].strip().split()
+            result["firewalld"]["services"] = services
+            result["firewalld"]["ports"] = ports
+    else:
+        result["firewalld"]["active"] = False
+        result["firewalld"]["enabled"] = "not-installed"
+    # iptables 规则摘要
+    if shutil.which("iptables"):
+        rc, out = _run("iptables -L -n --line-numbers 2>/dev/null", timeout=15)
+        chains = []
+        current_chain = None
+        rules_count = 0
+        for line in out:
+            if line.startswith("Chain "):
+                parts = line.split()
+                if len(parts) >= 2:
+                    if current_chain:
+                        chains.append(current_chain)
+                    policy = "ACCEPT"
+                    if "policy" in line:
+                        try:
+                            policy = line.split("policy ")[1].rstrip(")").strip()
+                        except IndexError:
+                            pass
+                    current_chain = {"chain": parts[1], "policy": policy, "rules_count": 0}
+            elif line.strip() and line.strip()[0].isdigit() and current_chain:
+                current_chain["rules_count"] += 1
+                rules_count += 1
+        if current_chain:
+            chains.append(current_chain)
+        result["iptables"]["rules_count"] = rules_count
+        result["iptables"]["chains"] = chains
+    else:
+        result["iptables"]["rules_count"] = 0
+        result["iptables"]["chains"] = []
+    # nftables 状态
+    if shutil.which("nft"):
+        rc, out = _run("nft list tables 2>/dev/null", timeout=10)
+        tables = [l.strip() for l in out if l.strip()]
+        result["nftables"]["active"] = len(tables) > 0
+        result["nftables"]["tables_count"] = len(tables)
+        result["nftables"]["tables"] = tables[:10]  # 前 10 个表名
+    else:
+        result["nftables"]["active"] = False
+        result["nftables"]["tables_count"] = 0
+    return result
+
+
+def get_selinux_status():
+    """获取 SELinux 状态(getenforce/sestatus/布尔值摘要)。
+
+    返回 {mode: enforcing|permissive|disabled, enabled, policy,
+          booleans: [{name, value}] 关键布尔值}:
+    SELinux 未安装或未启用时返回 disabled 状态。
+    """
+    result = {"mode": "disabled", "enabled": False, "policy": "", "booleans": []}
+    # /sys/fs/selinux 存在性判断(SELinux 是否启用)
+    if not os.path.exists("/sys/fs/selinux"):
+        result["mode"] = "disabled"
+        result["enabled"] = False
+        return result
+    result["enabled"] = True
+    # getenforce 模式
+    if shutil.which("getenforce"):
+        rc, out = _run("getenforce 2>/dev/null", timeout=5)
+        if out:
+            mode = out[0].strip().lower()
+            result["mode"] = mode if mode in ("enforcing", "permissive", "disabled") else "unknown"
+    else:
+        # 读 /sys/fs/selinux/enforce 兜底
+        try:
+            with open("/sys/fs/selinux/enforce", encoding="utf-8") as f:
+                enforce = f.read().strip()
+            result["mode"] = "enforcing" if enforce == "1" else "permissive"
+        except (IOError, OSError):
+            result["mode"] = "unknown"
+    # sestatus 详细信息(策略类型)
+    if shutil.which("sestatus"):
+        rc, out = _run("sestatus 2>/dev/null", timeout=10)
+        for line in out:
+            if ":" in line:
+                key, val = line.split(":", 1)
+                key = key.strip()
+                if key == "SELinux status":
+                    result["enabled"] = val.strip() == "enabled"
+                elif key == "Current mode":
+                    result["mode"] = val.strip().lower()
+                elif key == "Loaded policy name" or key == "Policy from config file":
+                    result["policy"] = val.strip()
+    # 关键布尔值摘要(getsebool 前 20 个, 运维关注的安全策略)
+    if shutil.which("getsebool"):
+        rc, out = _run("getsebool -a 2>/dev/null | head -20", timeout=15)
+        for line in out:
+            if "-->" in line:
+                parts = line.split("-->")
+                if len(parts) == 2:
+                    result["booleans"].append({
+                        "name": parts[0].strip(),
+                        "value": parts[1].strip(),
+                    })
+    return result
+
+
+def set_selinux_mode(mode):
+    """设置 SELinux 模式(setenforce 1/0, 高危操作记录审计日志)。
+
+    参数 mode: enforcing(setenforce 1) / permissive(setenforce 0)。
+    注意: 仅临时生效(重启恢复), 永久生效需改 /etc/selinux/config;
+    高危操作(降低 SELinux 强制级别可能降低系统安全性)。
+    返回 (success, message)。
+    """
+    if mode not in ("enforcing", "permissive"):
+        return False, "非法模式: %s(仅支持 enforcing/permissive)" % mode
+    if not shutil.which("setenforce"):
+        return False, "系统不支持 setenforce(SELinux 未安装)"
+    # 记录审计日志(高危操作: 降低 SELinux 强制级别)
+    try:
+        import audit_log
+        audit_log.record("set_selinux_mode", 0, "pending",
+                         detail="模式: %s(临时生效, 重启恢复)" % mode)
+    except Exception:
+        pass
+    enforce_val = "1" if mode == "enforcing" else "0"
+    rc, out = _run("setenforce %s 2>&1" % enforce_val, timeout=10)
+    success = rc == 0
+    msg = "SELinux 已切换为 %s 模式(临时生效, 重启恢复; 永久生效需改 /etc/selinux/config)" % mode \
+        if success else "切换 SELinux 模式失败: %s" % "; ".join(out[:2])
+    try:
+        import audit_log
+        audit_log.record("set_selinux_mode", 0, "success" if success else "failed",
+                         detail="模式: %s, 结果: %s" % (mode, msg))
+    except Exception:
+        pass
+    return success, msg
+
+
+def get_firewall_rules_summary():
+    """获取防火墙规则人类可读摘要(运维快速了解当前放行策略)。
+
+    返回 {summary: [规则摘要字符串], total_rules, default_policy}:
+    汇总 firewalld services/ports 与 iptables 各 chain 规则数与默认策略。
+    """
+    fw = get_firewall_status()
+    summary = []
+    total_rules = 0
+    default_policy = ""
+    # firewalld 摘要
+    if fw["firewalld"].get("active"):
+        services = fw["firewalld"].get("services", [])
+        ports = fw["firewalld"].get("ports", [])
+        default_zone = fw["firewalld"].get("default_zone", "public")
+        summary.append("firewalld 运行中(默认 zone: %s)" % default_zone)
+        if services:
+            summary.append("放行服务: %s" % ", ".join(services[:10]))
+        if ports:
+            summary.append("放行端口: %s" % ", ".join(ports[:10]))
+        if not services and not ports:
+            summary.append("未放行任何服务/端口(默认拒绝)")
+    # iptables 摘要
+    chains = fw["iptables"].get("chains", [])
+    if chains:
+        total_rules = fw["iptables"]["rules_count"]
+        for chain in chains:
+            default_policy = chain["policy"]
+            summary.append("iptables chain %s: 默认策略 %s, %d 条规则" % (
+                chain["chain"], chain["policy"], chain["rules_count"]))
+    if not fw["firewalld"].get("active") and not chains:
+        summary.append("防火墙未启用或无规则(系统可能完全暴露)")
+    return {
+        "summary": summary,
+        "total_rules": total_rules,
+        "default_policy": default_policy,
+    }
