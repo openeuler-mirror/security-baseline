@@ -26,6 +26,13 @@ from config import fixed_config
 config = fixed_config()
 Initial_dir = config.Initial_dir
 
+# 进程级已备份文件集合: 同一文件在一次加固流程中只备份第一次,
+# 保留"真正初始状态"; 修复单次 run() 多次 _set_kv/_sysctl_set 时,
+# 后续备份把"已含首次修改"的内容覆盖为新 _initialbak,
+# 导致 recovery reset_file 恢复到非初始状态(408 rp_filter 踩此坑)
+_BACKED_UP_FILES = set()
+
+
 LOGIN_DEFS = "/etc/login.defs"
 PAM_PASSWD = "/etc/pam.d/system-auth"
 PAM_PASSWORD = "/etc/pam.d/password-auth"
@@ -48,7 +55,9 @@ def _set_kv(path, key, value, sep=" "):
     自动备份: 首次修改前备份到 Initial_dir(幂等, 内容未变不重复滚动),
     配合 recovery 用 reset_file 恢复原始内容(修复删行式回滚不一致)。
     """
-    backup_file(Initial_dir, path)
+    if path not in _BACKED_UP_FILES:
+        backup_file(Initial_dir, path)
+        _BACKED_UP_FILES.add(path)
     line = "%s%s%s" % (key, sep, value)
     flags = grep_find("^" + key, path)
     if flags:
