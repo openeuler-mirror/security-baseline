@@ -25,9 +25,47 @@ config = fixed_config()
 Initial_dir = config.Initial_dir
 SYSCTL_CONF = "/etc/sysctl.conf"
 
+# 进程级已备份文件集合(同一 sysctl.conf 被多个内核项连续修改,
+# 只备份第一次保留真正初始态, 408/244 同款坑预防)
+_BACKED_UP_FILES = set()
+
+
+def _sysctl_runtime_get(key):
+    """读取内核运行时值(sysctl -n), 不存在返回 None。"""
+    out = run_shell("sysctl -n %s 2>/dev/null" % key, False)
+    return out[0] if out and out[0] else None
+
+
+def _sysctl_record_initial(key):
+    """记录 sysctl key 的初始运行时值与配置状态到 JSON(recovery 还原用)。
+
+    修复深层缺陷: check 读运行时内核值(sysctl -n),
+    旧 _sysctl_unset 只删配置行 + sysctl -p, 但 sysctl -p 只应用配置文件
+    里的值, 被删的 key 不会恢复默认值, 内核运行时值仍是 fix 设置的值
+    -> 回滚后 check 仍 True('初始False->回滚后True')。
+    """
+    import json
+    state_file = os.path.join(Initial_dir, "sysctl_initial_state.json")
+    os.makedirs(Initial_dir, exist_ok=True)
+    state = {}
+    if os.path.exists(state_file):
+        try:
+            with open(state_file, encoding="utf-8") as f:
+                state = json.load(f)
+        except (json.JSONDecodeError, IOError, OSError):
+            state = {}
+    if key not in state:
+        state[key] = {"runtime": _sysctl_runtime_get(key)}
+        with open(state_file, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
+
 
 def _sysctl_set(key, value):
-    """设置 sysctl 配置项(幂等)。"""
+    """设置 sysctl 配置项(幂等), 记录初始运行时值 + 去重备份配置。"""
+    _sysctl_record_initial(key)
+    if SYSCTL_CONF not in _BACKED_UP_FILES:
+        backup_file(Initial_dir, SYSCTL_CONF)
+        _BACKED_UP_FILES.add(SYSCTL_CONF)
     line = "%s = %s" % (key, value)
     flags = grep_find("^" + key, SYSCTL_CONF)
     if flags:
@@ -38,8 +76,32 @@ def _sysctl_set(key, value):
     run_shell("sysctl -p >/dev/null 2>&1", False)
 
 
+def _sysctl_restore(key, backup_path=Initial_dir):
+    """恢复 sysctl key: 配置行备份恢复 + 运行时值还原到初始。"""
+    import json
+    state_file = os.path.join(backup_path, "sysctl_initial_state.json")
+    initial_runtime = None
+    if os.path.exists(state_file):
+        try:
+            with open(state_file, encoding="utf-8") as f:
+                state = json.load(f)
+            initial_runtime = state.get(key, {}).get("runtime")
+        except (json.JSONDecodeError, IOError, OSError):
+            initial_runtime = None
+    # 1. 配置行从备份恢复(初始有行恢复行, 初始无行回到无行)
+    reset_file(backup_path, SYSCTL_CONF)
+    # 2. 运行时值还原: 初始有运行时值则设回, 无则仅重载(内核默认值)
+    if initial_runtime is not None:
+        run_shell("sysctl -w %s=%s >/dev/null 2>&1" % (key, initial_runtime), False)
+    run_shell("sysctl -p >/dev/null 2>&1", False)
+
+
 def _sysctl_unset(key):
-    """删除 sysctl 配置项(恢复)。"""
+    """删除 sysctl 配置项(恢复)。
+
+    注意: 仅在确认初始无该行且 check 不读运行时值时用;
+    初始已有该行或 check 读运行时值应改用 _sysctl_restore。
+    """
     remove_line("^" + key, SYSCTL_CONF)
     run_shell("sysctl -p >/dev/null 2>&1", False)
 
@@ -57,7 +119,8 @@ class DISABLE_KEXEC(BaseFix):  # 禁用 kexec(防内核替换)
         _sysctl_set("kernel.kexec_load_disabled", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.kexec_load_disabled")
+        # 配置行备份恢复 + 内核运行时值还原到初始(修复运行时值残留缺陷)
+        _sysctl_restore("kernel.kexec_load_disabled", backup_path)
 
     def check(self):
         out = run_shell("sysctl -n kernel.kexec_load_disabled 2>/dev/null", False)
@@ -81,7 +144,8 @@ class DISABLE_SYSRQ(BaseFix):  # 禁用 SysRq 魔术键
         _sysctl_set("kernel.sysrq", "0")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.sysrq")
+        # 配置行备份恢复 + 内核运行时值还原到初始(修复运行时值残留缺陷)
+        _sysctl_restore("kernel.sysrq", backup_path)
 
     def check(self):
         out = run_shell("sysctl -n kernel.sysrq 2>/dev/null", False)
@@ -105,7 +169,8 @@ class ENABLE_ASLR(BaseFix):  # 启用 ASLR 地址空间随机化
         _sysctl_set("kernel.randomize_va_space", "2")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.randomize_va_space")
+        # 配置行备份恢复 + 内核运行时值还原到初始(修复运行时值残留缺陷)
+        _sysctl_restore("kernel.randomize_va_space", backup_path)
 
     def check(self):
         out = run_shell("sysctl -n kernel.randomize_va_space 2>/dev/null", False)
@@ -129,7 +194,8 @@ class ENABLE_YAMA_PTRACE(BaseFix):  # 启用 Yama ptrace 限制
         _sysctl_set("kernel.yama.ptrace_scope", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.yama.ptrace_scope")
+        # 配置行备份恢复 + 内核运行时值还原到初始(修复运行时值残留缺陷)
+        _sysctl_restore("kernel.yama.ptrace_scope", backup_path)
 
     def check(self):
         out = run_shell("sysctl -n kernel.yama.ptrace_scope 2>/dev/null", False)
@@ -153,7 +219,8 @@ class DISABLE_UNPRIVILEGED_USERNS(BaseFix):  # 禁用非特权用户命名空间
         _sysctl_set("kernel.unprivileged_userns_clone", "0")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.unprivileged_userns_clone")
+        # 配置行备份恢复 + 内核运行时值还原到初始(修复运行时值残留缺陷)
+        _sysctl_restore("kernel.unprivileged_userns_clone", backup_path)
 
     def check(self):
         out = run_shell("sysctl -n kernel.unprivileged_userns_clone 2>/dev/null", False)
@@ -177,7 +244,8 @@ class DISABLE_PERF_EVENT(BaseFix):  # 限制 perf 事件(防信息泄漏)
         _sysctl_set("kernel.perf_event_paranoid", "2")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.perf_event_paranoid")
+        # 配置行备份恢复 + 内核运行时值还原到初始(修复运行时值残留缺陷)
+        _sysctl_restore("kernel.perf_event_paranoid", backup_path)
 
     def check(self):
         out = run_shell("sysctl -n kernel.perf_event_paranoid 2>/dev/null", False)
@@ -201,7 +269,8 @@ class DISABLE_KPTR_RESTRICT(BaseFix):  # 限制内核指针暴露
         _sysctl_set("kernel.kptr_restrict", "2")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.kptr_restrict")
+        # 配置行备份恢复 + 内核运行时值还原到初始(修复运行时值残留缺陷)
+        _sysctl_restore("kernel.kptr_restrict", backup_path)
 
     def check(self):
         out = run_shell("sysctl -n kernel.kptr_restrict 2>/dev/null", False)
@@ -225,7 +294,8 @@ class DISABLE_DMESG_RESTRICT(BaseFix):  # 限制 dmesg 访问
         _sysctl_set("kernel.dmesg_restrict", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.dmesg_restrict")
+        # 配置行备份恢复 + 内核运行时值还原到初始(修复运行时值残留缺陷)
+        _sysctl_restore("kernel.dmesg_restrict", backup_path)
 
     def check(self):
         out = run_shell("sysctl -n kernel.dmesg_restrict 2>/dev/null", False)
@@ -251,7 +321,8 @@ class DISABLE_MODULE_LOADING(BaseFix):  # 限制内核模块加载
         _sysctl_set("kernel.modules_disabled", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.modules_disabled")
+        # 配置行备份恢复 + 内核运行时值还原到初始(修复运行时值残留缺陷)
+        _sysctl_restore("kernel.modules_disabled", backup_path)
 
     def check(self):
         out = run_shell("sysctl -n kernel.modules_disabled 2>/dev/null", False)
@@ -275,7 +346,8 @@ class SECURE_HARDENED_MEMORY(BaseFix):  # 内存安全加固(禁用用户命名�
         _sysctl_set("vm.mmap_min_addr", "65536")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("vm.mmap_min_addr")
+        # 配置行备份恢复 + 内核运行时值还原到初始(修复运行时值残留缺陷)
+        _sysctl_restore("vm.mmap_min_addr", backup_path)
 
     def check(self):
         out = run_shell("sysctl -n vm.mmap_min_addr 2>/dev/null", False)
