@@ -65,6 +65,7 @@ class LIMIT_SUDO_COMMANDS(BaseFix):  # 限制 sudo 命令范围
 
     def run(self):
         # 备份后替换 ALL 权限为具体命令(示例: 只允许 systemctl 和 service)
+        backup_file(Initial_dir, self.path)
         line = "%s ALL=(ALL) NOPASSWD: /usr/bin/systemctl, /usr/bin/service"
         flags = grep_find("ALL=(ALL).*NOPASSWD: ALL", self.path)
         if flags:
