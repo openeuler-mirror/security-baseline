@@ -286,10 +286,22 @@ class GRUB_PASSWORD(BaseFix):  # 等保 8.1.4.4 引导安全
         return False
 
     def run(self):
-        # grub2-setpassword 交互式, 用 grub2-mkpasswd-pbkdf2 生成并写入
+        # GRUB 口令从 policy.json 读取(grub.password), 不硬编码;
+        # 未配置时生成随机强口令并打印警告(生产环境必须改为自定义强口令)
+        from policy_config import get_policy
+        import secrets
+        import string
+        grub_pass = get_policy("grub.password")
+        if not grub_pass:
+            alphabet = string.ascii_letters + string.digits
+            grub_pass = "".join(secrets.choice(alphabet) for _ in range(16))
+            print("[警告] GRUB 口令未在 policy.json 配置(grub.password), "
+                  "已生成随机口令, 请用 --mode policy 设置自定义强口令并妥善保管")
         out = run_shell("command -v grub2-setpassword 2>/dev/null", True)
         if any(line.strip() for line in out):
-            run_shell("echo -e 'dengbao123\\ndengbao123' | grub2-setpassword >/dev/null 2>&1", False)
+            # 用单引号包裹防 shell 展开; 口令含单引号时转义
+            safe_pass = grub_pass.replace("'", "'\\''")
+            run_shell("echo -e '%s\\n%s' | grub2-setpassword >/dev/null 2>&1" % (safe_pass, safe_pass), False)
 
     def recovery(self, backup_path=Initial_dir):
         grub_user = "/boot/grub2/user.cfg"

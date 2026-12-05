@@ -49,6 +49,10 @@ DEFAULT_POLICY = {
         "keep_days": 30,          # 配置备份保留天数
         "schedule_hour": 2,       # 每日备份执行小时
     },
+    "grub": {
+        "password": None,         # GRUB 引导口令(等保364), 缺省 None 时 run 生成随机口令并警告,
+                                  # 生产环境必须设置自定义强口令: --mode policy --schedule-action set --ext-name grub.password --file <强口令>
+    },
 }
 
 _POLICY_CACHE = None
