@@ -73,6 +73,65 @@ def check_filesystem_rw(path="/etc"):
     return None
 
 
+def check_memory(min_mb=128):
+    """检查可用内存是否充足(加固涉及快照备份/并行执行, 内存不足可能 OOM)。
+
+    防系统故障: 内存不足时快照备份/并行加固可能触发 OOM Killer 杀进程,
+    导致加固中断甚至系统服务被杀。
+    """
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    avail_mb = int(line.split()[1]) / 1024
+                    if avail_mb < min_mb:
+                        return (LEVEL_WARNING, "可用内存偏低: %.0fMB < %dMB, "
+                                "大批量加固/并行执行可能触发 OOM" % (avail_mb, min_mb))
+                    return None
+    except (IOError, OSError, ValueError):
+        return (LEVEL_WARNING, "无法获取内存信息(/proc/meminfo)")
+    return None
+
+
+def check_selinux_status():
+    """检查 SELinux 状态并提示(加固项可能依赖/受影响)。
+
+    防系统故障: SELinux enforcing 模式下部分加固项(改 SSH/服务配置)可能
+    被 SELinux 拦截导致配置不生效或服务异常; 提示用户注意而非拒绝。
+    """
+    try:
+        if os.path.exists("/sys/fs/selinux/enforce"):
+            with open("/sys/fs/selinux/enforce", encoding="utf-8") as f:
+                enforce = f.read().strip()
+            if enforce == "1":
+                return (LEVEL_WARNING, "SELinux 处于 enforcing 模式, "
+                        "部分加固项(改SSH/服务配置)可能被 SELinux 拦截, "
+                        "请确认配置后服务可正常启动")
+    except (IOError, OSError):
+        pass
+    return None
+
+
+def check_sshd_running():
+    """检查 sshd 是否运行中(本次操作可能通过 SSH 连接)。
+
+    防系统故障: 用户当前可能正通过 SSH 操作, 加固项改 SSH 配置/
+    重启 sshd 可能断开当前会话; 提醒用户准备带外/本地控制台备用通道。
+    """
+    import subprocess
+    try:
+        proc = subprocess.run(["pgrep", "-x", "sshd"], capture_output=True, timeout=5)
+        if proc.returncode == 0:
+            # sshd 运行中, 检查当前进程是否 SSH 会话(有 SSH_CONNECTION/SSH_TTY)
+            if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
+                return (LEVEL_WARNING, "检测到当前正通过 SSH 远程操作, "
+                        "加固项改 SSH 配置/重启 sshd 可能断开当前会话, "
+                        "建议准备带外管理(IPMI/控制台)备用通道")
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
 def check_backup_system(backup_dir="/etc/._initialbak",
                         snapshot_root="/var/lib/security-baseline/snapshots"):
     """检查备份/快照系统可用性(fix 的安全网必须能正常工作)。
@@ -203,6 +262,9 @@ def run_preflight(snapshot_root="/var/lib/security-baseline/snapshots"):
         check_dir_writable("/var/log"),
         check_filesystem_rw("/etc"),
         check_backup_system(),  # 备份/快照系统可用性(安全网)
+        check_memory(128),      # 可用内存充足(防 OOM 中断加固)
+        check_selinux_status(), # SELinux enforcing 提示(防配置不生效/服务异常)
+        check_sshd_running(),   # SSH 远程操作警告(防断开当前会话)
         check_command("systemctl", required=True),
         check_command("grep", required=True),
         check_command("sed", required=True),
