@@ -443,6 +443,16 @@ tr:hover { background: #f8f9fa; }
         <div class="hint" style="color:#7f8c8d;font-size:12px;margin-top:6px">仅允许只读系统管理命令(ls/cat/df/free/ps/ss/ip/journalctl 等), 危险命令(rm/mkfs/dd/shutdown)被禁止</div>
       </div>
       <div class="sysadmin-section">
+        <h3>📋 文件完整性 <button class="btn btn-sm btn-warning" onclick="loadIntegrity()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <button class="btn btn-primary" onclick="buildIntegrityBaseline()">📸 建立基线</button>
+          <button class="btn btn-warning" onclick="loadWatchFiles()">📁 监控文件</button>
+          <span id="integrityBadge" class="sec-badge" style="display:none"></span>
+          <span id="baselineTs" style="color:#7f8c8d;font-size:12px;margin-left:auto"></span>
+        </div>
+        <div id="integrityTable"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
         <h3>🔐 证书管理 <button class="btn btn-sm btn-warning" onclick="loadCertificates()" style="margin-left:10px">🔄</button></h3>
         <div class="actions" style="margin-bottom:10px">
           <select id="certWarnDays" onchange="loadCertificates()" style="padding:6px">
@@ -1665,6 +1675,139 @@ function viewPackageDetail(name) {
 // 计划任务管理(crontab 列表/添加/删除/下次执行时间预览)
 let cronJobsData = null;
 
+// 文件完整性监控(变更检测/基线建立/监控文件管理)
+function loadIntegrity() {
+  Promise.all([
+    api('/api/system/integrity'),
+    api('/api/system/integrity/watch-files'),
+  ]).then(([integrity, watchFiles]) => {
+    if (integrity.error) {
+      document.getElementById('integrityTable').innerHTML = '<div class="error">' + integrity.error +
+        '<br><button class="btn btn-primary" onclick="buildIntegrityBaseline()" style="margin-top:10px">📸 建立基线</button></div>';
+      document.getElementById('integrityBadge').style.display = 'none';
+      return;
+    }
+    renderIntegrity(integrity, watchFiles);
+  }).catch(() => {
+    document.getElementById('integrityTable').innerHTML = '<div class="error">加载完整性检测失败</div>';
+  });
+}
+
+function renderIntegrity(integrity, watchFiles) {
+  const changes = integrity.changes || [];
+  const total = integrity.total_changes || 0;
+  const hasCritical = integrity.has_critical;
+  // 完整性徽章(有变更时高亮提示)
+  const badge = document.getElementById('integrityBadge');
+  if (badge) {
+    if (hasCritical) {
+      badge.style.display = 'inline-block';
+      badge.textContent = '🚨 ' + total + ' 个变更(含严重)';
+      badge.className = 'sec-badge sec-badge-warning';
+    } else if (total > 0) {
+      badge.style.display = 'inline-block';
+      badge.textContent = '⚠️ ' + total + ' 个变更';
+      badge.className = 'sec-badge sec-badge-warning';
+    } else {
+      badge.style.display = 'inline-block';
+      badge.textContent = '✓ 完整性正常';
+      badge.className = 'sec-badge sec-badge-ok';
+    }
+  }
+  // 基线时间显示
+  const tsEl = document.getElementById('baselineTs');
+  if (tsEl && integrity.baseline_ts) {
+    tsEl.textContent = '基线时间: ' + integrity.baseline_ts + ' | 检测 ' + (integrity.checked_files || 0) + ' 个文件';
+  }
+  // 变更列表
+  let html = '';
+  if (changes.length === 0) {
+    html = '<p style="color:#27ae60;padding:2em;text-align:center">✓ 未发现文件完整性变更, 关键文件与基线一致</p>';
+  } else {
+    html = '<table><thead><tr><th>文件路径</th><th>变更类型</th><th>严重度</th><th>变更详情</th></tr></thead><tbody>';
+    changes.forEach(c => {
+      const typeBadge = c.change_type === 'modified' ? '<span class="badge fail">内容变更</span>'
+        : c.change_type === 'deleted' ? '<span class="badge fail">被删除</span>'
+        : c.change_type === 'created' ? '<span class="badge medium">被创建</span>'
+        : c.change_type === 'mode_changed' ? '<span class="badge medium">权限变更</span>'
+        : '<span class="badge low">' + (c.change_type || 'unknown') + '</span>';
+      const sevBadge = c.severity === 'critical' ? '<span class="badge fail">严重</span>'
+        : c.severity === 'high' ? '<span class="badge medium">高</span>'
+        : '<span class="badge low">中</span>';
+      const rowClass = c.severity === 'critical' ? 'row-fail' : '';
+      html += '<tr class="' + rowClass + '"><td style="font-size:12px;word-break:break-all;max-width:220px"><code>' + c.path + '</code></td>' +
+        '<td>' + typeBadge + '</td><td>' + sevBadge + '</td>' +
+        '<td style="font-size:12px;word-break:break-all;max-width:320px">' + (c.detail || '-') + '</td></tr>';
+    });
+    html += '</tbody></table>';
+  }
+  // 监控文件摘要
+  const watched = (watchFiles && watchFiles.total) || 0;
+  if (watched > 0) {
+    html += '<p style="font-size:12px;color:#7f8c8d;margin-top:12px">当前监控 ' + watched + ' 个文件' +
+      (watchFiles.baseline_ts ? ', 基线时间: ' + watchFiles.baseline_ts : '') + '</p>';
+  }
+  document.getElementById('integrityTable').innerHTML = html;
+}
+
+// 建立完整性基线(记录关键文件当前状态)
+function buildIntegrityBaseline() {
+  if (!confirm('确定建立文件完整性基线吗? 将记录默认 12 个关键文件(passwd/shadow/sudoers/sshd_config 等)的当前状态(md5/权限/大小), 供后续变更检测比对。')) return;
+  api('/api/system/integrity/baseline', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast('基线已建立: ' + (d.total || 0) + ' 个文件, ' + (d.updated || 0) + ' 个更新', 'success');
+    loadIntegrity();
+  });
+}
+
+// 监控文件列表弹窗(当前监控的文件及其状态)
+function loadWatchFiles() {
+  api('/api/system/integrity/watch-files').then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const files = d.files || [];
+    let html = '<h3>监控文件列表(' + d.total + ' 个)</h3>' +
+      '<p style="color:#7f8c8d;font-size:13px">基线文件: ' + (d.baseline_file || '-') +
+      (d.baseline_ts ? ', 基线时间: ' + d.baseline_ts : '') + '</p>';
+    html += '<div class="actions" style="margin-bottom:12px">' +
+      '<input id="newWatchPath" placeholder="添加监控文件(绝对路径, 如 /etc/custom.conf)" style="flex:1">' +
+      '<button class="btn btn-primary" onclick="addWatchFile()">➕ 添加</button></div>';
+    html += '<table><thead><tr><th>文件路径</th><th>存在</th><th>MD5 前缀</th><th>大小</th><th>权限</th><th>类型</th><th>操作</th></tr></thead><tbody>';
+    if (files.length === 0) html += '<tr><td colspan="7" style="text-align:center;color:#95a5a6;padding:2em">(无监控文件, 先建立基线)</td></tr>';
+    files.forEach(f => {
+      const existsBadge = f.exists ? '<span class="badge ok">存在</span>' : '<span class="badge medium">不存在</span>';
+      const customBadge = f.custom ? '<span class="badge medium">自定义</span>' : '<span class="badge low">默认</span>';
+      html += '<tr><td style="font-size:12px;word-break:break-all;max-width:240px"><code>' + f.path + '</code></td>' +
+        '<td>' + existsBadge + '</td><td style="font-size:12px">' + (f.md5_prefix || '-') + '</td>' +
+        '<td style="font-size:12px">' + (f.size !== null && f.size !== undefined ? f.size : '-') + '</td>' +
+        '<td style="font-size:12px">' + (f.mode || '-') + '</td><td>' + customBadge + '</td>' +
+        '<td>' + (f.custom ? '<button class="btn btn-danger btn-sm" onclick="removeWatchFile(\'' + f.path.replace(/'/g, "\\'") + '\')">移除</button>' : '<span style="color:#95a5a6;font-size:12px">内置</span>') + '</td></tr>';
+    });
+    html += '</tbody></table>';
+    showModal('监控文件列表', html);
+  });
+}
+
+// 添加监控文件(自定义监控文件)
+function addWatchFile() {
+  const path = document.getElementById('newWatchPath').value.trim();
+  if (!path) { showToast('请输入监控文件路径(绝对路径)', 'error'); return; }
+  api('/api/system/integrity/watch-files', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({path: path})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) loadWatchFiles();
+  });
+}
+
+// 移除监控文件(停止监控)
+function removeWatchFile(path) {
+  if (!confirm('确定移除监控文件 ' + path + ' 吗? 将停止检测此文件的完整性变更。')) return;
+  api('/api/system/integrity/watch-files?path=' + encodeURIComponent(path), {method: 'DELETE'}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) loadWatchFiles();
+  });
+}
+
 // 证书管理(证书列表/到期提醒/详情)
 let certificatesData = [];
 
@@ -2504,6 +2647,7 @@ document.querySelectorAll('.tab').forEach(tab => {
       loadSelinux();
       loadSysUpdates();
       loadCertificates();
+      loadIntegrity();
     }
     if (tab.dataset.tab === 'users') loadUsers();
   });
