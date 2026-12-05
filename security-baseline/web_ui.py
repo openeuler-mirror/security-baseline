@@ -436,6 +436,14 @@ tr:hover { background: #f8f9fa; }
         <div class="hint" style="color:#7f8c8d;font-size:12px;margin-top:6px">仅允许只读系统管理命令(ls/cat/df/free/ps/ss/ip/journalctl 等), 危险命令(rm/mkfs/dd/shutdown)被禁止</div>
       </div>
       <div class="sysadmin-section">
+        <h3>🔥 防火墙 <button class="btn btn-sm btn-warning" onclick="loadFirewall()" style="margin-left:10px">🔄</button></h3>
+        <div id="firewallInfo"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
+        <h3>🛡️ SELinux <button class="btn btn-sm btn-warning" onclick="loadSelinux()" style="margin-left:10px">🔄</button></h3>
+        <div id="selinuxInfo"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
         <h3>🔧 网络配置</h3>
         <div id="sysNetConfig"><div class="loading">加载中...</div></div>
         <div class="actions" style="margin-top:12px">
@@ -1625,6 +1633,111 @@ function viewPackageDetail(name) {
 // 计划任务管理(crontab 列表/添加/删除/下次执行时间预览)
 let cronJobsData = null;
 
+// 防火墙状态(firewalld/iptables/nftables 状态与规则摘要)
+function loadFirewall() {
+  Promise.all([
+    api('/api/system/firewall'),
+    api('/api/system/firewall/summary'),
+  ]).then(([fw, summary]) => {
+    let html = '';
+    // firewalld 状态
+    const fwActive = fw.firewalld && fw.firewalld.active;
+    const fwBadge = fwActive ? '<span class="badge ok">运行中</span>' : '<span class="badge medium">未运行</span>';
+    html += '<p><b>firewalld:</b> ' + fwBadge +
+      (fw.firewalld.default_zone ? ' 默认 zone: <code>' + fw.firewalld.default_zone + '</code>' : '') +
+      (fw.firewalld.enabled ? ' (自启: ' + fw.firewalld.enabled + ')' : '') + '</p>';
+    // firewalld 放行策略
+    if (fwActive) {
+      const services = fw.firewalld.services || [];
+      const ports = fw.firewalld.ports || [];
+      if (services.length > 0) html += '<p><b>放行服务:</b> <code>' + services.slice(0, 10).join('</code>, <code>') + '</code></p>';
+      if (ports.length > 0) html += '<p><b>放行端口:</b> <code>' + ports.slice(0, 10).join('</code>, <code>') + '</code></p>';
+      if (services.length === 0 && ports.length === 0) html += '<p style="color:#e67e22">未放行任何服务/端口(默认拒绝)</p>';
+      // zones
+      const zones = fw.firewalld.zones || {};
+      if (Object.keys(zones).length > 0) {
+        html += '<h4 style="margin-top:12px">活动 zone(' + Object.keys(zones).length + ' 个)</h4><table><thead><tr><th>zone</th><th>接口</th><th>源地址</th></tr></thead><tbody>';
+        for (const [zone, data] of Object.entries(zones)) {
+          html += '<tr><td><code>' + zone + '</code></td><td style="font-size:12px">' + (data.interfaces || []).join(', ') + '</td><td style="font-size:12px">' + (data.sources || []).join(', ') + '</td></tr>';
+        }
+        html += '</tbody></table>';
+      }
+    }
+    // iptables 规则摘要
+    const chains = (fw.iptables && fw.iptables.chains) || [];
+    if (chains.length > 0) {
+      html += '<h4 style="margin-top:12px">iptables 规则(' + (fw.iptables.rules_count || 0) + ' 条)</h4><table><thead><tr><th>chain</th><th>默认策略</th><th>规则数</th></tr></thead><tbody>';
+      chains.forEach(chain => {
+        const policyBadge = chain.policy === 'DROP' || chain.policy === 'REJECT' ? '<span class="badge fail">' + chain.policy + '</span>' : '<span class="badge ok">' + chain.policy + '</span>';
+        html += '<tr><td><code>' + chain.chain + '</code></td><td>' + policyBadge + '</td><td>' + chain.rules_count + '</td></tr>';
+      });
+      html += '</tbody></table>';
+    }
+    // nftables 状态
+    if (fw.nftables && fw.nftables.active) {
+      html += '<p style="margin-top:12px"><b>nftables:</b> <span class="badge ok">活动</span> ' + (fw.nftables.tables_count || 0) + ' 个表</p>';
+    }
+    // 规则摘要(人类可读)
+    if (summary.summary && summary.summary.length > 0) {
+      html += '<h4 style="margin-top:12px">放行策略摘要</h4><ul style="font-size:13px;margin-left:18px">';
+      summary.summary.forEach(line => {
+        html += '<li>' + line + '</li>';
+      });
+      html += '</ul>';
+    }
+    document.getElementById('firewallInfo').innerHTML = html;
+  }).catch(() => {
+    document.getElementById('firewallInfo').innerHTML = '<div class="error">加载防火墙状态失败</div>';
+  });
+}
+
+// SELinux 状态(getenforce/sestatus/布尔值摘要)
+function loadSelinux() {
+  api('/api/system/selinux').then(d => {
+    if (d.error) { document.getElementById('selinuxInfo').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    const mode = d.mode || 'unknown';
+    const modeBadge = mode === 'enforcing' ? '<span class="badge ok">enforcing(强制)</span>'
+      : mode === 'permissive' ? '<span class="badge medium">permissive(宽容)</span>'
+      : '<span class="badge low">disabled(禁用)</span>';
+    let html = '<p><b>SELinux 状态:</b> ' + modeBadge +
+      ' <b>启用:</b> ' + (d.enabled ? '<span class="badge ok">是</span>' : '<span class="badge medium">否</span>') +
+      (d.policy ? ' <b>策略:</b> <code>' + d.policy + '</code>' : '') + '</p>';
+    // 模式切换按钮(仅启用时显示, 高危操作)
+    if (d.enabled && mode !== 'disabled') {
+      html += '<div class="actions" style="margin:12px 0">' +
+        '<span style="font-size:13px;color:#7f8c8d">模式切换(临时生效, 重启恢复):</span> ';
+      if (mode === 'enforcing') {
+        html += '<button class="btn btn-warning" onclick="setSelinuxMode(\'permissive\')">切换为 permissive(宽容)</button>';
+      } else {
+        html += '<button class="btn btn-success" onclick="setSelinuxMode(\'enforcing\')">切换为 enforcing(强制)</button>';
+      }
+      html += '</div>';
+    }
+    // 关键布尔值摘要
+    const booleans = d.booleans || [];
+    if (booleans.length > 0) {
+      html += '<h4 style="margin-top:12px">关键布尔值(前 ' + booleans.length + ' 个)</h4><table><thead><tr><th>名称</th><th>值</th></tr></thead><tbody>';
+      booleans.forEach(b => {
+        const valueBadge = b.value === 'on' ? '<span class="badge ok">on</span>' : '<span class="badge medium">off</span>';
+        html += '<tr><td><code style="font-size:12px">' + b.name + '</code></td><td>' + valueBadge + '</td></tr>';
+      });
+      html += '</tbody></table>';
+    }
+    document.getElementById('selinuxInfo').innerHTML = html;
+  });
+}
+
+// 设置 SELinux 模式(setenforce 1/0, 高危操作确认)
+function setSelinuxMode(mode) {
+  const modeNames = {enforcing: 'enforcing(强制)', permissive: 'permissive(宽容)'};
+  if (!confirm('确定将 SELinux 切换为 ' + (modeNames[mode] || mode) + ' 模式吗?\n\n⚠️ 高危操作: 降低 SELinux 强制级别可能降低系统安全性\n仅临时生效, 重启恢复; 永久生效需改 /etc/selinux/config\n操作将记录审计日志')) return;
+  api('/api/system/selinux/mode', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({mode: mode})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) loadSelinux();
+  });
+}
+
 function loadCronJobs() {
   const user = document.getElementById('cronUser').value.trim();
   let url = '/api/system/cron';
@@ -2172,6 +2285,8 @@ document.querySelectorAll('.tab').forEach(tab => {
       loadTopProcesses();
       loadSysProcesses();
       loadCronJobs();
+      loadFirewall();
+      loadSelinux();
     }
     if (tab.dataset.tab === 'users') loadUsers();
   });
