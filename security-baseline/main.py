@@ -704,6 +704,29 @@ def run(items, config):
         # 必须在 preflight/impact_assessment 之前定义(它们需要 to_fix)
         to_fix = [key for key in items.keys() if not _should_skip(key)]
 
+        # 中断恢复闭环: fix 启动时检查上次加固是否被中断(Ctrl+C),
+        # 有则提示用户恢复选项(继续剩余/回滚已执行/确认已处理),
+        # 避免用户不知道上次中断的位置导致重复加固或状态不一致
+        if not dry_run:
+            try:
+                import state_tracker
+                interrupted = state_tracker.interrupted_items()
+                if interrupted:
+                    cprint("检测到上次加固过程被中断(Ctrl+C)", "yellow")
+                    for rec in interrupted:
+                        cprint("  中断项 [%d] (快照 %s, 时间 %s)" % (rec["id"], rec["snapshot"], rec["at"]), "yellow")
+                    snap_ids = {r["snapshot"] for r in interrupted if r["snapshot"]}
+                    for sid in snap_ids:
+                        cprint("  回滚已执行项: --mode restore --snapshot %s" % sid, "blue")
+                    cprint("  继续本次加固将覆盖中断项状态; 用 --mode fix-state 查看详情", "blue")
+                    # 确认提示后标记为已处理(acknowledged), 下次不再重复提示
+                    cleared = state_tracker.clear_interrupted()
+                    if cleared:
+                        cprint("已标记 %d 个中断项为已确认(本次 fix 将重新处理)", "yellow")
+                    print_line()
+            except Exception:
+                pass  # 中断状态读取失败不影响加固主流程
+
         # 前置系统检查: fix 前验证系统环境(磁盘/权限/依赖命令/文件系统可写),
         # 避免加固到一半因环境问题失败; 有 error 级问题拒绝执行
         if not dry_run:

@@ -110,3 +110,38 @@ def items_needing_restore(item_ids=None):
     if item_ids is None:
         return sorted(recorded)
     return sorted(i for i in recorded if i in item_ids)
+
+
+def interrupted_items():
+    """找出上次加固被中断(Ctrl+C)的项及其快照(中断恢复闭环)。
+
+    返回 list[dict]: [{"id": int, "snapshot": str, "at": str}], 无中断记录返回空列表。
+    用于 fix 启动时提示用户上次中断的位置与恢复选项(继续/回滚)。
+    """
+    state = load_state()
+    result = []
+    for iid, entry in state.items():
+        if entry.get("last_result") == "interrupted":
+            result.append({
+                "id": iid,
+                "snapshot": entry.get("last_snapshot", ""),
+                "at": entry.get("last_fix_at", ""),
+            })
+    return sorted(result, key=lambda x: x["id"])
+
+
+def clear_interrupted():
+    """清除所有中断状态记录(用户确认已处理后调用)。
+
+    返回清除的项数。
+    """
+    state = load_state()
+    cleared = 0
+    for iid, entry in list(state.items()):
+        if entry.get("last_result") == "interrupted":
+            # 不清除整个记录(保留 fix_count 等历史), 只把状态从 interrupted 改回
+            entry["last_result"] = "acknowledged"
+            cleared += 1
+    if cleared:
+        save_state(state)
+    return cleared
