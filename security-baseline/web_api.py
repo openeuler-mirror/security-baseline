@@ -256,8 +256,18 @@ def api_status(request):
             "medium": {"total": sev_total.get("medium", 0), "failed": sev_failed.get("medium", 0)},
             "low": {"total": sev_total.get("low", 0), "failed": sev_failed.get("low", 0)},
         },
+        "lean_mode": _is_lean(),
         "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
     })
+
+
+def _is_lean():
+    """当前是否精简模式(只加载最初 22 个内置加固项)。"""
+    try:
+        from mapping import is_lean_mode
+        return bool(is_lean_mode())
+    except Exception:
+        return False
 
 
 @route("GET", "/api/capabilities")
@@ -293,6 +303,7 @@ def api_capabilities(request):
         "api_endpoints": api_endpoints,
         "api_endpoint_count": len(api_endpoints),
         "dangerous_items": {str(k): v for k, v in DANGEROUS_ITEMS.items()},
+        "lean_mode": _is_lean(),
     })
 
 

@@ -102,6 +102,11 @@ tr:hover { background: #f8f9fa; }
 .policy-changed:hover { background: #fdf3d0 !important; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
+/* 精简模式标记 */
+.lean-badge { font-size: 13px; background: #9b59b6; color: #fff;
+             padding: 3px 10px; border-radius: 12px; vertical-align: middle;
+             margin-left: 8px; font-weight: 600; letter-spacing: 1px; }
+
 /* 加固项表格 toolbar(搜索/过滤/分页)美化 */
 .toolbar { display: flex; gap: 12px; align-items: center; margin: 12px 0;
            padding: 12px 14px; background: #fff; border-radius: 8px;
@@ -121,7 +126,7 @@ tr:hover { background: #f8f9fa; }
 <div class="container">
   <div class="header">
     <div>
-      <h1>🛡️ security-baseline</h1>
+      <h1>🛡️ security-baseline <span id="leanBadge" style="display:none" class="lean-badge">精简模式</span></h1>
       <div class="meta">安全基线监控面板</div>
     </div>
     <div class="meta" id="lastUpdate">最后更新: -</div>
@@ -380,6 +385,8 @@ function loadStatus() {
     document.getElementById('statFailed').textContent = d.failed;
     document.getElementById('statHigh').textContent = d.by_severity.high.failed;
     document.getElementById('lastUpdate').textContent = '最后更新: ' + d.ts;
+    // 精简模式标记(lean_mode=true 时 header 显示, 只加载最初 22 个内置项)
+    document.getElementById('leanBadge').style.display = d.lean_mode ? 'inline-block' : 'none';
   });
 }
 
