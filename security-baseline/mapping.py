@@ -62,17 +62,34 @@ _CATCH_ITEMS_CACHE = None
 # 模板目录 mtime 缓存: 用于声明式模板热重载检测
 _TEMPLATE_MTIME_CACHE = None
 
+# 热重载检测节流: 1 秒内重复调用直接复用上次检测结果,
+# 避免 daemon 高频巡检 + Web 每次 _get_items 都重复
+# os.path.getmtime + os.listdir 扫模板目录(I/O 浪费);
+# 模板变更最多延迟 1 秒生效, 对加固场景可接受
+_TEMPLATES_CHECK_THROTTLE = 1.0  # 秒
+_templates_last_check = 0.0
+_templates_last_result = False
+
 
 def _templates_changed():
     """检测声明式模板目录是否有变更(新增/修改/删除模板文件)。
 
     返回 True 表示有变更, 应丢弃缓存重新加载。
     基于目录 mtime + 文件列表快速判断, 不读取文件内容。
+
+    节流优化: 1 秒内重复调用直接复用上次结果(缓存命中不扫目录),
+    避免高频路径(daemon 巡检/Web _get_items)重复 I/O。
     """
-    global _TEMPLATE_MTIME_CACHE
+    global _TEMPLATE_MTIME_CACHE, _templates_last_check, _templates_last_result
+    import time as _time
+    now = _time.time()
+    if now - _templates_last_check < _TEMPLATES_CHECK_THROTTLE:
+        return _templates_last_result
     try:
         from item_template import TEMPLATE_DIRS
     except ImportError:
+        _templates_last_check = now
+        _templates_last_result = False
         return False
     current = {}
     for d in TEMPLATE_DIRS:
@@ -82,13 +99,15 @@ def _templates_changed():
             current[d] = (os.path.getmtime(d), len(os.listdir(d)))
         except (OSError, IOError):
             continue
+    changed = False
     if _TEMPLATE_MTIME_CACHE is None:
-        _TEMPLATE_MTIME_CACHE = current
-        return False
-    if current != _TEMPLATE_MTIME_CACHE:
-        _TEMPLATE_MTIME_CACHE = current
-        return True
-    return False
+        changed = False
+    elif current != _TEMPLATE_MTIME_CACHE:
+        changed = True
+    _TEMPLATE_MTIME_CACHE = current
+    _templates_last_check = now
+    _templates_last_result = changed
+    return changed
 
 
 def _catch_declarative_items():
