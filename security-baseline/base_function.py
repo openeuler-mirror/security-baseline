@@ -465,6 +465,32 @@ def get_file_md5(file_name):
 # 滚动备份保留份数, 超过后最旧的一份被新备份占用其序号位
 MAX_BACKUP_ROTATIONS = 10
 
+# 进程级已备份文件集合(全模块共享): 同一文件在一次加固流程中只备份第一次,
+# 保留"真正初始状态"; 修复跨模块重复备份覆盖初始态缺陷(5 个 dengbao/kernel/
+# service 模块各自独立的 _BACKED_UP_FILES, 同一文件如 sshd_config 被多个模块
+# 修改时, 后一次备份把"已含首次修改"的内容覆盖为新 _initialbak,
+# 导致 recovery reset_file 恢复到非初始状态, 408/244 同款坑的跨模块版)
+_BACKED_UP_FILES_SHARED = set()
+
+
+def backup_file_once(Initial_dir, file):
+    """同一文件进程内只备份第一次(全模块共享去重), 保留真正初始状态。
+
+    返回 True 表示本次实际备份了(首次), False 表示已备份过被跳过(幂等)。
+    各加固项模块的 _set_kv/_sysctl_set/_sshd_set 等 helper 统一调用此函数,
+    替代各自独立的 _BACKED_UP_FILES 集合(跨模块去重)。
+    """
+    if file in _BACKED_UP_FILES_SHARED:
+        return False
+    backup_file(Initial_dir, file)
+    _BACKED_UP_FILES_SHARED.add(file)
+    return True
+
+
+def reset_backup_once_state():
+    """重置共享备份集合(新一轮加固流程前调用, 避免跨流程污染)。"""
+    _BACKED_UP_FILES_SHARED.clear()
+
 
 def backup_file(Initial_dir, file, force=True):
     """把 file 备份到 Initial_dir, 主备份名 <basename>_initialbak。
