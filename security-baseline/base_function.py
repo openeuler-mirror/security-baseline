@@ -259,7 +259,20 @@ def grep_find(para, file):  # 寻找指定的行
 
 
 def sed_replace(raw, new, file):  # 用new替换掉raw行
-    command = 'sed -i "s#' + raw + "#" + new + '#g" ' + shlex.quote(file)
+    """把文件中匹配 raw(sed正则) 的内容替换为 new。
+
+    特殊字符防护(历史缺陷修复):
+      - new 侧的 `&` 在 sed 替换里是"匹配到的整段文本"反向引用,
+        不转义会把值里的 `a&b` 错误展开成 `a<匹配内容>b`(数据损坏);
+      - 分隔符固定为 `#`, new/raw 里的 `#` 会破坏命令结构导致静默失败
+        (sed 报错被 run_shell 吞掉, 文件内容不变且无告警)。
+
+    处理: new 侧转义 `&` 与 `#`; raw 是调用方给的 sed 正则,
+    只转义其中的 `#`(其余正则元字符是调用方有意为之, 不干预)。
+    """
+    new_escaped = new.replace("&", "\\&").replace("#", "\\#")
+    raw_escaped = raw.replace("#", "\\#")
+    command = 'sed -i "s#' + raw_escaped + "#" + new_escaped + '#g" ' + shlex.quote(file)
     run_shell(command, False)
 
 
