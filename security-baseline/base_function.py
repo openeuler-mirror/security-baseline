@@ -37,15 +37,28 @@ def render_table(headers, rows):
 
     替换原 prettytable.PrettyTable 的两处使用, 顺带摘除对
     prettytable 第三方包的依赖(目标机安装该包曾踩坑)。
+
+    边界处理(修复 IndexError):
+      - row 比 headers 少列: 缺失列补空字符串(旧实现 `row[i]` 越界 IndexError);
+      - row 比 headers 多列: 超出列截断忽略(只对齐 headers 列数);
+      - 空 headers: 返回空字符串(旧实现渲染出无意义的 '++' 框)。
     """
     headers = [str(h) for h in headers]
-    rows = [[str(cell) for cell in row] for row in rows]
+    if not headers:
+        return ""
     col_count = len(headers)
+    # 规整 rows: 少列补空, 多列截断, 保证每行都是 col_count 列
+    normalized = []
+    for row in rows:
+        cells = [str(c) for c in row][:col_count]
+        cells += [""] * (col_count - len(cells))
+        normalized.append(cells)
+    rows = normalized
     widths = [0] * col_count
     for i, h in enumerate(headers):
         widths[i] = max(widths[i], _display_width(h))
     for row in rows:
-        for i in range(min(col_count, len(row))):
+        for i in range(col_count):
             widths[i] = max(widths[i], _display_width(row[i]))
 
     def _fmt(row):
