@@ -1228,7 +1228,7 @@ def run(items, config):
         # 加固项监测细化配置: 查看/设置/重置可调阈值(口令长度/锁定次数/超时等)
         from policy_config import load_policy, get_policy, set_policy, reset_policy, DEFAULT_POLICY, POLICY_FILE
         from base_function import render_table
-        action = getattr(config, "schedule_action", None) or "list"
+        action = getattr(config, "policy_action", None) or "list"
         key = getattr(config, "ext_name", None)
         value = getattr(config, "ext_file", None)
         if action == "list":
@@ -1244,12 +1244,12 @@ def run(items, config):
                         rows.append(["%s.%s" % (section, k), v, default_v, changed])
             print(render_table(["策略键", "当前值", "默认值", "已修改"], rows))
             print()
-            print("设置: --mode policy --schedule-action set --ext-name <键> --file <值>")
-            print("重置: --mode policy --schedule-action reset")
+            print("设置: --mode policy --policy-action set --ext-name <键> --file <值>")
+            print("重置: --mode policy --policy-action reset")
         elif action == "set":
             if not key or value is None:
-                cprint("错误: --schedule-action set 需要 --ext-name <键> 与 --file <值>", "red")
-                cprint("示例: --mode policy --schedule-action set --ext-name password.min_length --file 12", "yellow")
+                cprint("错误: --policy-action set 需要 --ext-name <键> 与 --file <值>", "red")
+                cprint("示例: --mode policy --policy-action set --ext-name password.min_length --file 12", "yellow")
                 sys.exit(2)
             # 值类型推断: 数字转 int/float, true/false 转 bool, 其他保持字符串
             if isinstance(value, str):
@@ -1277,7 +1277,7 @@ def run(items, config):
             if not ok:
                 sys.exit(2)
         else:
-            cprint("错误: 未知操作 '%s', 可选 list/set/reset(用 --schedule-action 指定)" % action, "red")
+            cprint("错误: 未知操作 '%s', 可选 list/set/reset(用 --policy-action 指定)" % action, "red")
             sys.exit(2)
         print_line()
     elif mode == "mark-baseline":
@@ -2635,9 +2635,10 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--name",
+        "--ext-name",
         dest="ext_name",
         type=str,
-        help="扩展名, 配合 item-uninstall/item-modify 使用",
+        help="扩展名(item-uninstall/item-modify)或策略键名(policy set), --ext-name 为别名",
         default=None,
     )
     parser.add_argument(
@@ -2751,6 +2752,14 @@ if __name__ == "__main__":
         type=str,
         choices=["cancel", "restore"],
         help="定时任务动作类型: cancel(取消加固) 或 restore(恢复加固)",
+        default=None,
+    )
+    parser.add_argument(
+        "--policy-action",
+        dest="policy_action",
+        type=str,
+        choices=["list", "set", "reset"],
+        help="策略配置操作: list(查看)/set(设置)/reset(重置), 配合 --mode policy 使用",
         default=None,
     )
     parser.add_argument(
