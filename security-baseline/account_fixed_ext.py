@@ -24,7 +24,7 @@ from base_function import (
     replace_line,
     check_file_permission,
 )
-from do_shell import run_shell
+from do_shell import run_shell, run_shell_first
 from config import fixed_config
 
 config = fixed_config()
@@ -163,7 +163,7 @@ class SECURE_CONSOLE(BaseFix):  # 限制 root 仅在安全终端登录
             run_shell("printf 'tty1\\ntty2\\ntty3\\ntty4\\ntty5\\ntty6\\n' > %s" % self.path, False)
 
     def check(self):
-        content = run_shell("cat %s | grep -v '^#' | grep -v '^$' | wc -l" % self.path, False)[0]
+        content = run_shell_first("cat %s | grep -v '^#' | grep -v '^$' | wc -l" % self.path, default="0")
         return content == "1"
 
     def current_config(self):
