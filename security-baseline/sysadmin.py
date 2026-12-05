@@ -1812,3 +1812,325 @@ def check_certificates_expiry(warn_days=30):
         "expired_count": len(expired),
         "has_critical": len(expired) > 0 or len(expiring) > 0,
     }
+
+
+# ---------------- 文件完整性监控 ----------------
+
+# 默认监控的关键文件列表(系统安全关键配置/账户/认证文件)
+DEFAULT_WATCH_FILES = [
+    "/etc/passwd",
+    "/etc/shadow",
+    "/etc/group",
+    "/etc/gshadow",
+    "/etc/sudoers",
+    "/etc/ssh/sshd_config",
+    "/etc/hosts",
+    "/etc/resolv.conf",
+    "/etc/fstab",
+    "/etc/crontab",
+    "/etc/pam.d/system-auth",
+    "/etc/login.defs",
+]
+
+# 文件完整性基线存储(文件路径 -> {md5, mtime, size, mode, checked_at})
+_BASELINE_FILE = "/etc/security-baseline/file_integrity_baseline.json"
+
+
+def _load_baseline():
+    """加载文件完整性基线(上次记录的文件状态)。返回 {path: state}。"""
+    if not os.path.exists(_BASELINE_FILE):
+        return {}
+    try:
+        with open(_BASELINE_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (json.JSONDecodeError, IOError, OSError):
+        return {}
+
+
+def _save_baseline(baseline):
+    """保存文件完整性基线(原子写, 权限 600)。返回 (success, message)。"""
+    try:
+        os.makedirs(os.path.dirname(_BASELINE_FILE), exist_ok=True)
+        tmp = _BASELINE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(baseline, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, _BASELINE_FILE)
+        os.chmod(_BASELINE_FILE, 0o600)
+        return True, "基线已保存"
+    except (IOError, OSError) as e:
+        return False, "保存基线失败: %s" % e
+
+
+def _get_file_state(path):
+    """获取单个文件的当前状态(md5/mtime/size/mode)。
+
+    返回 {md5, mtime, size, mode, exists}: 文件不存在时 exists=False 其他字段为 None。
+    """
+    if not os.path.exists(path):
+        return {"exists": False, "md5": None, "mtime": None, "size": None, "mode": None}
+    try:
+        import hashlib
+        m = hashlib.md5()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(8192), b""):
+                m.update(chunk)
+        stat = os.stat(path)
+        return {
+            "exists": True,
+            "md5": m.hexdigest(),
+            "mtime": stat.st_mtime,
+            "size": stat.st_size,
+            "mode": oct(stat.st_mode & 0o7777),
+        }
+    except (IOError, OSError):
+        return {"exists": False, "md5": None, "mtime": None, "size": None, "mode": None}
+
+
+def build_integrity_baseline(watch_files=None, custom_name=None):
+    """建立文件完整性基线(记录关键文件当前状态, 供后续变更检测)。
+
+    参数:
+      watch_files  监控文件列表(缺省 DEFAULT_WATCH_FILES)
+      custom_name  基线名称(可选, 便于多基线管理)
+    返回 {created, total, baseline_file, ts, files: [{path, md5, size, mode}]}:
+    created 为新建/更新状态, total 为记录文件数。
+    """
+    if watch_files is None:
+        watch_files = DEFAULT_WATCH_FILES
+    baseline = _load_baseline()
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    created_files = []
+    updated = 0
+    for path in watch_files:
+        state = _get_file_state(path)
+        if not state["exists"]:
+            # 文件不存在也记录(供后续检测"被创建"变更)
+            baseline[path] = {"exists": False, "checked_at": now}
+            created_files.append({"path": path, "exists": False})
+            updated += 1
+            continue
+        # 文件存在: 记录 md5/mtime/size/mode
+        prev = baseline.get(path, {})
+        if prev.get("md5") != state["md5"] or prev.get("size") != state["size"]:
+            updated += 1
+        baseline[path] = {
+            "exists": True,
+            "md5": state["md5"],
+            "mtime": state["mtime"],
+            "size": state["size"],
+            "mode": state["mode"],
+            "checked_at": now,
+        }
+        created_files.append({
+            "path": path,
+            "exists": True,
+            "md5": state["md5"],
+            "size": state["size"],
+            "mode": state["mode"],
+        })
+    ok, msg = _save_baseline(baseline)
+    return {
+        "created": ok,
+        "total": len(created_files),
+        "updated": updated,
+        "baseline_file": _BASELINE_FILE,
+        "ts": now,
+        "files": created_files,
+        "message": msg,
+    }
+
+
+def check_integrity(watch_files=None):
+    """检测文件完整性变更(与基线比对, 发现新增/删除/修改/权限变更)。
+
+    返回 {changes: [{path, change_type, detail, severity}],
+          total_changes, has_critical, baseline_ts, checked_files}:
+    change_type: modified(内容变更) / deleted(被删除) / created(被创建) /
+                 mode_changed(权限变更) / missing(基线缺失);
+    severity: critical(shadow/sudoers/sshd_config) / high(passwd/sudoers) / medium。
+    """
+    if watch_files is None:
+        watch_files = DEFAULT_WATCH_FILES
+    baseline = _load_baseline()
+    if not baseline:
+        return {
+            "error": "无完整性基线, 先执行 build_integrity_baseline 建立基线",
+            "changes": [],
+            "total_changes": 0,
+            "has_critical": False,
+        }
+    changes = []
+    checked_files = 0
+    baseline_ts = ""
+    for path in watch_files:
+        checked_files += 1
+        prev = baseline.get(path)
+        current = _get_file_state(path)
+        if prev is None:
+            # 基线缺失(新加入监控的文件)
+            if current["exists"]:
+                changes.append({
+                    "path": path,
+                    "change_type": "missing",
+                    "detail": "文件存在但基线无记录(新加入监控或基线不完整)",
+                    "severity": _severity_of_path(path),
+                })
+            continue
+        baseline_ts = prev.get("checked_at", baseline_ts)
+        prev_exists = prev.get("exists", False)
+        curr_exists = current["exists"]
+        # 删除(基线存在但当前不存在)
+        if prev_exists and not curr_exists:
+            changes.append({
+                "path": path,
+                "change_type": "deleted",
+                "detail": "文件被删除(基线 md5: %s, 大小: %s 字节)" % (
+                    prev.get("md5", "")[:16], prev.get("size", "?")),
+                "severity": _severity_of_path(path),
+            })
+            continue
+        # 创建(基线不存在但当前存在)
+        if not prev_exists and curr_exists:
+            changes.append({
+                "path": path,
+                "change_type": "created",
+                "detail": "文件被创建(基线时不存在, 当前 md5: %s, 大小: %d 字节)" % (
+                    current["md5"][:16], current["size"]),
+                "severity": _severity_of_path(path),
+            })
+            continue
+        if not curr_exists:
+            continue  # 都不存在(无变更)
+        # 修改(md5 变更)
+        if prev.get("md5") != current["md5"]:
+            changes.append({
+                "path": path,
+                "change_type": "modified",
+                "detail": "文件内容被修改(基线 md5: %s -> 当前 md5: %s, 大小: %s -> %d 字节)" % (
+                    prev.get("md5", "")[:16], current["md5"][:16],
+                    prev.get("size", "?"), current["size"]),
+                "severity": _severity_of_path(path),
+            })
+            continue
+        # 权限变更(md5 相同但 mode 不同)
+        if prev.get("mode") != current["mode"]:
+            changes.append({
+                "path": path,
+                "change_type": "mode_changed",
+                "detail": "文件权限被修改(基线 mode: %s -> 当前 mode: %s)" % (
+                    prev.get("mode", "?"), current["mode"]),
+                "severity": _severity_of_path(path),
+            })
+    # 按严重度排序(critical 在前)
+    severity_order = {"critical": 0, "high": 1, "medium": 2}
+    changes.sort(key=lambda c: (severity_order.get(c["severity"], 3), c["path"]))
+    has_critical = any(c["severity"] == "critical" for c in changes)
+    return {
+        "changes": changes,
+        "total_changes": len(changes),
+        "has_critical": has_critical,
+        "baseline_ts": baseline_ts,
+        "checked_files": checked_files,
+    }
+
+
+def _severity_of_path(path):
+    """按文件路径评估变更严重度(critical/high/medium)。
+
+    critical: 认证凭据与权限控制(shadow/sudoers/sshd_config/gshadow);
+    high: 账户与认证(passwd/group/sudoers.d/pam.d);
+    medium: 其他系统配置(hosts/resolv.conf/fstab/crontab/login.defs)。
+    """
+    critical_paths = ("/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/ssh/sshd_config")
+    high_paths = ("/etc/passwd", "/etc/group", "/etc/pam.d/", "/etc/sudoers.d/")
+    for p in critical_paths:
+        if path == p:
+            return "critical"
+    for p in high_paths:
+        if path.startswith(p):
+            return "high"
+    return "medium"
+
+
+def add_watch_file(path):
+    """添加监控文件到基线(自定义监控文件, 高危操作记录审计日志)。
+
+    返回 (success, message): 添加到 DEFAULT_WATCH_FILES 并更新基线。
+    """
+    if not path or not path.startswith("/"):
+        return False, "非法路径(必须是绝对路径): %s" % path
+    baseline = _load_baseline()
+    if path in baseline:
+        return False, "文件已在监控列表: %s" % path
+    state = _get_file_state(path)
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    baseline[path] = {
+        "exists": state["exists"],
+        "md5": state["md5"],
+        "mtime": state["mtime"],
+        "size": state["size"],
+        "mode": state["mode"],
+        "checked_at": now,
+        "custom": True,  # 标记为自定义监控文件(区别于默认列表)
+    }
+    ok, msg = _save_baseline(baseline)
+    if ok:
+        # 记录审计日志(高危操作)
+        try:
+            import audit_log
+            audit_log.record("add_watch_file", 0, "success", detail="监控文件: %s" % path)
+        except Exception:
+            pass
+        return True, "监控文件已添加: %s(下次 check_integrity 将检测此文件变更)" % path
+    return False, msg
+
+
+def remove_watch_file(path):
+    """从基线移除监控文件(停止监控, 高危操作记录审计日志)。
+
+    返回 (success, message)。
+    """
+    baseline = _load_baseline()
+    if path not in baseline:
+        return False, "文件不在监控列表: %s" % path
+    del baseline[path]
+    ok, msg = _save_baseline(baseline)
+    if ok:
+        try:
+            import audit_log
+            audit_log.record("remove_watch_file", 0, "success", detail="监控文件: %s" % path)
+        except Exception:
+            pass
+        return True, "监控文件已移除: %s" % path
+    return False, msg
+
+
+def list_watch_files():
+    """列出当前监控的文件列表(基线中的文件及其状态)。
+
+    返回 {files: [{path, exists, md5_prefix, size, mode, checked_at, custom}],
+          total, baseline_file, baseline_ts}:
+    custom 标记自定义添加的监控文件(区别于默认列表)。
+    """
+    baseline = _load_baseline()
+    files = []
+    baseline_ts = ""
+    for path, state in sorted(baseline.items()):
+        files.append({
+            "path": path,
+            "exists": state.get("exists", False),
+            "md5_prefix": (state.get("md5") or "")[:16] + "..." if state.get("md5") else "",
+            "size": state.get("size"),
+            "mode": state.get("mode"),
+            "checked_at": state.get("checked_at", ""),
+            "custom": state.get("custom", False),
+        })
+        if state.get("checked_at") and not baseline_ts:
+            baseline_ts = state["checked_at"]
+    return {
+        "files": files,
+        "total": len(files),
+        "baseline_file": _BASELINE_FILE,
+        "baseline_ts": baseline_ts,
+    }
