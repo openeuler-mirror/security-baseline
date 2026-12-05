@@ -116,6 +116,13 @@ tr:hover { background: #f8f9fa; }
               padding: 3px 10px; border-radius: 12px; font-weight: 600;
               cursor: help; }
 
+/* 安全更新徽章(有安全更新时高亮提示) */
+.sec-badge { font-size: 12px; padding: 3px 10px; border-radius: 12px;
+             font-weight: 600; margin-left: auto; }
+.sec-badge-warning { background: #c0392b; color: #fff; animation: pulse 2s infinite; }
+.sec-badge-ok { background: #27ae60; color: #fff; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+
 /* 系统管理(tab-sysadmin)美化 */
 .sysadmin-section { background: #fff; border-radius: 8px; padding: 18px;
                     margin-bottom: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.08);
@@ -434,6 +441,18 @@ tr:hover { background: #f8f9fa; }
         </div>
         <div id="termOutput" class="term-output"></div>
         <div class="hint" style="color:#7f8c8d;font-size:12px;margin-top:6px">仅允许只读系统管理命令(ls/cat/df/free/ps/ss/ip/journalctl 等), 危险命令(rm/mkfs/dd/shutdown)被禁止</div>
+      </div>
+      <div class="sysadmin-section">
+        <h3>🔄 系统更新 <button class="btn btn-sm btn-warning" onclick="loadSysUpdates()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <select id="updateFilter" onchange="loadSysUpdates()" style="padding:6px">
+            <option value="">全部可更新包</option>
+            <option value="security">仅安全更新</option>
+          </select>
+          <button class="btn btn-warning" onclick="loadUpdateHistory()">📜 更新历史</button>
+          <span id="securityUpdateBadge" class="sec-badge" style="display:none"></span>
+        </div>
+        <div id="sysUpdatesTable"><div class="loading">加载中...</div></div>
       </div>
       <div class="sysadmin-section">
         <h3>🔥 防火墙 <button class="btn btn-sm btn-warning" onclick="loadFirewall()" style="margin-left:10px">🔄</button></h3>
@@ -1633,6 +1652,76 @@ function viewPackageDetail(name) {
 // 计划任务管理(crontab 列表/添加/删除/下次执行时间预览)
 let cronJobsData = null;
 
+// 系统更新检查(可更新包/安全更新/更新历史)
+let sysUpdatesData = [];
+
+function loadSysUpdates() {
+  const filter = document.getElementById('updateFilter').value;
+  let url = '/api/system/updates?limit=200';
+  if (filter === 'security') url += '&security_only=true';
+  Promise.all([
+    api(url),
+    api('/api/system/updates/security'),
+  ]).then(([updates, security]) => {
+    if (updates.error) { document.getElementById('sysUpdatesTable').innerHTML = '<div class="error">' + updates.error + '</div>'; return; }
+    sysUpdatesData = updates.updates || [];
+    renderSysUpdates(sysUpdatesData, updates.package_manager, updates.security_count);
+    // 安全更新徽章(有安全更新时高亮提示)
+    const badge = document.getElementById('securityUpdateBadge');
+    if (security.count > 0 && badge) {
+      badge.style.display = 'inline-block';
+      badge.textContent = '⚠️ ' + security.count + ' 个安全更新';
+      badge.className = 'sec-badge sec-badge-warning';
+    } else if (badge) {
+      badge.style.display = 'inline-block';
+      badge.textContent = '✓ 无安全更新';
+      badge.className = 'sec-badge sec-badge-ok';
+    }
+  }).catch(() => {
+    document.getElementById('sysUpdatesTable').innerHTML = '<div class="error">加载更新检查失败</div>';
+  });
+}
+
+function renderSysUpdates(updates, pm, secCount) {
+  let html = '<p style="font-size:13px;color:#7f8c8d;margin-bottom:10px">共 ' + updates.length + ' 个可更新包(' + (pm || '-') + ')' +
+    (secCount > 0 ? ', 其中 <span style="color:#c0392b;font-weight:600">' + secCount + ' 个安全更新</span>' : '') + '</p>';
+  html += '<table><thead><tr><th>包名</th><th>新版本</th><th>仓库</th><th>类型</th></tr></thead><tbody>';
+  if (updates.length === 0) {
+    html += '<tr><td colspan="4" style="text-align:center;color:#27ae60;padding:2em">✓ 系统已最新, 无可更新包</td></tr>';
+  }
+  updates.slice(0, 100).forEach(u => {
+    const typeBadge = u.security ? '<span class="badge fail">安全更新</span>' : '<span class="badge low">常规更新</span>';
+    html += '<tr' + (u.security ? ' class="row-fail"' : '') + '><td><code>' + u.name + '</code></td>' +
+      '<td style="font-size:12px">' + (u.version || '-') + '</td>' +
+      '<td style="font-size:12px">' + (u.repo || '-') + '</td><td>' + typeBadge + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  if (updates.length > 100) html += '<div class="hint" style="color:#7f8c8d;font-size:12px;padding:8px">仅显示前 100 个, 共 ' + updates.length + ' 个</div>';
+  document.getElementById('sysUpdatesTable').innerHTML = html;
+}
+
+// 更新历史(更新记录/操作类型/包数/用户)
+function loadUpdateHistory() {
+  api('/api/system/updates/history?limit=30').then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const history = d.history || [];
+    let html = '<h3>更新历史(' + d.total + ' 条, 来源: ' + (d.source || '-') + ')</h3>';
+    if (history.length === 0) {
+      html += '<p style="color:#95a5a6">(无更新历史记录)</p>';
+    } else {
+      html += '<table><thead><tr><th>时间</th><th>操作</th><th>包数/详情</th><th>用户</th></tr></thead><tbody>';
+      history.slice(0, 30).forEach(h => {
+        html += '<tr><td style="font-size:12px">' + (h.date || '-') + '</td>' +
+          '<td style="font-size:12px;word-break:break-all;max-width:240px">' + (h.action || '-').substring(0, 50) + '</td>' +
+          '<td style="font-size:12px">' + (h.packages || '-').substring(0, 40) + '</td>' +
+          '<td style="font-size:12px">' + (h.user || '-') + '</td></tr>';
+      });
+      html += '</tbody></table>';
+    }
+    showModal('系统更新历史', html);
+  });
+}
+
 // 防火墙状态(firewalld/iptables/nftables 状态与规则摘要)
 function loadFirewall() {
   Promise.all([
@@ -2287,6 +2376,7 @@ document.querySelectorAll('.tab').forEach(tab => {
       loadCronJobs();
       loadFirewall();
       loadSelinux();
+      loadSysUpdates();
     }
     if (tab.dataset.tab === 'users') loadUsers();
   });
