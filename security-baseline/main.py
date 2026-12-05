@@ -1225,6 +1225,62 @@ def run(items, config):
         print_line()
         print(fh.format_diff_report(entries, "配置变化(%d 个文件)" % len(entries)))
         print_line()
+    elif mode == "policy":
+        # 加固项监测细化配置: 查看/设置/重置可调阈值(口令长度/锁定次数/超时等)
+        from policy_config import load_policy, get_policy, set_policy, reset_policy, DEFAULT_POLICY, POLICY_FILE
+        from base_function import render_table
+        action = getattr(config, "schedule_action", None) or "list"
+        key = getattr(config, "ext_name", None)
+        value = getattr(config, "ext_file", None)
+        if action == "list":
+            policy = load_policy()
+            print("加固项监测细化配置 (策略文件: %s)" % POLICY_FILE)
+            print_line()
+            rows = []
+            for section, kv in policy.items():
+                if isinstance(kv, dict):
+                    for k, v in kv.items():
+                        default_v = DEFAULT_POLICY.get(section, {}).get(k, "-")
+                        changed = "(改)" if v != default_v else ""
+                        rows.append(["%s.%s" % (section, k), v, default_v, changed])
+            print(render_table(["策略键", "当前值", "默认值", "已修改"], rows))
+            print()
+            print("设置: --mode policy --schedule-action set --ext-name <键> --file <值>")
+            print("重置: --mode policy --schedule-action reset")
+        elif action == "set":
+            if not key or value is None:
+                cprint("错误: --schedule-action set 需要 --ext-name <键> 与 --file <值>", "red")
+                cprint("示例: --mode policy --schedule-action set --ext-name password.min_length --file 12", "yellow")
+                sys.exit(2)
+            # 值类型推断: 数字转 int/float, true/false 转 bool, 其他保持字符串
+            if isinstance(value, str):
+                lv = value.lower()
+                if lv in ("true", "yes"):
+                    value = True
+                elif lv in ("false", "no"):
+                    value = False
+                elif value.lstrip("-").isdigit():
+                    value = int(value)
+                else:
+                    try:
+                        value = float(value)
+                    except ValueError:
+                        pass
+            ok, msg = set_policy(key, value)
+            if ok:
+                cprint(msg, "green")
+            else:
+                cprint(msg, "red")
+                sys.exit(2)
+        elif action == "reset":
+            ok, msg = reset_policy()
+            cprint(msg, "yellow" if ok else "red")
+            if not ok:
+                sys.exit(2)
+        else:
+            cprint("错误: 未知操作 '%s', 可选 list/set/reset(用 --schedule-action 指定)" % action, "red")
+            sys.exit(2)
+        print_line()
     elif mode == "mark-baseline":
         # 给快照打/移除 baseline 标签(轮转时保留, 供 fix-history-diff 历史对比)
         from snapshot import mark_baseline, unmark_baseline
@@ -2307,7 +2363,7 @@ def run(items, config):
         # 不再用 else 兑底 show: 非法 mode 直接报错退出,
         # 避免拼错 mode(如 recvoery)被静默当作 show 执行。
         cprint(
-            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/web/groups/schedule/fix-state/verify-rollback/export-items/import-items/fix-history-diff/mark-baseline/show"
+            "错误: 未知运行模式 '%s', 可选: fix/check/recovery/backup/reset/snapshot/restore/restore-fix/templates/template-save/daemon-log/daemon-status/list/diff/item-templates/item-validate/item-run/item-install/item-uninstall/item-modify/item-list/preview/audit/deps/baseline-report/env-check/web/groups/schedule/fix-state/verify-rollback/export-items/import-items/fix-history-diff/mark-baseline/policy/show"
             % mode,
             "red",
         )
@@ -2323,7 +2379,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "groups", "schedule", "fix-state", "verify-rollback", "export-items", "import-items", "fix-history-diff", "mark-baseline", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "groups", "schedule", "fix-state", "verify-rollback", "export-items", "import-items", "fix-history-diff", "mark-baseline", "policy", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
