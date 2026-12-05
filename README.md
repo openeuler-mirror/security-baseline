@@ -298,6 +298,53 @@ Web 面板在精简模式下 header 显示紫色"精简模式"徽章
 注意: Web 服务的精简状态由**启动时**环境决定, 需以精简模式启动:
 `SECURITY_BASELINE_LEAN=1 security-baseline --mode web`(或加 --lean 的 daemon)。
 
+##### 精简模式自定义范围(lean.items)
+
+精简模式默认包含最初 22 个内置加固项, 可通过 policy.json 的 `lean.items`
+策略自定义为任意加固项 ID 集合(含扩展项):
+
+```bash
+# 自定义精简范围(只留 1/4/340 三项)
+security-baseline --mode policy --policy-action set --ext-name lean.items --file '[1,4,340]'
+security-baseline --mode list --lean          # 现在只显示这 3 项
+# 回退默认(22 内置项)
+security-baseline --mode policy --policy-action set --ext-name lean.items --file '[]'
+# 或重置全部策略
+security-baseline --mode policy --policy-action reset
+```
+
+`lean.items` 值用 JSON 数组格式(如 `[1,4,340]`); 含扩展项(ID>=200)时自动
+补收集扩展模块再过滤; 空数组 `[]` 或未设置回退默认 22 内置项。
+
+##### 加固中断恢复(Ctrl+C)
+
+加固过程被中断(Ctrl+C/SIGINT)时的处理:
+
+- **中断时**: 记录已完成/未完成项到 state_tracker(interrupted 状态)与
+  audit_log; --atomic 模式自动回滚已执行项到加固前状态; 非 atomic 模式
+  提示恢复选项(回滚快照/继续剩余加固); 以标准 SIGINT 退出码 130 退出。
+- **下次运行时**: fix 启动时自动检测上次中断状态, 提示中断项/快照/时间
+  与恢复选项(回滚快照/继续本次覆盖), 确认后标记为已处理(acknowledged)
+  避免重复提示。
+- **并行模式**: 中断时取消未完成的 future 并立即返回(不卡等正在跑的项),
+  已完成项结果已收集。
+
+```bash
+security-baseline --mode fix-state            # 查看中断/加固状态详情
+security-baseline --mode restore --snapshot <id>  # 回滚到加固前状态
+```
+
+##### 错误处理与友好提示
+
+- **全局异常兜底**: 操作失败时给用户友好提示(错误类型 + 简要原因 +
+  常见错误建议), 完整堆栈写日志文件(/var/log/security-baseline/),
+  不再直接抛裸 traceback; 常见错误(权限不足/文件不存在/JSON 语法错/
+  网络失败/超时/磁盘满)给出针对性建议。
+- **退出码语义**: 0 成功 / 1 一般错误 / 2 参数或配置错误 / 3 atomic 回滚 /
+  130 用户中断(SIGINT) / check 未通过项时 1(--strict-exit on)。
+- **单项失败不中断**: 批量加固时单项失败记录到 state_tracker/audit_log
+  并继续后续项(非 atomic 模式), 末尾汇总成功/失败数。
+
 ##### 监测细化配置(短口令等加固项阈值可调)
 
 各加固项的监测阈值(短口令长度/登录锁定次数/会话超时等)集中在
