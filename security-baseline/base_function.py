@@ -259,13 +259,26 @@ class BaseFix:
 def split_file_by_line(
     file, sym, condi, condi_order, out_order
 ):  # (`awk -F ":" '( $2 == "" ) { print $1 }' /etc/shadow`)
-    # 按行检索文档,并以sym作为分割,返回第order个分割结果等于condi的所有结果
+    """按行检索文档,并以sym作为分割,返回第out_order个分割结果
+    等于condi的所有结果(等价 awk -F sym '$condi_order==condi {print $out_order}')。
+
+    修复 IndexError 缺陷: 旧实现 `ls[condi_order]`/`ls[out_order]` 对
+    字段不足的短行(如 /etc/passwd 里缺列的畸形行、含空行)直接
+    IndexError 崩溃, 导致依赖它的加固项(1/3号账户项)异常中断。
+    现跳过字段不足的行(awk 对短行字段取空, 不等长不匹配条件)。
+
+    修复换行符偏差: split 前 strip 行尾 `\n`, 否则最后一列带换行符
+    (如 'x:5\n' 最后一列是 '5\n' 而非 '5'), 查最后一列时漏匹配
+    (awk 语义自动去行尾, Python split 不去)。
+    """
     result = []
-    with open(file, "r") as f:
+    with open(file, "r", encoding="utf-8", errors="replace") as f:
         lines = f.readlines()
         for l in lines:
-            ls = l.split(sym)
-            # print(ls)
+            ls = l.rstrip("\n").split(sym)  # rstrip('\n') 对齐 awk 去行尾语义
+            # 字段不足的行跳过(防止 condi_order/out_order 越界 IndexError)
+            if condi_order >= len(ls) or out_order >= len(ls):
+                continue
             if ls[condi_order] == condi:
                 result.append(ls[out_order])
     return result
