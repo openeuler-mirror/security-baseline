@@ -112,8 +112,8 @@ BUILTIN_GROUPS = {
     },
     # 等保2.0(GB/T 22239-2019)三级分组: 按控制点组织 50 个等保加固项
     "dengbao": {
-        "description": "等保2.0三级全部加固项(扩展 50 项, ID 340~389)",
-        "items": list(range(340, 360)) + list(range(360, 390)),
+        "description": "等保2.0三级全部加固项(扩展 80 项, ID 340~419)",
+        "items": list(range(340, 360)) + list(range(360, 390)) + list(range(390, 420)),
         "parent": "default",
     },
     "dengbao-identity": {
@@ -134,6 +134,22 @@ BUILTIN_GROUPS = {
     "dengbao-hardening": {
         "description": "等保2.0 入侵防范(8.1.4.4, 扩展 15 项: 内核加固/外设管控/不安全服务移除)",
         "items": [361, 364, 365, 366, 367, 368, 379, 380, 381, 382, 383, 384, 385, 388, 389],
+        "parent": "dengbao",
+    },
+    "dengbao-integrity": {
+        "description": "等保2.0 恶意代码防范/可信验证(8.1.4.5~6, 扩展 8 项: 危险命令/进程记账/AIDE/属主权限)",
+        "items": [390, 391, 392, 393, 394, 395, 396, 397],
+        "parent": "dengbao",
+    },
+    "dengbao-backup": {
+        "description": "等保2.0 数据备份恢复(8.1.4.8, 扩展 2 项: 备份脚本/定时任务)",
+        "items": [398, 399],
+        "parent": "dengbao",
+    },
+    "dengbao-network": {
+        "description": "等保2.0 网络与内核参数加固(8.1.4.4, 扩展 20 项: RA/源路由/ICMP/SYN/RP filter/外设禁用)",
+        "items": [400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410,
+                  411, 412, 413, 414, 415, 416, 417, 418, 419],
         "parent": "dengbao",
     },
     # 按服务分组: 针对特定服务的加固项集合
