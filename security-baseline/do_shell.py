@@ -66,3 +66,16 @@ def run_shell(do, show_state=True, merge_stderr=True, track_item_id=None,
         if show_state:
             print(output[-1])
     return output
+
+
+def run_shell_first(do, default="", show_state=False, merge_stderr=True):
+    """执行命令并返回第一行输出(安全替代 run_shell(...)[0])。
+
+    修复 IndexError 缺陷: 旧代码大量用 `run_shell(cmd, False)[0]` 直接取
+    第一行, 但命令失败/无输出时 run_shell 返回空列表, `[0]` 直接
+    IndexError 崩溃(静态扫描发现 14 处)。此函数等价于:
+      (run_shell(cmd)[0] if run_shell(cmd) else default)
+    参数 default: 无输出时的返回默认值(缺省空字符串)。
+    """
+    lines = run_shell(do, show_state=show_state, merge_stderr=merge_stderr)
+    return lines[0] if lines else default
