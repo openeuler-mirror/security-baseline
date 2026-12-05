@@ -443,6 +443,19 @@ tr:hover { background: #f8f9fa; }
         <div class="hint" style="color:#7f8c8d;font-size:12px;margin-top:6px">仅允许只读系统管理命令(ls/cat/df/free/ps/ss/ip/journalctl 等), 危险命令(rm/mkfs/dd/shutdown)被禁止</div>
       </div>
       <div class="sysadmin-section">
+        <h3>🔐 证书管理 <button class="btn btn-sm btn-warning" onclick="loadCertificates()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <select id="certWarnDays" onchange="loadCertificates()" style="padding:6px">
+            <option value="30">30 天内到期提醒</option>
+            <option value="60">60 天内到期提醒</option>
+            <option value="90">90 天内到期提醒</option>
+          </select>
+          <button class="btn btn-warning" onclick="loadCertExpiry()">⚠️ 到期检查</button>
+          <span id="certExpiryBadge" class="sec-badge" style="display:none"></span>
+        </div>
+        <div id="certificatesTable"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
         <h3>🔄 系统更新 <button class="btn btn-sm btn-warning" onclick="loadSysUpdates()" style="margin-left:10px">🔄</button></h3>
         <div class="actions" style="margin-bottom:10px">
           <select id="updateFilter" onchange="loadSysUpdates()" style="padding:6px">
@@ -1652,6 +1665,119 @@ function viewPackageDetail(name) {
 // 计划任务管理(crontab 列表/添加/删除/下次执行时间预览)
 let cronJobsData = null;
 
+// 证书管理(证书列表/到期提醒/详情)
+let certificatesData = [];
+
+function loadCertificates() {
+  const warnDays = document.getElementById('certWarnDays').value;
+  Promise.all([
+    api('/api/system/certificates?warn_days=' + warnDays),
+    api('/api/system/certificates/expiry?warn_days=' + warnDays),
+  ]).then(([certs, expiry]) => {
+    if (certs.error) { document.getElementById('certificatesTable').innerHTML = '<div class="error">' + certs.error + '</div>'; return; }
+    certificatesData = certs.certificates || [];
+    renderCertificates(certificatesData, certs.total, certs.expiring_soon, certs.expired);
+    // 到期提醒徽章(有即将到期或已过期证书时高亮提示)
+    const badge = document.getElementById('certExpiryBadge');
+    if (expiry.has_critical && badge) {
+      const total = (expiry.expiring_count || 0) + (expiry.expired_count || 0);
+      badge.style.display = 'inline-block';
+      badge.textContent = '⚠️ ' + total + ' 个证书需处理';
+      badge.className = 'sec-badge sec-badge-warning';
+    } else if (badge) {
+      badge.style.display = 'inline-block';
+      badge.textContent = '✓ 证书有效';
+      badge.className = 'sec-badge sec-badge-ok';
+    }
+  }).catch(() => {
+    document.getElementById('certificatesTable').innerHTML = '<div class="error">加载证书列表失败</div>';
+  });
+}
+
+function renderCertificates(certs, total, expiringSoon, expired) {
+  let html = '<p style="font-size:13px;color:#7f8c8d;margin-bottom:10px">共 ' + (total || 0) + ' 个证书' +
+    (expiringSoon > 0 ? ', <span style="color:#e67e22;font-weight:600">' + expiringSoon + ' 个即将到期</span>' : '') +
+    (expired > 0 ? ', <span style="color:#c0392b;font-weight:600">' + expired + ' 个已过期</span>' : '') + '</p>';
+  html += '<table><thead><tr><th>路径</th><th>主体(Subject)</th><th>颁发者(Issuer)</th><th>到期时间</th><th>剩余天数</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+  if (certs.length === 0) {
+    html += '<tr><td colspan="7" style="text-align:center;color:#95a5a6;padding:2em">(未找到证书, 常见目录: /etc/pki/tls/certs /etc/ssl/certs)</td></tr>';
+  }
+  certs.forEach(c => {
+    const statusBadge = c.status === 'valid' ? '<span class="badge ok">有效</span>'
+      : c.status === 'expiring' ? '<span class="badge medium">即将到期</span>'
+      : c.status === 'expired' ? '<span class="badge fail">已过期</span>'
+      : '<span class="badge low">' + (c.status || 'unknown') + '</span>';
+    const daysColor = c.days_left !== null && c.days_left !== undefined
+      ? (c.days_left < 0 ? '#c0392b' : c.days_left <= 30 ? '#e67e22' : '#2c3e50') : '#95a5a6';
+    const daysText = c.days_left !== null && c.days_left !== undefined
+      ? (c.days_left < 0 ? '已过期 ' + Math.abs(c.days_left) + ' 天' : '剩 ' + c.days_left + ' 天') : '-';
+    const rowClass = c.status === 'expired' ? 'row-fail' : c.status === 'expiring' ? 'row-fail' : '';
+    html += '<tr class="' + rowClass + '"><td style="font-size:12px;word-break:break-all;max-width:200px"><code>' + c.path + '</code></td>' +
+      '<td style="font-size:12px;word-break:break-all;max-width:180px">' + (c.subject || '-').substring(0, 40) + '</td>' +
+      '<td style="font-size:12px;word-break:break-all;max-width:150px">' + (c.issuer || '-').substring(0, 30) + '</td>' +
+      '<td style="font-size:12px">' + (c.not_after || '-') + '</td>' +
+      '<td style="color:' + daysColor + ';font-weight:' + (c.days_left !== null && c.days_left <= 30 ? '700' : '400') + '">' + daysText + '</td>' +
+      '<td>' + statusBadge + '</td>' +
+      '<td><button class="btn btn-primary btn-sm" onclick="viewCertDetail(\'' + c.path.replace(/'/g, "\\'") + '\')">详情</button></td></tr>';
+  });
+  html += '</tbody></table>';
+  document.getElementById('certificatesTable').innerHTML = html;
+}
+
+// 到期检查弹窗(即将到期/已过期证书列表)
+function loadCertExpiry() {
+  const warnDays = document.getElementById('certWarnDays').value;
+  api('/api/system/certificates/expiry?warn_days=' + warnDays).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    let html = '<h3>证书到期检查(' + warnDays + ' 天内)</h3>';
+    // 已过期证书(最高优先级)
+    if ((d.expired || []).length > 0) {
+      html += '<h4 style="color:#c0392b">已过期证书(' + d.expired.length + ' 个, 需立即处理)</h4><table><thead><tr><th>路径</th><th>主体</th><th>过期时间</th></tr></thead><tbody>';
+      d.expired.forEach(c => {
+        html += '<tr class="row-fail"><td style="font-size:12px"><code>' + c.path + '</code></td>' +
+          '<td style="font-size:12px">' + (c.subject || '-').substring(0, 40) + '</td>' +
+          '<td style="font-size:12px;color:#c0392b">' + (c.not_after || '-') + '</td></tr>';
+      });
+      html += '</tbody></table>';
+    }
+    // 即将到期证书(次优先级)
+    if ((d.expiring || []).length > 0) {
+      html += '<h4 style="color:#e67e22;margin-top:16px">即将到期证书(' + d.expiring.length + ' 个, 需优先处理)</h4><table><thead><tr><th>路径</th><th>主体</th><th>剩余天数</th></tr></thead><tbody>';
+      d.expiring.forEach(c => {
+        html += '<tr class="row-fail"><td style="font-size:12px"><code>' + c.path + '</code></td>' +
+          '<td style="font-size:12px">' + (c.subject || '-').substring(0, 40) + '</td>' +
+          '<td style="font-size:12px;color:#e67e22;font-weight:700">剩 ' + c.days_left + ' 天</td></tr>';
+      });
+      html += '</tbody></table>';
+    }
+    if ((d.expired || []).length === 0 && (d.expiring || []).length === 0) {
+      html += '<p style="color:#27ae60;padding:2em;text-align:center">✓ 无即将到期或已过期证书, 证书状态良好</p>';
+    }
+    showModal('证书到期检查', html);
+  });
+}
+
+// 证书详情弹窗(完整 subject/issuer/有效期/指纹/签名算法)
+function viewCertDetail(path) {
+  api('/api/system/certificates/detail?path=' + encodeURIComponent(path)).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const statusBadge = d.status === 'valid' ? '<span class="badge ok">有效</span>'
+      : d.status === 'expiring' ? '<span class="badge medium">即将到期</span>'
+      : d.status === 'expired' ? '<span class="badge fail">已过期</span>'
+      : '<span class="badge low">' + (d.status || 'unknown') + '</span>';
+    let html = '<h3>证书详情</h3>' +
+      '<p><b>路径:</b> <code style="font-size:12px">' + d.path + '</code></p>' +
+      '<p><b>状态:</b> ' + statusBadge + ' <b>剩余天数:</b> ' + (d.days_left !== null && d.days_left !== undefined ? (d.days_left < 0 ? '已过期 ' + Math.abs(d.days_left) + ' 天' : '剩 ' + d.days_left + ' 天') : '-') + '</p>' +
+      '<p><b>主体(Subject):</b> ' + (d.subject || '-') + '</p>' +
+      '<p><b>颁发者(Issuer):</b> ' + (d.issuer || '-') + '</p>' +
+      '<p><b>有效期:</b> ' + (d.not_before || '-') + ' 至 ' + (d.not_after || '-') + '</p>' +
+      (d.signature_algorithm ? '<p><b>签名算法:</b> ' + d.signature_algorithm + '</p>' : '') +
+      (d.public_key_type ? '<p><b>公钥类型:</b> ' + d.public_key_type + '</p>' : '') +
+      (d.fingerprint ? '<p><b>SHA256 指纹:</b> <code style="font-size:12px;word-break:break-all">' + d.fingerprint + '</code></p>' : '');
+    showModal('证书详情', html);
+  });
+}
+
 // 系统更新检查(可更新包/安全更新/更新历史)
 let sysUpdatesData = [];
 
@@ -2377,6 +2503,7 @@ document.querySelectorAll('.tab').forEach(tab => {
       loadFirewall();
       loadSelinux();
       loadSysUpdates();
+      loadCertificates();
     }
     if (tab.dataset.tab === 'users') loadUsers();
   });
