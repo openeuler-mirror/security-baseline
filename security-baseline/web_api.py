@@ -970,6 +970,162 @@ def api_sandbox_destroy(request):
         return _error("销毁隔离环境失败: %s" % e, 500)
 
 
+@route("POST", "/api/login")
+def api_login(request):
+    """管理员登录(认证白名单, 无需登录)。
+
+    请求体 {"username": "admin", "password": "xxx"}:
+    成功返回 {success, token, username, must_change_password} 并设置
+    HttpOnly Cookie(sb_token, 8h 滑动过期); 失败返回 401 + 限流提示。
+    登录失败限流: 同 IP 连续 5 次失败锁定 5 分钟(防暴力破解)。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    username = (body.get("username") or "").strip()
+    password = body.get("password") or ""
+    if not username or not password:
+        return _error("缺少必填参数 username/password", 400)
+    try:
+        import auth
+        from web_server import Response
+        client_ip = request.client_ip()
+        ok, msg, must_change = auth.verify_login(username, password, client_ip)
+        if not ok:
+            return _error(msg, 401)
+        token = auth.create_session(username)
+        resp = Response(200, json.dumps({
+            "success": True,
+            "token": token,
+            "username": username,
+            "must_change_password": must_change,
+            "message": msg,
+        }, ensure_ascii=False), "application/json; charset=utf-8")
+        # HttpOnly Cookie(防 XSS 窃取), 8h 与 session TTL 一致
+        resp.set_cookie("sb_token", token, max_age=8 * 3600, http_only=True)
+        return resp
+    except Exception as e:
+        return _error("登录失败: %s" % e, 500)
+
+
+@route("POST", "/api/logout")
+def api_logout(request):
+    """登出(注销会话)。
+
+    注销当前 token 会话并清除 Cookie(Max-Age=0 立即过期)。
+    """
+    try:
+        import auth
+        from web_server import Response
+        token = request.get_token()
+        if token:
+            auth.revoke_session(token)
+        resp = Response(200, json.dumps({"success": True, "message": "已登出"},
+                        ensure_ascii=False), "application/json; charset=utf-8")
+        resp.delete_cookie("sb_token")
+        return resp
+    except Exception as e:
+        return _error("登出失败: %s" % e, 500)
+
+
+@route("GET", "/api/current-user")
+def api_current_user(request):
+    """当前登录用户信息(需登录, 由登录守卫保证)。
+
+    返回 {username, role}: 供前端显示当前登录账户与权限。
+    """
+    username = getattr(request, "auth_user", None)
+    if not username:
+        return _error("未登录", 401)
+    return _json({"username": username, "role": "admin"})
+
+
+@route("GET", "/api/users")
+def api_users_list(request):
+    """用户列表(需登录, 系统管理员管理用户)。
+
+    返回 {users: [{username, role, created_at, must_change_password}]}。
+    不含密码哈希(安全)。
+    """
+    try:
+        import auth
+        return _json({"users": auth.list_users(), "total": auth.user_count()})
+    except Exception as e:
+        return _error("获取用户列表失败: %s" % e, 500)
+
+
+@route("POST", "/api/users")
+def api_users_create(request):
+    """创建用户(需登录, 系统管理员)。
+
+    请求体 {"username": "xxx", "password": "xxx", "role": "admin"}:
+    用户名仅字母数字下划线连字符, 密码至少 8 位。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    username = (body.get("username") or "").strip()
+    password = body.get("password") or ""
+    role = body.get("role") or "admin"
+    try:
+        import auth
+        ok, msg = auth.create_user(username, password, role)
+        if ok:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("创建用户失败: %s" % e, 500)
+
+
+@route("POST", "/api/users/change-password")
+def api_users_change_password(request):
+    """修改密码(需登录)。
+
+    请求体 {"username": "xxx", "old_password": "xxx", "new_password": "xxx"}:
+    需验证旧密码; 新密码至少 8 位; 修改后注销该用户所有会话(强制重新登录)。
+    普通用户只能改自己, 管理员可改任意(当前实现均验证旧密码)。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    username = (body.get("username") or "").strip()
+    old_password = body.get("old_password") or ""
+    new_password = body.get("new_password") or ""
+    if not username or not old_password or not new_password:
+        return _error("缺少必填参数 username/old_password/new_password", 400)
+    try:
+        import auth
+        ok, msg = auth.change_password(username, old_password, new_password)
+        if ok:
+            return _json({"success": True, "message": msg + "(请重新登录)"})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("修改密码失败: %s" % e, 500)
+
+
+@route("DELETE", "/api/users/")
+def api_users_delete(request):
+    """删除用户(需登录, 路径前缀匹配 /api/users/{username})。
+
+    不能删除最后一个管理员账户(防把自己锁死)。
+    删除后注销该用户所有会话。
+    """
+    username = request.path.rstrip("/").split("/")[-1]
+    if not username:
+        return _error("缺少用户名参数", 400)
+    try:
+        import auth
+        ok, msg = auth.delete_user(username)
+        if ok:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("删除用户失败: %s" % e, 500)
+
+
 @route("GET", "/api/check-state")
 def api_check_state(request):
     """读取最近 check 保存的状态(--save-state), 供外部监控系统接入。
