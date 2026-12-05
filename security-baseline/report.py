@@ -90,7 +90,15 @@ def _summary(rows):
 # ---------------- HTML 报告 ----------------
 
 def render_html(rows, title="安全基线扫描报告"):
-    """渲染 HTML 报告(无第三方依赖)。"""
+    """渲染 HTML 报告(无第三方依赖)。
+
+    样式优化(对比旧版):
+      - 顶部统计卡片 + 通过率进度条 + 高危未通过醒目提示
+      - 按危害等级分组展示(high/medium/low), 组内未通过项排前,
+        组头显示该组统计并可折叠
+      - 搜索框实时过滤(按编号/描述/配置匹配), "只看未通过"开关
+      - 当前配置超长截断展开, 表格隔行变色+悬停高亮, 返回顶部按钮
+    """
     s = _summary(rows)
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     host = socket.gethostname()
@@ -99,57 +107,148 @@ def render_html(rows, title="安全基线扫描报告"):
         return html.escape(str(x))
 
     def sev_badge(sev):
-        color = {"high": "#c0392b", "medium": "#e67e22", "low": "#27ae60"}.get(sev, "#7f8c8d")
-        return '<span style="background:%s;color:#fff;padding:2px 8px;border-radius:3px">%s</span>' % (color, esc(sev))
+        label = {"high": "高", "medium": "中", "low": "低"}.get(sev, sev)
+        return '<span class="badge sev-%s">%s</span>' % (esc(sev), esc(label))
 
     def status_badge(ok):
         if ok:
-            return '<span style="background:#27ae60;color:#fff;padding:2px 8px;border-radius:3px">满足</span>'
-        return '<span style="background:#c0392b;color:#fff;padding:2px 8px;border-radius:3px">未通过</span>'
+            return '<span class="badge st-ok">满足</span>'
+        return '<span class="badge st-fail">未通过</span>'
 
-    trs = []
-    for r in rows:
-        trs.append(
-            "<tr>"
-            "<td>%d</td><td>%s</td><td>%s</td><td>%s</td>"
-            "<td>%s</td><td>%s</td><td><code>%s</code></td>"
-            "</tr>" % (
-                r["id"],
-                esc(r["description"]),
-                status_badge(r["satisfied"]),
-                sev_badge(r["severity"]),
-                esc(r["current_config"]),
-                esc(r["suggestion"]),
-                esc(r["command"]),
+    pass_rate = (s["passed"] * 100 // s["total"]) if s["total"] else 0
+
+    # 按危害分组, 组内未通过在前
+    groups_html = []
+    for sev, sev_name in (("high", "高危"), ("medium", "中危"), ("low", "低危")):
+        group_rows = [r for r in rows if r["severity"] == sev]
+        if not group_rows:
+            continue
+        group_rows = sorted(group_rows, key=lambda r: (r["satisfied"], r["id"]))
+        g_failed = sum(1 for r in group_rows if not r["satisfied"])
+        trs = []
+        for r in group_rows:
+            cfg = str(r["current_config"])
+            cfg_short = esc(cfg[:120])
+            cfg_more = ""
+            if len(cfg) > 120:
+                cfg_more = ('<details class="cfg-more"><summary>展开</summary>'
+                            '<pre>%s</pre></details>') % esc(cfg)
+            trs.append(
+                '<tr class="%s" data-search="%s">'
+                "<td>%d</td><td>%s</td><td>%s</td><td>%s</td>"
+                "<td>%s%s</td><td>%s</td><td><code>%s</code></td>"
+                "</tr>" % (
+                    "row-fail" if not r["satisfied"] else "row-ok",
+                    esc(("%d %s %s" % (r["id"], r["description"], cfg)).lower()),
+                    r["id"],
+                    esc(r["description"]),
+                    status_badge(r["satisfied"]),
+                    sev_badge(r["severity"]),
+                    cfg_short, cfg_more,
+                    esc(r["suggestion"]),
+                    esc(r["command"]),
+                )
             )
+        groups_html.append(
+            '<details class="sev-group" open>'
+            '<summary><span class="badge sev-%s">%s</span> %s级项 '
+            '<span class="gstat">共 %d 项, 未通过 <b>%d</b> 项</span></summary>'
+            "<table><thead><tr><th>编号</th><th>加固项</th><th>状态</th>"
+            "<th>危害</th><th>当前配置</th><th>加固建议</th><th>命令建议</th></tr></thead>"
+            "<tbody>%s</tbody></table></details>" % (
+                sev, sev_name[0], sev_name, len(group_rows), g_failed, "\n".join(trs))
         )
 
     return """<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>%s</title>
 <style>
-body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;margin:2em;color:#2c3e50}
-h1{border-bottom:3px solid #3498db;padding-bottom:.3em}
-.summary{background:#ecf0f1;padding:1em;border-radius:6px;margin:1em 0}
-.summary b{color:#c0392b}
-table{border-collapse:collapse;width:100%%;margin-top:1em;font-size:14px}
-th,td{border:1px solid #bdc3c7;padding:8px;text-align:left;vertical-align:top}
-th{background:#3498db;color:#fff}
-tr:nth-child(even){background:#f8f9fa}
-code{background:#f4f4f4;padding:1px 4px;border-radius:3px;font-size:12px}
-.meta{color:#7f8c8d;font-size:13px}
+*{box-sizing:border-box}
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;margin:0;color:#2c3e50;background:#f5f7fa}
+.wrap{max-width:1280px;margin:0 auto;padding:1.5em}
+h1{border-bottom:3px solid #3498db;padding-bottom:.3em;font-size:1.5em}
+.meta{color:#7f8c8d;font-size:13px;margin-bottom:1em}
+.cards{display:flex;gap:1em;flex-wrap:wrap;margin:1em 0}
+.card{flex:1;min-width:140px;background:#fff;border-radius:8px;padding:1em;box-shadow:0 1px 3px rgba(0,0,0,.08);text-align:center}
+.card .num{font-size:2em;font-weight:700}
+.card .lbl{color:#7f8c8d;font-size:13px}
+.card.total .num{color:#3498db}
+.card.ok .num{color:#27ae60}
+.card.fail .num{color:#c0392b}
+.card.high .num{color:#e74c3c}
+.bar{height:10px;background:#e0e0e0;border-radius:5px;overflow:hidden;margin:.5em 0 1.5em}
+.bar>i{display:block;height:100%%;background:linear-gradient(90deg,#27ae60,#2ecc71)}
+.toolbar{display:flex;gap:.8em;align-items:center;margin:1em 0;flex-wrap:wrap}
+.toolbar input[type=search]{flex:1;min-width:220px;padding:8px 12px;border:1px solid #bdc3c7;border-radius:6px;font-size:14px}
+.toolbar label{font-size:14px;color:#555;cursor:pointer}
+.sev-group{background:#fff;border-radius:8px;margin:.8em 0;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.sev-group>summary{padding:.9em 1.1em;cursor:pointer;font-weight:600;list-style:none}
+.sev-group>summary::-webkit-details-marker{display:none}
+.sev-group>summary:hover{background:#f8fafc}
+.gstat{font-weight:400;color:#7f8c8d;font-size:13px;margin-left:.6em}
+.gstat b{color:#c0392b}
+table{border-collapse:collapse;width:100%%;font-size:13px}
+th,td{border-top:1px solid #ecf0f1;padding:8px 10px;text-align:left;vertical-align:top}
+th{background:#f8fafc;color:#555;font-weight:600;position:sticky;top:0}
+tr.row-fail{background:#fdf6f5}
+tr.row-ok:hover,tr.row-fail:hover{background:#eef6fd}
+tr.hidden{display:none}
+code{background:#f4f4f4;padding:1px 4px;border-radius:3px;font-size:12px;word-break:break-all}
+.badge{display:inline-block;padding:2px 8px;border-radius:3px;color:#fff;font-size:12px}
+.sev-high{background:#c0392b}.sev-medium{background:#e67e22}.sev-low{background:#27ae60}
+.st-ok{background:#27ae60}.st-fail{background:#c0392b}
+.cfg-more summary{color:#3498db;cursor:pointer;font-size:12px}
+.cfg-more pre{background:#f8f9fa;padding:8px;border-radius:4px;white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:300px;overflow:auto}
+#top{position:fixed;right:1.5em;bottom:1.5em;background:#3498db;color:#fff;border:none;border-radius:50%%;width:44px;height:44px;font-size:20px;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.2);display:none}
+.empty{text-align:center;color:#7f8c8d;padding:2em}
 </style></head><body>
+<div class="wrap">
 <h1>%s</h1>
 <div class="meta">生成时间: %s &nbsp;|&nbsp; 主机: %s &nbsp;|&nbsp; 工具: security-baseline</div>
-<div class="summary">
-总项数: %d &nbsp;|&nbsp; 满足: <span style="color:#27ae60">%d</span> &nbsp;|&nbsp;
-未通过: <b>%d</b> &nbsp;|&nbsp; 高危未通过: <b>%d</b>
+<div class="cards">
+<div class="card total"><div class="num">%d</div><div class="lbl">总项数</div></div>
+<div class="card ok"><div class="num">%d</div><div class="lbl">满足</div></div>
+<div class="card fail"><div class="num">%d</div><div class="lbl">未通过</div></div>
+<div class="card high"><div class="num">%d</div><div class="lbl">高危未通过</div></div>
 </div>
-<table>
-<thead><tr><th>编号</th><th>加固项</th><th>状态</th><th>危害等级</th><th>当前配置</th><th>加固建议</th><th>命令建议</th></tr></thead>
-<tbody>%s</tbody>
-</table>
-</body></html>""" % (esc(title), esc(title), now, esc(host), s["total"], s["passed"], s["failed"], s["high_risk"], "\n".join(trs))
+<div class="bar" title="通过率 %d%%%%"><i style="width:%d%%%%"></i></div>
+<div class="toolbar">
+<input type="search" id="q" placeholder="搜索: 编号/描述/当前配置..." oninput="filterRows()">
+<label><input type="checkbox" id="onlyFail" onchange="filterRows()"> 只看未通过</label>
+</div>
+%s
+<div class="empty hidden" id="emptyTip">无匹配项</div>
+</div>
+<button id="top" onclick="scrollTo(0,0)" title="返回顶部">&uarr;</button>
+<script>
+function filterRows(){
+  var q=document.getElementById("q").value.toLowerCase();
+  var onlyFail=document.getElementById("onlyFail").checked;
+  var anyVisible=false;
+  document.querySelectorAll("tbody tr").forEach(function(tr){
+    var matchQ=!q||(tr.dataset.search||"").indexOf(q)>=0;
+    var matchF=!onlyFail||tr.classList.contains("row-fail");
+    var show=matchQ&&matchF;
+    tr.classList.toggle("hidden",!show);
+    if(show)anyVisible=true;
+  });
+  document.querySelectorAll(".sev-group").forEach(function(g){
+    var vis=g.querySelectorAll("tbody tr:not(.hidden)").length;
+    g.style.display=vis?"":"none";
+  });
+  document.getElementById("emptyTip").classList.toggle("hidden",anyVisible);
+}
+addEventListener("scroll",function(){
+  document.getElementById("top").style.display=scrollY>400?"block":"none";
+});
+</script>
+</body></html>""" % (
+        esc(title), esc(title), now, esc(host),
+        s["total"], s["passed"], s["failed"], s["high_risk"],
+        pass_rate, pass_rate,
+        "\n".join(groups_html),
+    )
 
 
 # ---------------- XLSX 报告 ----------------
