@@ -295,6 +295,8 @@ SECURITY_BASELINE_LEAN=1 security-baseline --mode check   # 环境变量开启
 
 Web 面板在精简模式下 header 显示紫色"精简模式"徽章
 (/api/status 与 /api/capabilities 返回 lean_mode 字段)。
+注意: Web 服务的精简状态由**启动时**环境决定, 需以精简模式启动:
+`SECURITY_BASELINE_LEAN=1 security-baseline --mode web`(或加 --lean 的 daemon)。
 
 ##### 监测细化配置(短口令等加固项阈值可调)
 
