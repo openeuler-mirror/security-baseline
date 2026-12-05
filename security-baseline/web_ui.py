@@ -107,6 +107,26 @@ tr:hover { background: #f8f9fa; }
              padding: 3px 10px; border-radius: 12px; vertical-align: middle;
              margin-left: 8px; font-weight: 600; letter-spacing: 1px; }
 
+/* 用户徽章(当前登录账户) */
+.user-badge { font-size: 13px; color: #7f8c8d; }
+.user-badge a { text-decoration: none; }
+
+/* 登录覆盖层(未登录时全屏, 必须使用系统管理员账户登录才能进入) */
+.login-overlay { position: fixed; inset: 0; background: linear-gradient(135deg, #2c3e50 0%, #34495e 100%);
+                 display: flex; align-items: center; justify-content: center; z-index: 9999; }
+.login-box { background: #fff; border-radius: 12px; padding: 40px 36px; width: 380px;
+             box-shadow: 0 10px 40px rgba(0,0,0,.3); text-align: center;
+             animation: loginFadeIn .4s ease; }
+@keyframes loginFadeIn { from { opacity: 0; transform: translateY(-20px); } to { opacity: 1; transform: none; } }
+.login-icon { font-size: 48px; margin-bottom: 12px; }
+.login-box h2 { margin: 0 0 6px; color: #2c3e50; font-size: 22px; }
+.login-hint { color: #7f8c8d; font-size: 13px; margin: 0 0 24px; }
+.login-box .form-group { text-align: left; }
+.login-box .form-group label { font-weight: 600; color: #2c3e50; }
+.login-box input { padding: 10px 12px; font-size: 14px; }
+.login-error { color: #c0392b; font-size: 13px; min-height: 20px; margin: 8px 0; }
+.login-btn { width: 100%; padding: 12px; font-size: 15px; margin-top: 8px; }
+
 /* 加固项表格 toolbar(搜索/过滤/分页)美化 */
 .toolbar { display: flex; gap: 12px; align-items: center; margin: 12px 0;
            padding: 12px 14px; background: #fff; border-radius: 8px;
@@ -129,7 +149,10 @@ tr:hover { background: #f8f9fa; }
       <h1>🛡️ security-baseline <span id="leanBadge" style="display:none" class="lean-badge">精简模式</span></h1>
       <div class="meta">安全基线监控面板</div>
     </div>
-    <div class="meta" id="lastUpdate">最后更新: -</div>
+    <div style="display:flex;gap:12px;align-items:center">
+      <span id="userBadge" class="user-badge" style="display:none"></span>
+      <div class="meta" id="lastUpdate">最后更新: -</div>
+    </div>
   </div>
 
   <div class="stats">
@@ -375,7 +398,138 @@ function showToast(msg, type) {
 }
 
 function api(path, opts) {
-  return fetch(path, opts).then(r => r.json());
+  opts = opts || {};
+  // 统一带凭证(同源 Cookie sb_token 登录会话)
+  opts.credentials = 'same-origin';
+  return fetch(path, opts).then(r => {
+    // 401 未登录: 显示登录覆盖层, 登录成功后重试当前请求
+    if (r.status === 401) {
+      return r.json().then(d => {
+        if (d.need_login) {
+          showLoginOverlay();
+          return Promise.reject({need_login: true});
+        }
+        return Promise.reject(d);
+      });
+    }
+    return r.json();
+  });
+}
+
+// 登录覆盖层: 未登录时全屏显示登录框(必须使用系统管理员账户登录才能进入)
+function showLoginOverlay() {
+  let overlay = document.getElementById('loginOverlay');
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.id = 'loginOverlay';
+    overlay.className = 'login-overlay';
+    document.body.appendChild(overlay);
+  }
+  overlay.innerHTML = '<div class="login-box">' +
+    '<div class="login-icon">🛡️</div>' +
+    '<h2>security-baseline</h2>' +
+    '<p class="login-hint">请使用系统管理员账户登录</p>' +
+    '<div class="form-group"><label>用户名</label><input id="loginUser" autocomplete="username" placeholder="admin"></div>' +
+    '<div class="form-group"><label>密码</label><input id="loginPass" type="password" autocomplete="current-password" placeholder="密码"></div>' +
+    '<div id="loginError" class="login-error"></div>' +
+    '<button class="btn btn-primary login-btn" onclick="doLogin()">登 录</button>' +
+    '</div>';
+  overlay.style.display = 'flex';
+  // 回车提交登录
+  document.getElementById('loginPass').onkeydown = (e) => { if (e.key === 'Enter') doLogin(); };
+  setTimeout(() => document.getElementById('loginUser').focus(), 100);
+}
+
+function doLogin() {
+  const username = document.getElementById('loginUser').value.trim();
+  const password = document.getElementById('loginPass').value;
+  const errEl = document.getElementById('loginError');
+  if (!username || !password) { errEl.textContent = '请输入用户名和密码'; return; }
+  errEl.textContent = '登录中...';
+  fetch('/api/login', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    credentials: 'same-origin',
+    body: JSON.stringify({username: username, password: password})}).then(r => r.json()).then(d => {
+    if (d.success) {
+      // 登录成功: 隐藏覆盖层, 记录当前用户, 刷新主页数据
+      document.getElementById('loginOverlay').style.display = 'none';
+      currentUser = d.username;
+      updateUserBadge();
+      if (d.must_change_password) {
+        showChangePasswordModal(d.username);
+      }
+      loadStatus();
+      loadItems();
+      showToast('登录成功, 欢迎 ' + d.username, 'success');
+    } else {
+      errEl.textContent = d.error || '用户名或密码错误';
+      document.getElementById('loginPass').value = '';
+      document.getElementById('loginPass').focus();
+    }
+  }).catch(() => {
+    errEl.textContent = '登录请求失败, 请检查网络';
+  });
+}
+
+function doLogout() {
+  if (!confirm('确定登出吗?')) return;
+  fetch('/api/logout', {method: 'POST', credentials: 'same-origin'}).then(() => {
+    currentUser = null;
+    showLoginOverlay();
+  });
+}
+
+let currentUser = null;
+
+function updateUserBadge() {
+  const badge = document.getElementById('userBadge');
+  if (badge && currentUser) {
+    badge.innerHTML = '👤 ' + currentUser + ' <a href="javascript:void(0)" onclick="doLogout()" style="color:#3498db;margin-left:8px">登出</a>';
+    badge.style.display = 'inline-block';
+  }
+}
+
+// 检查当前登录状态(页面加载时): 已登录显示用户徽章, 未登录显示登录覆盖层
+function checkLoginStatus() {
+  fetch('/api/current-user', {credentials: 'same-origin'}).then(r => {
+    if (r.status === 401) {
+      showLoginOverlay();
+      return;
+    }
+    return r.json().then(d => {
+      currentUser = d.username;
+      updateUserBadge();
+    });
+  }).catch(() => showLoginOverlay());
+}
+
+function showChangePasswordModal(username) {
+  let html = '<h3>首次登录请修改密码</h3>' +
+    '<p style="color:#e67e22;font-size:13px">默认管理员密码仅用于首次登录, 请立即修改为自定义强密码(至少 8 位)</p>' +
+    '<div class="form-group"><label>旧密码</label><input id="cpOld" type="password"></div>' +
+    '<div class="form-group"><label>新密码</label><input id="cpNew" type="password"></div>' +
+    '<div class="form-group"><label>确认新密码</label><input id="cpNew2" type="password"></div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+    '<button class="btn btn-primary" onclick="doChangePassword(\'' + username + '\')">修改密码</button></div>';
+  showModal('修改密码', html);
+}
+
+function doChangePassword(username) {
+  const oldP = document.getElementById('cpOld').value;
+  const newP = document.getElementById('cpNew').value;
+  const newP2 = document.getElementById('cpNew2').value;
+  if (newP !== newP2) { showToast('两次输入的新密码不一致', 'error'); return; }
+  if (newP.length < 8) { showToast('新密码至少 8 位', 'error'); return; }
+  fetch('/api/users/change-password', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    credentials: 'same-origin',
+    body: JSON.stringify({username: username, old_password: oldP, new_password: newP})}).then(r => r.json()).then(d => {
+    if (d.success) {
+      hideModal();
+      showToast('密码已修改, 请用新密码重新登录', 'success');
+      doLogout();
+    } else {
+      showToast(d.error || '修改失败', 'error');
+    }
+  });
 }
 
 function loadStatus() {
@@ -1156,6 +1310,8 @@ document.querySelectorAll('.tab').forEach(tab => {
 });
 
 // 初始化 + 自动刷新
+// 初始化 + 自动刷新: 先检查登录状态(未登录显示登录覆盖层, 登录后加载数据)
+checkLoginStatus();
 loadStatus();
 loadItems();
 setInterval(() => { loadStatus(); }, 30000);
