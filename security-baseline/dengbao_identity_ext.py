@@ -108,10 +108,14 @@ class PASSWORD_COMPLEXITY(BaseFix):  # 等保 8.1.4.1 a) 口令复杂度
         self.suggestion = "pwquality.conf 设置 minclass=3 或 dcredit/ucredit/lcredit/ocredit"
 
     def check(self):
-        if not _file_exists(PWQUALITY_CONF):
-            return False
-        return bool(grep_find("^minclass", PWQUALITY_CONF)) or \
-            bool(grep_find("^dcredit", PWQUALITY_CONF))
+        # check 与 run 路径一致: pwquality.conf 优先, 老系统查 system-auth cracklib
+        if _file_exists(PWQUALITY_CONF):
+            return bool(grep_find("^minclass", PWQUALITY_CONF)) or \
+                bool(grep_find("^dcredit", PWQUALITY_CONF))
+        if _file_exists(PAM_PASSWD):
+            return bool(grep_find("pam_cracklib.so", PAM_PASSWD)) or \
+                bool(grep_find("pam_pwquality.so", PAM_PASSWD))
+        return False
 
     def run(self):
         if _file_exists(PWQUALITY_CONF):
@@ -279,9 +283,12 @@ class LOGIN_FAIL_LOCK_ROOT(BaseFix):  # 等保 8.1.4.1 c) root 也受锁定约�
         self.suggestion = "faillock even_deny_root, root 不豁免失败锁定"
 
     def check(self):
-        if not _file_exists(FAILLOCK_CONF):
-            return False
-        return bool(grep_find("^even_deny_root", FAILLOCK_CONF))
+        # check 与 run 路径一致: faillock.conf 优先, 老系统查 PAM even_deny_root
+        if _file_exists(FAILLOCK_CONF):
+            return bool(grep_find("^even_deny_root", FAILLOCK_CONF))
+        if _file_exists(PAM_PASSWD):
+            return bool(grep_find("even_deny_root", PAM_PASSWD))
+        return False
 
     def run(self):
         if _file_exists(FAILLOCK_CONF):
@@ -438,9 +445,18 @@ class SSH_BANNER(BaseFix):  # 等保 8.1.4.1 登录警示
         self.suggestion = "Banner /etc/issue.net, 登录前告知授权使用与审计"
 
     def check(self):
+        # check 与 run 路径一致: sshd_config Banner 配置 + banner 文件都存在
         if not _file_exists(SSHD_CONFIG):
             return False
-        return bool(grep_find("^Banner", SSHD_CONFIG))
+        flags = grep_find("^Banner", SSHD_CONFIG)
+        if not flags:
+            return False
+        # Banner 指向的文件也应存在(否则登录时横幅为空)
+        for flag in flags:
+            parts = flag.split()
+            if len(parts) >= 2 and _file_exists(parts[-1]):
+                return True
+        return False
 
     def run(self):
         banner_file = "/etc/issue.net"
