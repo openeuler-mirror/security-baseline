@@ -112,8 +112,8 @@ BUILTIN_GROUPS = {
     },
     # 等保2.0(GB/T 22239-2019)三级分组: 按控制点组织 50 个等保加固项
     "dengbao": {
-        "description": "等保2.0三级全部加固项(扩展 80 项, ID 340~419)",
-        "items": list(range(340, 360)) + list(range(360, 390)) + list(range(390, 420)),
+        "description": "等保2.0三级全部加固项(扩展 89 项, ID 340~428)",
+        "items": list(range(340, 360)) + list(range(360, 390)) + list(range(390, 420)) + list(range(420, 429)),
         "parent": "default",
     },
     "dengbao-identity": {
@@ -144,6 +144,11 @@ BUILTIN_GROUPS = {
     "dengbao-backup": {
         "description": "等保2.0 数据备份恢复(8.1.4.8, 扩展 2 项: 备份脚本/定时任务)",
         "items": [398, 399],
+        "parent": "dengbao",
+    },
+    "dengbao-data": {
+        "description": "等保2.0 数据完整性与保密性(8.1.4.7, 扩展 9 项: 登录横幅/SSH算法/FTP加密/日志权限/口令哈希/明文排查)",
+        "items": [420, 421, 422, 423, 424, 425, 426, 427, 428],
         "parent": "dengbao",
     },
     "dengbao-network": {
