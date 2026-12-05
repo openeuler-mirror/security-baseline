@@ -405,6 +405,49 @@ def api_dry_run(request):
     })
 
 
+@route("GET", "/api/risk-preview")
+def api_risk_preview(request):
+    """风险预检(与 CLI fix 前风险确认配套): 执行前预览有风险项。
+
+    查询参数 ?ids=1,2,3 或 ?group=ssh, 返回 {risky_items, risky_count, total_count,
+    has_critical}: 供前端在执行加固前展示风险项并要求用户确认(确认一次)。
+    前端流程: 先调本接口, 有风险项则弹确认框, 用户确认后带 confirmed=true 调 /api/fix。
+    """
+    items = _get_items()
+    group_name = request.query_get("group")
+    if group_name:
+        try:
+            import groups as _groups
+            ids = _groups.group_items(group_name)
+            if ids is None:
+                return _error("分组 '%s' 不存在" % group_name, 404)
+        except Exception as e:
+            return _error("解析分组失败: %s" % e, 500)
+    else:
+        ids = _parse_ids(request, items)
+    targets = [fid for fid in ids if fid in items]
+    if not targets:
+        return _error("无有效加固项", 400)
+    try:
+        from risk_registry import collect_risky_items
+        risky = collect_risky_items(items, targets, DANGEROUS_ITEMS)
+        has_critical = any(r["level"] == "critical" for r in risky)
+        return _json({
+            "risky_items": risky,
+            "risky_count": len(risky),
+            "total_count": len(targets),
+            "has_critical": has_critical,
+            "dangerous": [{"id": fid, "reason": DANGEROUS_ITEMS[fid]} for fid in targets if fid in DANGEROUS_ITEMS],
+            "message": "本次加固含 %d 个有风险项(共 %d 项)%s" % (
+                len(risky), len(targets),
+                ", 含管理通道级严重风险" if has_critical else ""),
+        })
+    except ImportError:
+        return _json({"risky_items": [], "risky_count": 0, "total_count": len(targets),
+                      "has_critical": False, "dangerous": [],
+                      "message": "risk_registry 不可用"})
+
+
 @route("POST", "/api/fix")
 def api_fix(request):
     """执行加固(自动创建快照), 返回执行结果; 支持 parallel=true 并行执行,
@@ -437,6 +480,27 @@ def api_fix(request):
         return _error(
             "高危项 %s 不允许通过 API 执行(可能导致SSH中断), 请用 CLI --allow-dangerous" % dangerous,
             403)
+
+    # 风险确认机制(与 CLI fix 一致): 有风险项(改SSH/重启服务/SELinux/密码锁定/
+    # 关键内核/挂载/设备禁用/PAM/GRUB等)时, 需 confirmed=true 才执行,
+    # 否则返回 409 + 风险项列表供前端展示确认(确认一次覆盖全部风险项)
+    confirmed = body.get("confirmed", False) or request.query_get("confirmed") == "true"
+    if not confirmed:
+        try:
+            from risk_registry import collect_risky_items
+            risky = collect_risky_items(items, targets, DANGEROUS_ITEMS)
+            if risky:
+                return _json({
+                    "need_confirm": True,
+                    "risky_items": risky,
+                    "risky_count": len(risky),
+                    "total_count": len(targets),
+                    "message": "本次加固含 %d 个有风险项(共 %d 项), 可能导致服务中断/管理通道断开, "
+                               "请确认后带 confirmed=true 重新提交" % (len(risky), len(targets)),
+                }, status=409)
+        except ImportError:
+            pass  # risk_registry 缺失不影响主流程(向后兼容)
+
     # 创建快照
     snap_id = None
     try:
