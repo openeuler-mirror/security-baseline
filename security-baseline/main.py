@@ -517,7 +517,6 @@ def _run_daemon_once(items, should_skip):
                 cprint("加固失败: %s" % e, "red")
 
     daemon_log.log_round(checked, fixed, failed)
-    daemon_log.log_round(checked, fixed, failed)
     # 写状态文件供外部(监控/脚本)查询最近一轮结果
     maintained = [k for k in items.keys() if not should_skip(k)]
     daemon_log.write_state(checked, fixed, failed, maintained)
