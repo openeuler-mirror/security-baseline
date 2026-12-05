@@ -73,6 +73,9 @@ security-baseline --mode fix --opt 1 4 7
   ```
   风险等级: critical(管理通道级: SSH断开/SELinux失效/锁死会话) /
   high(服务中断级: 重启关键服务/防火墙清空/GRUB) / medium(配置生效级: PAM/内核/挂载/设备)。
+  Web 端同样支持(与 CLI 一致): `GET /api/risk-preview` 执行前预检风险项,
+  `POST /api/fix` 含风险项且未确认时返回 HTTP 409 + need_confirm + 风险项列表,
+  前端展示确认框后带 `confirmed=true` 重新提交执行(确认一次覆盖全部)。
 - `--dry-run`: fix/recovery/reset/restore 演练模式, 只打印不执行
 - `--atomic`: fix 事务模式, 任一项失败自动用本轮快照回滚
 - `--sandbox DIR`: 模拟加固, 改动只发生在副本上, 执行后打印 diff
@@ -228,6 +231,19 @@ Web 面板功能: 状态统计卡片(总数/满足/未通过/高危未过)、加
 定时任务管理、加固日志查询、隔离环境、分组管理、策略配置(阈值可视化编辑,
 短口令长度/锁定次数/超时等即时生效)、30 秒自动刷新。
 daemon 模式启动时自动开启 Web 面板(一直开, 随 daemon 生命周期)。
+
+Web API 端点(53, 与 CLI 对应, `GET /api/capabilities` 查看全部):
+- 状态/信息: `/api/status` `/api/health` `/api/version` `/api/capabilities` `/api/env`
+- 加固项: `/api/items` `/api/items/{id}` `/api/check` `/api/fix` `/api/dry-run`
+  `/api/preview` `/api/verify-rollback` `/api/baseline-report` `/api/deps`
+- 风险确认: `/api/risk-preview`(预检风险项) + `/api/fix`(含风险项409需确认)
+- 回滚/备份: `/api/recovery`(单项回滚) `/api/backup`(单项备份)
+  `/api/restore`(快照还原) `/api/restore-fix`(恢复加固)
+- 快照: `/api/snapshots` `/api/snapshots/{id}` `/api/snapshots-diff` `/api/mark-baseline`
+- 日志: `/api/logs` `/api/audit` `/api/daemon-log` `/api/fix-history-diff` `/api/fix-state` `/api/check-state`
+- 分组/模板: `/api/groups` `/api/templates` `/api/export-items` `/api/import-items`
+- 策略/调度: `/api/policy` `/api/schedule` `/api/fix-progress`
+- 隔离环境: `/api/sandbox` `/api/sandbox/exec` `/api/sandbox/file`
 
 ##### Web 隔离环境
 
