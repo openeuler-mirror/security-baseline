@@ -24,6 +24,65 @@ from urllib.parse import urlparse, parse_qs
 # handler 签名: handler(request) -> Response 或 dict(自动转 JSON 200)
 _ROUTES = {}
 
+# 认证白名单: 不需要登录即可访问的路径(登录页/登录接口/健康检查/静态资源)
+# 前缀匹配, 以 / 结尾表示前缀; 否则精确匹配
+_AUTH_EXEMPT = {
+    "/api/login",
+    "/api/logout",
+    "/api/health",      # 健康探活(负载均衡/监控, 不含敏感信息)
+    "/api/capabilities", # 能力清单(登录页需要展示功能入口)
+    "/login",
+    "/static/",
+    "/favicon.ico",
+}
+
+# 是否启用认证(默认启用; 可用 --no-auth 或 SECURITY_BASELINE_NO_AUTH=1 禁用,
+# 兼容旧部署/测试环境; 生产环境必须启用)
+_AUTH_ENABLED = True
+
+
+def set_auth_enabled(enabled):
+    """设置是否启用认证(默认 True)。"""
+    global _AUTH_ENABLED
+    _AUTH_ENABLED = bool(enabled)
+
+
+def _is_auth_exempt(path):
+    """判断路径是否在认证白名单(不需要登录)。"""
+    if path in _AUTH_EXEMPT:
+        return True
+    for exempt in _AUTH_EXEMPT:
+        if exempt.endswith("/") and path.startswith(exempt):
+            return True
+    return False
+
+
+def _check_auth(request):
+    """检查请求是否已认证(登录)。
+
+    返回 None 表示已认证(放行), 或 Response(401 未授权, 拦截)。
+    认证白名单路径直接放行; 未启用认证时全部放行(兼容旧部署)。
+    """
+    if not _AUTH_ENABLED:
+        return None
+    if _is_auth_exempt(request.path):
+        return None
+    try:
+        import auth
+        token = request.get_token()
+        username = auth.validate_session(token) if token else None
+        if username:
+            # 把登录用户名挂到 request 上(供后续处理用, 如操作审计)
+            request.auth_user = username
+            return None
+    except Exception:
+        pass  # auth 模块异常时按未授权处理(安全兜底)
+    from web_server import _json_dumps as _jd
+    resp = Response(401, _jd({"error": "未登录或会话已过期, 请先登录", "need_login": True}),
+                    "application/json; charset=utf-8")
+    return resp
+
+
 # 服务器状态(用于监控与测试)
 _server_instance = None
 
@@ -37,6 +96,19 @@ class Request:
         self.query = query  # dict: {key: [values]}
         self.body = body
         self.headers = headers
+        # 解析 Cookie 头为字典(登录会话 token 存 Cookie)
+        self.cookies = self._parse_cookies()
+
+    def _parse_cookies(self):
+        """解析 Cookie 请求头为 {name: value} 字典。"""
+        cookies = {}
+        cookie_header = self.headers.get("Cookie", "") if self.headers else ""
+        for part in cookie_header.split(";"):
+            part = part.strip()
+            if "=" in part:
+                name, value = part.split("=", 1)
+                cookies[name.strip()] = value.strip()
+        return cookies
 
     def query_get(self, key, default=None):
         """取查询参数第一个值。"""
@@ -52,14 +124,51 @@ class Request:
         except (json.JSONDecodeError, TypeError):
             return None
 
+    def get_token(self):
+        """取登录会话 token(优先 Authorization: Bearer, 其次 Cookie sb_token)。"""
+        auth_header = self.headers.get("Authorization", "") if self.headers else ""
+        if auth_header.startswith("Bearer "):
+            return auth_header[7:].strip()
+        return self.cookies.get("sb_token", "")
+
+    def client_ip(self):
+        """取客户端 IP(优先 X-Forwarded-For 代理头, 否则直连地址)。"""
+        xff = self.headers.get("X-Forwarded-For", "") if self.headers else ""
+        if xff:
+            return xff.split(",")[0].strip()
+        return self.headers.get("X-Real-IP", "") if self.headers else ""
+
 
 class Response:
     """HTTP 响应封装。"""
 
-    def __init__(self, status=200, body="", content_type="text/html; charset=utf-8"):
+    def __init__(self, status=200, body="", content_type="text/html; charset=utf-8",
+                 headers=None):
         self.status = status
         self.body = body
         self.content_type = content_type
+        # 额外响应头(如 Set-Cookie 登录 token, Cache-Control 等)
+        self.headers = headers or {}
+
+    def set_cookie(self, name, value, max_age=None, http_only=True, path="/"):
+        """设置 Set-Cookie 响应头(登录会话 token 用, HttpOnly 防 XSS 窃取)。"""
+        parts = ["%s=%s" % (name, value), "Path=%s" % path]
+        if max_age is not None:
+            parts.append("Max-Age=%d" % max_age)
+        if http_only:
+            parts.append("HttpOnly")
+        parts.append("SameSite=Strict")  # 防 CSRF(跨站请求不带 Cookie)
+        existing = self.headers.get("Set-Cookie")
+        cookie_str = "; ".join(parts)
+        if existing:
+            self.headers["Set-Cookie"] = existing + "\r\nSet-Cookie: " + cookie_str
+        else:
+            self.headers["Set-Cookie"] = cookie_str
+        return self
+
+    def delete_cookie(self, name, path="/"):
+        """删除 Cookie(登出时设置 Max-Age=0 立即过期)。"""
+        return self.set_cookie(name, "", max_age=0, path=path)
 
 
 def route(method, path):
@@ -101,6 +210,11 @@ def _make_handler():
                 self._send(Response(404, _json_dumps({"error": "Not Found: %s" % path}),
                                     "application/json; charset=utf-8"))
                 return
+            # 登录守卫: 认证白名单外且未登录时拦截(401)
+            auth_resp = _check_auth(request)
+            if auth_resp is not None:
+                self._send(auth_resp)
+                return
             try:
                 result = handler(request)
                 if isinstance(result, Response):
@@ -123,6 +237,15 @@ def _make_handler():
             self.send_header("Content-Type", response.content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Access-Control-Allow-Origin", "*")  # 便于调试
+            # 额外响应头(Set-Cookie 登录 token, Cache-Control 等)
+            extra = getattr(response, "headers", None) or {}
+            for name, value in extra.items():
+                if name == "Set-Cookie" and "\r\nSet-Cookie: " in value:
+                    # 多个 Set-Cookie 分别发送(HTTP 不允许合并为一行)
+                    for cookie in value.split("\r\nSet-Cookie: "):
+                        self.send_header("Set-Cookie", cookie)
+                else:
+                    self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
 
