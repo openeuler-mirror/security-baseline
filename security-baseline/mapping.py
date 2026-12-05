@@ -163,7 +163,27 @@ def _load_python_item(path):
     return None
 
 
-def catch_items(refresh=False):
+# 精简模式开关: True 时 catch_items 只加载最初的 22 个内置加固项
+# (account_fixed 14 + service_fixed 8), 跳过 164 个扩展项与声明式模板,
+# 用于最小化加固(快速达标/低影响场景/兼容性验证)。
+# 由 CLI --lean 或环境变量 SECURITY_BASELINE_LEAN=1 开启。
+_LEAN_MODE = False
+
+
+def set_lean_mode(enabled=True):
+    """开启/关闭精简模式(丢弃缓存, 下次 catch_items 重新收集)。"""
+    global _LEAN_MODE, _CATCH_ITEMS_CACHE
+    _LEAN_MODE = bool(enabled)
+    _CATCH_ITEMS_CACHE = None
+
+
+def is_lean_mode():
+    """当前是否精简模式(含环境变量 SECURITY_BASELINE_LEAN 兜底)。"""
+    import os as _os
+    return _LEAN_MODE or _os.environ.get("SECURITY_BASELINE_LEAN", "").strip() in ("1", "true", "yes")
+
+
+def catch_items(refresh=False, lean=None):
     """收集两个模块中全部 BaseFix 子类, 实例化并按 id 排序返回。
 
     原实现用 eval(item)() 实例化: 模块中任何顶层名字都会被当成
@@ -174,7 +194,12 @@ def catch_items(refresh=False):
     参数 refresh: True 时丢弃缓存重新收集, 默认走进程内缓存。
     声明式模板热重载: 模板目录有变更时自动丢弃缓存重新加载,
     daemon 模式下新增/修改模板无需重启即可生效。
+
+    参数 lean: True 时精简模式, 只加载最初的 22 个内置加固项
+    (跳过扩展模块/声明式模板/.sh/.py 扩展), None 时取 is_lean_mode()。
     """
+    if lean is None:
+        lean = is_lean_mode()
     global _CATCH_ITEMS_CACHE
     # 热重载: 声明式模板目录变更时自动刷新缓存
     if _CATCH_ITEMS_CACHE is not None and _templates_changed():
@@ -186,8 +211,8 @@ def catch_items(refresh=False):
     fix_items = {}
     # 内置模块(1~28)
     builtin_modules = (account_fixed, service_fixed)
-    # 扩展模块(200+), 与内置项隔离
-    all_modules = builtin_modules + _EXT_MODULES
+    # 精简模式只加载内置项; 否则叠加扩展模块(200+)
+    all_modules = builtin_modules if lean else builtin_modules + _EXT_MODULES
     for module in all_modules:
         for name in dir(module):
             cls = getattr(module, name, None)
@@ -200,9 +225,10 @@ def catch_items(refresh=False):
             fix_item = cls()
             fix_items[fix_item.id] = [fix_item, name]
 
-    # 合入声明式加固项(模板驱动)与扩展加固项(.sh/.py), 按 id 统一排序
-    fix_items.update(_catch_declarative_items())
-    fix_items.update(_catch_extension_items())
+    # 精简模式跳过声明式模板与 .sh/.py 扩展; 否则合入
+    if not lean:
+        fix_items.update(_catch_declarative_items())
+        fix_items.update(_catch_extension_items())
     fix_items = dict(sorted(fix_items.items(), key=lambda x: x[0]))
     _CATCH_ITEMS_CACHE = fix_items
     return fix_items

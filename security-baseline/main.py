@@ -2591,6 +2591,13 @@ if __name__ == "__main__":
         default=False,
     )
     parser.add_argument(
+        "--lean",
+        dest="lean",
+        action="store_true",
+        help="精简模式: 只加载最初的 22 个内置加固项, 跳过扩展项与声明式模板",
+        default=False,
+    )
+    parser.add_argument(
         "--pre-hook",
         dest="pre_fix_hook",
         type=str,
@@ -2858,6 +2865,13 @@ if __name__ == "__main__":
     init_language(force=getattr(config, "lang", None))
     if get_language() == "en_US":
         print("[i18n] English output enabled (system locale or --lang).")
+
+    # 精简模式: --lean 或 SECURITY_BASELINE_LEAN=1 时只加载最初的 22 个内置加固项,
+    # 跳过 164 个扩展项与声明式模板, 用于最小化加固(快速达标/低影响场景)
+    import mapping
+    if getattr(config, "lean", False):
+        mapping.set_lean_mode(True)
+        print("[精简模式] 仅加载最初 22 个内置加固项(跳过扩展项与声明式模板)")
 
     fixed_items = catch_items()
 
