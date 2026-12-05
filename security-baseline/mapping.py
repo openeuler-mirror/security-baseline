@@ -28,6 +28,7 @@ try:
     import dengbao_identity_ext
     import dengbao_audit_ext
     import dengbao_integrity_ext
+    import dengbao_data_ext
     _EXT_MODULES = (
         account_fixed_ext,
         network_fixed_ext,
@@ -40,6 +41,7 @@ try:
         dengbao_identity_ext,
         dengbao_audit_ext,
         dengbao_integrity_ext,
+        dengbao_data_ext,
     )
 except ImportError as _ext_import_err:
     # 扩展模块导入失败: 打印明确警告而非静默降级, 避免
