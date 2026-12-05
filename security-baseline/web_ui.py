@@ -478,14 +478,52 @@ function runFixSelected() {
   const ids = getSelectedIds();
   if (ids.length === 0) { showToast('请先勾选加固项', 'error'); return; }
   if (!confirm('确定加固选中的 ' + ids.length + ' 项吗? 将自动创建快照。')) return;
+  doFix({ids: ids, parallel: document.getElementById('parallelFix')?.checked || false});
+}
+
+// 统一 fix 调用(含风险确认流程): 遇 409 need_confirm 时展示风险项确认框,
+// 用户确认后带 confirmed=true 重新提交(与 CLI 风险确认机制一致)
+function doFix(body) {
   showToast('正在加固...', 'info');
   api('/api/fix', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ids: ids, parallel: document.getElementById('parallelFix')?.checked || false})}).then(d => {
+    body: JSON.stringify(body)}).then(d => {
+    if (d.need_confirm) {
+      // 有风险项: 展示确认框(风险等级/原因), 确认后带 confirmed=true 重试
+      showRiskConfirm(d, body);
+      return;
+    }
     if (d.error) { showToast(d.error, 'error'); return; }
     showToast('加固完成: ' + d.done + ' 成功 / ' + d.failed + ' 失败' +
       (d.snapshot_id ? ', 快照: ' + d.snapshot_id : ''), 'success');
     runCheck();
   });
+}
+
+// 风险项确认框: 展示有风险项(等级/原因), 用户确认后带 confirmed=true 重试
+function showRiskConfirm(data, body) {
+  const levelColors = {critical: '#c0392b', high: '#e67e22', medium: '#3498db'};
+  const levelNames = {critical: '严重', high: '高', medium: '中'};
+  let html = '<h3 style="color:#c0392b">⚠️ 本次加固含 ' + data.risky_count +
+    ' 个有风险项(共 ' + data.total_count + ' 项)</h3>' +
+    '<p style="color:#7f8c8d;font-size:13px">以下加固项可能导致服务中断/管理通道断开, 请确认后再执行(确认一次覆盖全部):</p>' +
+    '<div style="max-height:320px;overflow:auto;margin:12px 0">';
+  data.risky_items.forEach(rec => {
+    const color = levelColors[rec.level] || '#e67e22';
+    html += '<div style="border-left:3px solid ' + color + ';padding:8px 12px;margin-bottom:8px;background:#fdf6f5;border-radius:4px">' +
+      '<div style="font-weight:600">[' + rec.id + '] ' + rec.description +
+      ' <span style="background:' + color + ';color:#fff;padding:2px 8px;border-radius:3px;font-size:12px;margin-left:6px">' +
+      (levelNames[rec.level] || rec.level) + '</span></div>' +
+      '<div style="color:#7f8c8d;font-size:13px;margin-top:4px">风险: ' + rec.reason + '</div></div>';
+  });
+  html += '</div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+    '<button class="btn" onclick="hideModal()">取消</button>' +
+    '<button class="btn btn-danger" id="riskConfirmBtn">已知晓风险, 确认执行</button></div>';
+  showModal('风险确认', html);
+  document.getElementById('riskConfirmBtn').onclick = () => {
+    hideModal();
+    doFix(Object.assign({}, body, {confirmed: true}));
+  };
 }
 
 
@@ -495,13 +533,7 @@ let progressTimer = null;
 // 单项加固/恢复操作
 function fixItem(id) {
   if (!confirm('确定加固编号 ' + id + ' 吗? 将自动创建快照。')) return;
-  showToast('正在加固编号 ' + id + '...', 'info');
-  api('/api/fix', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ids: [parseInt(id)]})}).then(d => {
-    if (d.error) { showToast(d.error, 'error'); return; }
-    showToast('加固完成: ' + d.done + ' 成功' + (d.snapshot_id ? ', 快照: ' + d.snapshot_id : ''), 'success');
-    runCheck();
-  });
+  doFix({ids: [parseInt(id)]});
 }
 
 // 查看加固项修改计划(会修改哪些配置、具体怎么改)
