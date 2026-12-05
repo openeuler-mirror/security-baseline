@@ -16,6 +16,8 @@ from base_function import (
     sed_replace,
     append_line,
     remove_line,
+    backup_file,
+    reset_file,
     BaseFix,
 )
 from do_shell import run_shell
@@ -41,7 +43,12 @@ def _file_exists(path):
 
 
 def _set_kv(path, key, value, sep=" "):
-    """在配置文件中设置 key value(幂等): 存在则替换, 不存在则追加。"""
+    """在配置文件中设置 key value(幂等): 存在则替换, 不存在则追加。
+
+    自动备份: 首次修改前备份到 Initial_dir(幂等, 内容未变不重复滚动),
+    配合 recovery 用 reset_file 恢复原始内容(修复删行式回滚不一致)。
+    """
+    backup_file(Initial_dir, path)
     line = "%s%s%s" % (key, sep, value)
     flags = grep_find("^" + key, path)
     if flags:
@@ -52,7 +59,10 @@ def _set_kv(path, key, value, sep=" "):
 
 
 def _unset_key(path, key):
-    """删除配置文件中以 key 开头的行(恢复)。"""
+    """删除配置文件中以 key 开头的行(恢复)。
+
+    注意: 仅在确认初始无该行时用; 初始已有该行应改用 reset_file 恢复。
+    """
     remove_line("^" + key, path)
 
 
@@ -95,7 +105,9 @@ class PASSWORD_MIN_LEN(BaseFix):  # 等保 8.1.4.1 a) 口令最小长度
         _set_kv(LOGIN_DEFS, "PASS_MIN_LEN", "8")
 
     def recovery(self, backup_path=Initial_dir):
-        _unset_key(LOGIN_DEFS, "PASS_MIN_LEN")
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, LOGIN_DEFS)
 
 
 class PASSWORD_COMPLEXITY(BaseFix):  # 等保 8.1.4.1 a) 口令复杂度
@@ -128,8 +140,8 @@ class PASSWORD_COMPLEXITY(BaseFix):  # 等保 8.1.4.1 a) 口令复杂度
 
     def recovery(self, backup_path=Initial_dir):
         if _file_exists(PWQUALITY_CONF):
-            _unset_key(PWQUALITY_CONF, "minlen")
-            _unset_key(PWQUALITY_CONF, "minclass")
+            # 从备份恢复 pwquality.conf 原始内容
+            reset_file(backup_path, PWQUALITY_CONF)
         else:
             _pam_remove(PAM_PASSWD, "pam_cracklib.so")
 
@@ -157,7 +169,9 @@ class PASSWORD_MAX_DAYS(BaseFix):  # 等保 8.1.4.1 b) 口令定期更换
         _set_kv(LOGIN_DEFS, "PASS_MAX_DAYS", "90")
 
     def recovery(self, backup_path=Initial_dir):
-        _unset_key(LOGIN_DEFS, "PASS_MAX_DAYS")
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, LOGIN_DEFS)
 
 
 class PASSWORD_MIN_DAYS(BaseFix):  # 等保 8.1.4.1 b) 口令最短使用期
@@ -183,7 +197,9 @@ class PASSWORD_MIN_DAYS(BaseFix):  # 等保 8.1.4.1 b) 口令最短使用期
         _set_kv(LOGIN_DEFS, "PASS_MIN_DAYS", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _unset_key(LOGIN_DEFS, "PASS_MIN_DAYS")
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, LOGIN_DEFS)
 
 
 class PASSWORD_WARN_AGE(BaseFix):  # 等保 8.1.4.1 b) 口令到期提醒
@@ -209,7 +225,9 @@ class PASSWORD_WARN_AGE(BaseFix):  # 等保 8.1.4.1 b) 口令到期提醒
         _set_kv(LOGIN_DEFS, "PASS_WARN_AGE", "7")
 
     def recovery(self, backup_path=Initial_dir):
-        _unset_key(LOGIN_DEFS, "PASS_WARN_AGE")
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, LOGIN_DEFS)
 
 
 class PASSWORD_HISTORY(BaseFix):  # 等保 8.1.4.1 a) 口令历史不重复
@@ -267,8 +285,8 @@ class LOGIN_FAIL_LOCK(BaseFix):  # 等保 8.1.4.1 c) 登录失败锁定
 
     def recovery(self, backup_path=Initial_dir):
         if _file_exists(FAILLOCK_CONF):
-            _unset_key(FAILLOCK_CONF, "deny")
-            _unset_key(FAILLOCK_CONF, "unlock_time")
+            # 从备份恢复 faillock.conf 原始内容
+            reset_file(backup_path, FAILLOCK_CONF)
         else:
             _pam_remove(PAM_PASSWD, "pam_faillock.so")
 
@@ -299,7 +317,8 @@ class LOGIN_FAIL_LOCK_ROOT(BaseFix):  # 等保 8.1.4.1 c) root 也受锁定约�
 
     def recovery(self, backup_path=Initial_dir):
         if _file_exists(FAILLOCK_CONF):
-            _unset_key(FAILLOCK_CONF, "even_deny_root")
+            # 从备份恢复 faillock.conf 原始内容
+            reset_file(backup_path, FAILLOCK_CONF)
         else:
             _pam_remove(PAM_PASSWD, "even_deny_root")
 
@@ -322,7 +341,9 @@ class SSH_PROTOCOL_V2(BaseFix):  # 等保 8.1.4.1 e) 远程管理加密
         _set_kv(SSHD_CONFIG, "Protocol", "2")
 
     def recovery(self, backup_path=Initial_dir):
-        _unset_key(SSHD_CONFIG, "Protocol")
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONFIG)
 
 
 class SSH_STRONG_CIPHERS(BaseFix):  # 等保 8.1.4.1 e) 强加密算法
@@ -351,7 +372,9 @@ class SSH_STRONG_CIPHERS(BaseFix):  # 等保 8.1.4.1 e) 强加密算法
                 "aes128-ctr,aes192-ctr,aes256-ctr,aes128-gcm@openssh.com,aes256-gcm@openssh.com")
 
     def recovery(self, backup_path=Initial_dir):
-        _unset_key(SSHD_CONFIG, "Ciphers")
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONFIG)
 
 
 class SSH_STRONG_MACS(BaseFix):  # 等保 8.1.4.1 e) 强消息认证码
@@ -380,7 +403,9 @@ class SSH_STRONG_MACS(BaseFix):  # 等保 8.1.4.1 e) 强消息认证码
                 "hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha2-256,hmac-sha2-512")
 
     def recovery(self, backup_path=Initial_dir):
-        _unset_key(SSHD_CONFIG, "MACs")
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONFIG)
 
 
 class SSH_LOGIN_GRACE_TIME(BaseFix):  # 等保 8.1.4.1 c) 登录宽限期
@@ -406,7 +431,9 @@ class SSH_LOGIN_GRACE_TIME(BaseFix):  # 等保 8.1.4.1 c) 登录宽限期
         _set_kv(SSHD_CONFIG, "LoginGraceTime", "60")
 
     def recovery(self, backup_path=Initial_dir):
-        _unset_key(SSHD_CONFIG, "LoginGraceTime")
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONFIG)
 
 
 class SSH_MAX_AUTH_TRIES(BaseFix):  # 等保 8.1.4.1 c) 认证尝试次数
@@ -432,7 +459,9 @@ class SSH_MAX_AUTH_TRIES(BaseFix):  # 等保 8.1.4.1 c) 认证尝试次数
         _set_kv(SSHD_CONFIG, "MaxAuthTries", "4")
 
     def recovery(self, backup_path=Initial_dir):
-        _unset_key(SSHD_CONFIG, "MaxAuthTries")
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONFIG)
 
 
 class SSH_BANNER(BaseFix):  # 等保 8.1.4.1 登录警示
@@ -466,7 +495,9 @@ class SSH_BANNER(BaseFix):  # 等保 8.1.4.1 登录警示
         _set_kv(SSHD_CONFIG, "Banner", banner_file)
 
     def recovery(self, backup_path=Initial_dir):
-        _unset_key(SSHD_CONFIG, "Banner")
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONFIG)
 
 
 class SSH_PERMIT_EMPTY_PASSWORDS(BaseFix):  # 等保 8.1.4.1 a) 禁空口令登录
@@ -487,7 +518,9 @@ class SSH_PERMIT_EMPTY_PASSWORDS(BaseFix):  # 等保 8.1.4.1 a) 禁空口令登�
         _set_kv(SSHD_CONFIG, "PermitEmptyPasswords", "no")
 
     def recovery(self, backup_path=Initial_dir):
-        _unset_key(SSHD_CONFIG, "PermitEmptyPasswords")
+        # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
+        # 修复删行式回滚: 初始已有配置时删行导致状态不一致)
+        reset_file(backup_path, SSHD_CONFIG)
 
 
 class SESSION_TIMEOUT(BaseFix):  # 等保 8.1.4.1 会话超时

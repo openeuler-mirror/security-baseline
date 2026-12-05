@@ -17,6 +17,8 @@ from base_function import (
     sed_replace,
     append_line,
     remove_line,
+    backup_file,
+    reset_file,
     BaseFix,
 )
 from do_shell import run_shell
@@ -56,6 +58,8 @@ def _append_once(path, line, pattern=None):
 
 
 def _sysctl_set(key, value):
+    """设置 sysctl 配置项(幂等), 修改前自动备份供 recovery 恢复。"""
+    backup_file(Initial_dir, SYSCTL_CONF)
     line = "%s = %s" % (key, value)
     flags = grep_find("^" + key, SYSCTL_CONF)
     if flags:
@@ -433,8 +437,8 @@ class DISABLE_IPV6_ROUTER_ADVERT(BaseFix):  # 等保 8.1.4.4 IPv6 路由通告
         _sysctl_set("net.ipv6.conf.default.accept_ra", "0")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("net.ipv6.conf.all.accept_ra")
-        _sysctl_unset("net.ipv6.conf.default.accept_ra")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class DISABLE_IP_SOURCE_ROUTE(BaseFix):  # 等保 8.1.4.4 源路由禁用
@@ -460,8 +464,8 @@ class DISABLE_IP_SOURCE_ROUTE(BaseFix):  # 等保 8.1.4.4 源路由禁用
         _sysctl_set("net.ipv4.conf.default.accept_source_route", "0")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("net.ipv4.conf.all.accept_source_route")
-        _sysctl_unset("net.ipv4.conf.default.accept_source_route")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class DISABLE_ICMP_REDIRECT(BaseFix):  # 等保 8.1.4.4 ICMP 重定向
@@ -489,10 +493,8 @@ class DISABLE_ICMP_REDIRECT(BaseFix):  # 等保 8.1.4.4 ICMP 重定向
         _sysctl_set("net.ipv4.conf.default.send_redirects", "0")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("net.ipv4.conf.all.accept_redirects")
-        _sysctl_unset("net.ipv4.conf.default.accept_redirects")
-        _sysctl_unset("net.ipv4.conf.all.send_redirects")
-        _sysctl_unset("net.ipv4.conf.default.send_redirects")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class ENABLE_SYN_COOKIES(BaseFix):  # 等保 8.1.4.4 SYN 洪水防护
@@ -517,7 +519,8 @@ class ENABLE_SYN_COOKIES(BaseFix):  # 等保 8.1.4.4 SYN 洪水防护
         _sysctl_set("net.ipv4.tcp_syncookies", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("net.ipv4.tcp_syncookies")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class DISABLE_MARTIAN_LOG(BaseFix):  # 等保 8.1.4.4 异常包日志
@@ -542,7 +545,8 @@ class DISABLE_MARTIAN_LOG(BaseFix):  # 等保 8.1.4.4 异常包日志
         _sysctl_set("net.ipv4.conf.all.log_martians", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("net.ipv4.conf.all.log_martians")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class DISABLE_BOOTP_RELAY(BaseFix):  # 等保 8.1.4.4 BOOTP 中继
@@ -567,7 +571,8 @@ class DISABLE_BOOTP_RELAY(BaseFix):  # 等保 8.1.4.4 BOOTP 中继
         _sysctl_set("net.ipv4.conf.all.bootp_relay", "0")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("net.ipv4.conf.all.bootp_relay")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class DISABLE_PROXY_ARP(BaseFix):  # 等保 8.1.4.4 代理 ARP
@@ -592,7 +597,8 @@ class DISABLE_PROXY_ARP(BaseFix):  # 等保 8.1.4.4 代理 ARP
         _sysctl_set("net.ipv4.conf.all.proxy_arp", "0")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("net.ipv4.conf.all.proxy_arp")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class ENABLE_RP_FILTER(BaseFix):  # 等保 8.1.4.4 反向路径过滤
@@ -618,8 +624,8 @@ class ENABLE_RP_FILTER(BaseFix):  # 等保 8.1.4.4 反向路径过滤
         _sysctl_set("net.ipv4.conf.default.rp_filter", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("net.ipv4.conf.all.rp_filter")
-        _sysctl_unset("net.ipv4.conf.default.rp_filter")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class DISABLE_TCP_TIMESTAMPS(BaseFix):  # 等保 8.1.4.4 TCP 时间戳
@@ -644,7 +650,8 @@ class DISABLE_TCP_TIMESTAMPS(BaseFix):  # 等保 8.1.4.4 TCP 时间戳
         _sysctl_set("net.ipv4.tcp_timestamps", "0")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("net.ipv4.tcp_timestamps")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class INCREASE_MAX_AUDIT(BaseFix):  # 等保 8.1.4.3 审计缓冲区
@@ -669,7 +676,8 @@ class INCREASE_MAX_AUDIT(BaseFix):  # 等保 8.1.4.3 审计缓冲区
         _sysctl_set("kernel.audit", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.audit")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class DISABLE_USB_NEW_DEV(BaseFix):  # 等保 8.1.4.4 USB 新设备管控
@@ -827,8 +835,8 @@ class INODE_PROTECTION(BaseFix):  # 等保 8.1.4.4 文件系统保护
         _sysctl_set("fs.protected_regular", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("fs.protected_fifos")
-        _sysctl_unset("fs.protected_regular")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class SUID_DUMP_DISABLE(BaseFix):  # 等保 8.1.4.4 SUID 程序 dump
@@ -853,7 +861,8 @@ class SUID_DUMP_DISABLE(BaseFix):  # 等保 8.1.4.4 SUID 程序 dump
         _sysctl_set("fs.suid_dumpable", "0")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("fs.suid_dumpable")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class KERNEL_MODULES_LOADING(BaseFix):  # 等保 8.1.4.4 模块加载管控
@@ -879,7 +888,8 @@ class KERNEL_MODULES_LOADING(BaseFix):  # 等保 8.1.4.4 模块加载管控
         _sysctl_set("kernel.perf_event_paranoid", "2")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.perf_event_paranoid")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class DISABLE_KEXEC_LOAD(BaseFix):  # 等保 8.1.4.4 kexec 加载禁用
@@ -904,4 +914,5 @@ class DISABLE_KEXEC_LOAD(BaseFix):  # 等保 8.1.4.4 kexec 加载禁用
         _sysctl_set("kernel.kexec_load_disabled", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.kexec_load_disabled")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)

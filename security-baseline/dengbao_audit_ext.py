@@ -17,6 +17,8 @@ from base_function import (
     sed_replace,
     append_line,
     remove_line,
+    backup_file,
+    reset_file,
     BaseFix,
 )
 from do_shell import run_shell
@@ -43,7 +45,8 @@ def _file_exists(path):
 
 
 def _set_kv(path, key, value, sep=" "):
-    """在配置文件中设置 key value(幂等)。"""
+    """在配置文件中设置 key value(幂等), 修改前自动备份供 recovery 恢复。"""
+    backup_file(Initial_dir, path)
     line = "%s%s%s" % (key, sep, value)
     flags = grep_find("^" + key, path)
     if flags:
@@ -65,6 +68,8 @@ def _append_once(path, line, pattern=None):
 
 
 def _sysctl_set(key, value):
+    """设置 sysctl 配置项(幂等), 修改前自动备份供 recovery 恢复。"""
+    backup_file(Initial_dir, SYSCTL_CONF)
     line = "%s = %s" % (key, value)
     flags = grep_find("^" + key, SYSCTL_CONF)
     if flags:
@@ -391,9 +396,8 @@ class AUDIT_LOG_ROTATION(BaseFix):  # 等保 8.1.4.3 c) 审计记录保护
 
     def recovery(self, backup_path=Initial_dir):
         if _file_exists(AUDITD_CONF):
-            _unset_key(AUDITD_CONF, "max_log_file")
-            _unset_key(AUDITD_CONF, "num_logs")
-            _unset_key(AUDITD_CONF, "max_log_file_action")
+            # 从备份恢复 auditd.conf 原始内容(初始有行恢复行)
+            reset_file(backup_path, AUDITD_CONF)
 
 
 class AUDIT_TIME_CHANGE(BaseFix):  # 等保 8.1.4.3 b) 审计时间篡改
@@ -620,7 +624,8 @@ class DISABLE_CORE_DUMP(BaseFix):  # 等保 8.1.4.4 资源控制
     def recovery(self, backup_path=Initial_dir):
         if _file_exists("/etc/security/limits.conf"):
             remove_line("hard core", "/etc/security/limits.conf")
-        _sysctl_unset("fs.suid_dumpable")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class ASLR_ENABLED(BaseFix):  # 等保 8.1.4.4 内存保护
@@ -645,7 +650,8 @@ class ASLR_ENABLED(BaseFix):  # 等保 8.1.4.4 内存保护
         _sysctl_set("kernel.randomize_va_space", "2")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.randomize_va_space")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class RESTRICT_PTRACE(BaseFix):  # 等保 8.1.4.4 进程调试限制
@@ -670,7 +676,8 @@ class RESTRICT_PTRACE(BaseFix):  # 等保 8.1.4.4 进程调试限制
         _sysctl_set("kernel.yama.ptrace_scope", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.yama.ptrace_scope")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class RESTRICT_DMESG(BaseFix):  # 等保 8.1.4.4 内核信息保护
@@ -695,7 +702,8 @@ class RESTRICT_DMESG(BaseFix):  # 等保 8.1.4.4 内核信息保护
         _sysctl_set("kernel.dmesg_restrict", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.dmesg_restrict")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class HARDENED_KERNEL_PTR(BaseFix):  # 等保 8.1.4.4 内核指针保护
@@ -720,7 +728,8 @@ class HARDENED_KERNEL_PTR(BaseFix):  # 等保 8.1.4.4 内核指针保护
         _sysctl_set("kernel.kptr_restrict", "2")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("kernel.kptr_restrict")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class HARDENED_HARDLINK(BaseFix):  # 等保 8.1.4.4 硬链接保护
@@ -745,7 +754,8 @@ class HARDENED_HARDLINK(BaseFix):  # 等保 8.1.4.4 硬链接保护
         _sysctl_set("fs.protected_hardlinks", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("fs.protected_hardlinks")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 class HARDENED_SYMLINK(BaseFix):  # 等保 8.1.4.4 符号链接保护
@@ -770,7 +780,8 @@ class HARDENED_SYMLINK(BaseFix):  # 等保 8.1.4.4 符号链接保护
         _sysctl_set("fs.protected_symlinks", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("fs.protected_symlinks")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
 
 
 # ---------------- 数据完整性/保密性(8.1.4.7) ----------------
@@ -882,5 +893,5 @@ class DISABLE_IPV6_IF_UNUSED(BaseFix):  # 等保 8.1.4.4 协议栈收敛
         _sysctl_set("net.ipv6.conf.default.disable_ipv6", "1")
 
     def recovery(self, backup_path=Initial_dir):
-        _sysctl_unset("net.ipv6.conf.all.disable_ipv6")
-        _sysctl_unset("net.ipv6.conf.default.disable_ipv6")
+        # 从备份恢复 sysctl.conf 原始内容(初始有行恢复行,初始无行回到无行)
+        reset_file(backup_path, SYSCTL_CONF)
