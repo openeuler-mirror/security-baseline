@@ -91,6 +91,16 @@ tr:hover { background: #f8f9fa; }
 .form-group input, .form-group select { width: 100%; padding: 8px;
        border: 1px solid #ddd; border-radius: 4px; font-size: 14px; }
 .refresh-info { font-size: 12px; color: #95a5a6; text-align: right; }
+
+/* 策略配置页美化 */
+.policy-section { background: #fff; border-radius: 8px; padding: 18px;
+                  margin-bottom: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.08);
+                  animation: fadeIn .3s ease; }
+.policy-section h3 { margin: 0 0 12px; font-size: 15px; color: #2c3e50;
+                     padding-bottom: 8px; border-bottom: 2px solid #ecf0f1; }
+.policy-changed { background: #fef9e7; }
+.policy-changed:hover { background: #fdf3d0 !important; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 </style>
 </head>
 <body>
@@ -118,6 +128,7 @@ tr:hover { background: #f8f9fa; }
       <button class="tab" data-tab="logs">加固日志</button>
       <button class="tab" data-tab="sandbox">隔离环境</button>
       <button class="tab" data-tab="groups">分组管理</button>
+      <button class="tab" data-tab="policy">策略配置</button>
     </div>
 
     <div id="tab-items" class="tab-content active">
@@ -142,6 +153,9 @@ tr:hover { background: #f8f9fa; }
         <button class="btn btn-primary" onclick="showScheduleModal()">➕ 创建任务</button>
         <button class="btn btn-warning" onclick="loadSchedule()">🔄 刷新</button>
       </div>
+      <div id="scheduleTable"><div class="loading">加载中...</div></div>
+    </div>
+
     <div id="tab-logs" class="tab-content">
       <div class="actions">
         <select id="logType" onchange="loadLogs()">
@@ -153,11 +167,36 @@ tr:hover { background: #f8f9fa; }
         <button class="btn btn-primary" onclick="loadLogs()">🔍 查询</button>
         <button class="btn btn-warning" onclick="loadLogs()">🔄 刷新</button>
       </div>
+      <div id="logsTable"><div class="loading">加载中...</div></div>
+    </div>
+
     <div id="tab-sandbox" class="tab-content">
       <div class="actions">
         <button class="btn btn-primary" onclick="createSandbox()">➕ 创建隔离环境</button>
         <button class="btn btn-warning" onclick="loadSandboxes()">🔄 刷新</button>
       </div>
+      <div id="sandboxesTable"><div class="loading">加载中...</div></div>
+      <div id="sandboxExec" style="display:none;margin-top:20px">
+        <h3>隔离环境操作: <span id="currentSandbox"></span></h3>
+        <div class="form-group">
+          <label>执行命令</label>
+          <div style="display:flex;gap:10px">
+            <input id="execCommand" placeholder="如: cat /etc/passwd" style="flex:1">
+            <button class="btn btn-primary" onclick="execInSandbox()">执行</button>
+          </div>
+        </div>
+        <div id="execResult" style="background:#2c3e50;color:#ecf0f1;padding:15px;border-radius:5px;font-family:monospace;font-size:13px;max-height:300px;overflow:auto;display:none"></div>
+        <div class="form-group" style="margin-top:15px">
+          <label>读取文件</label>
+          <div style="display:flex;gap:10px">
+            <input id="readFilePath" placeholder="如: /etc/passwd" style="flex:1">
+            <button class="btn btn-primary" onclick="readSandboxFile()">读取</button>
+          </div>
+        </div>
+        <div id="fileContent" style="background:#f8f9fa;padding:15px;border-radius:5px;font-family:monospace;font-size:13px;max-height:200px;overflow:auto;display:none"></div>
+      </div>
+    </div>
+
     <div id="tab-groups" class="tab-content">
       <div class="actions">
         <button class="btn btn-primary" onclick="showGroupModal()">➕ 创建分组</button>
@@ -189,33 +228,16 @@ tr:hover { background: #f8f9fa; }
         </div>
       </div>
     </div>
-      <div id="sandboxesTable"><div class="loading">加载中...</div></div>
-      <div id="sandboxExec" style="display:none;margin-top:20px">
-        <h3>隔离环境操作: <span id="currentSandbox"></span></h3>
-        <div class="form-group">
-          <label>执行命令</label>
-          <div style="display:flex;gap:10px">
-            <input id="execCommand" placeholder="如: cat /etc/passwd" style="flex:1">
-            <button class="btn btn-primary" onclick="execInSandbox()">执行</button>
-          </div>
-        </div>
-        <div id="execResult" style="background:#2c3e50;color:#ecf0f1;padding:15px;border-radius:5px;font-family:monospace;font-size:13px;max-height:300px;overflow:auto;display:none"></div>
-        <div class="form-group" style="margin-top:15px">
-          <label>读取文件</label>
-          <div style="display:flex;gap:10px">
-            <input id="readFilePath" placeholder="如: /etc/passwd" style="flex:1">
-            <button class="btn btn-primary" onclick="readSandboxFile()">读取</button>
-          </div>
-        </div>
-        <div id="fileContent" style="background:#f8f9fa;padding:15px;border-radius:5px;font-family:monospace;font-size:13px;max-height:200px;overflow:auto;display:none"></div>
+
+    <div id="tab-policy" class="tab-content">
+      <div class="actions">
+        <button class="btn btn-warning" onclick="loadPolicy()">🔄 刷新</button>
+        <button class="btn btn-danger" onclick="resetPolicy()" title="重置全部策略为默认值">↩️ 重置为默认</button>
+        <span class="hint" style="margin-left:10px;color:#7f8c8d;font-size:13px">修改短口令长度/锁定次数/超时等监测阈值, 即时生效于 check 判定</span>
       </div>
-    </div>
-      <div id="logsTable"><div class="loading">加载中...</div></div>
-    </div>
-      <div id="scheduleTable"><div class="loading">加载中...</div></div>
+      <div id="policyTable"><div class="loading">加载中...</div></div>
     </div>
   </div>
-
   <div class="refresh-info">自动刷新: 每 30 秒</div>
 </div>
 
@@ -873,6 +895,113 @@ function cancelJob(jid) {
   });
 }
 
+// ============ 策略配置(tab-policy) ============
+let policyData = null;
+
+function loadPolicy() {
+  api('/api/policy').then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    policyData = d;
+    renderPolicy(d);
+  });
+}
+
+function renderPolicy(d) {
+  const changed = new Set(d.changed || []);
+  // 分区元数据: 显示名 + 每项的中文说明与输入类型
+  const sections = {
+    password: { title: '口令策略', icon: '🔑', fields: {
+      min_length: ['口令最小长度', 'number'], max_days: ['口令最长使用期限(天)', 'number'],
+      min_days: ['口令最短使用期限(天)', 'number'], warn_age: ['到期前提醒(天)', 'number'],
+      history: ['禁用最近N次旧口令', 'number'], min_class: ['复杂度类别数', 'number'],
+    }},
+    login_lock: { title: '登录失败锁定', icon: '🔒', fields: {
+      deny: ['连续失败N次锁定', 'number'], unlock_time: ['锁定时长(秒)', 'number'],
+      even_deny_root: ['root同样受锁定', 'bool'],
+    }},
+    session: { title: '会话与超时', icon: '⏱️', fields: {
+      tmout: ['会话空闲超时(秒)', 'number'], login_grace_time: ['SSH登录宽限(秒)', 'number'],
+      max_auth_tries: ['SSH认证尝试次数', 'number'], umask: ['默认权限掩码', 'text'],
+    }},
+    audit: { title: '审计策略', icon: '📋', fields: {
+      log_keep_months: ['审计日志保留(月)', 'number'], max_log_file: ['单日志大小(MB)', 'number'],
+      num_logs: ['日志保留份数', 'number'],
+    }},
+    backup: { title: '备份策略', icon: '💾', fields: {
+      keep_days: ['配置备份保留(天)', 'number'], schedule_hour: ['每日备份小时', 'number'],
+    }},
+    grub: { title: 'GRUB引导', icon: '🥾', fields: {
+      password: ['GRUB口令(留空用随机)', 'password'],
+    }},
+  };
+  let html = '';
+  for (const sec in sections) {
+    const meta = sections[sec];
+    const values = d.policy[sec] || {};
+    const defs = d.defaults[sec] || {};
+    html += '<div class="policy-section"><h3>' + meta.icon + ' ' + meta.title + '</h3><table>' +
+      '<thead><tr><th>监测项</th><th>策略键</th><th>当前值</th><th>默认值</th><th>操作</th></tr></thead><tbody>';
+    for (const key in meta.fields) {
+      const [label, type] = meta.fields[key];
+      const fullKey = sec + '.' + key;
+      const cur = values[key] !== undefined ? values[key] : '';
+      const def = defs[key] !== undefined ? defs[key] : '';
+      const isChanged = changed.has(fullKey);
+      const curDisplay = (cur === null || cur === '') ? '<i style="color:#95a5a6">(空)</i>' : String(cur);
+      const defDisplay = (def === null || def === '') ? '<i style="color:#95a5a6">(空)</i>' : String(def);
+      html += '<tr class="' + (isChanged ? 'policy-changed' : '') + '">' +
+        '<td>' + label + '</td><td><code>' + fullKey + '</code></td>' +
+        '<td><span id="pv-' + fullKey.split('.').join('_') + '">' + curDisplay + '</span>' +
+        (isChanged ? ' <span class="badge medium">改</span>' : '') + '</td>' +
+        '<td style="color:#7f8c8d">' + defDisplay + '</td>' +
+        '<td><button class="btn btn-primary btn-sm" onclick="editPolicyValue(\'' + fullKey + '\',\'' + type + '\')">编辑</button></td></tr>';
+    }
+    html += '</tbody></table></div>';
+  }
+  document.getElementById('policyTable').innerHTML = html;
+}
+
+function editPolicyValue(fullKey, type) {
+  const spanId = 'pv-' + fullKey.split('.').join('_');
+  const span = document.getElementById(spanId);
+  if (!span) return;
+  const cur = span.textContent.replace(/ *改$/, '').trim();
+  const curVal = (cur === '(空)') ? '' : cur;
+  let inputHtml;
+  if (type === 'bool') {
+    inputHtml = '<select id="pi-input"><option value="true"' + (curVal === 'true' ? ' selected' : '') + '>true</option>' +
+      '<option value="false"' + (curVal === 'false' ? ' selected' : '') + '>false</option></select>';
+  } else {
+    const itype = (type === 'number') ? 'number' : (type === 'password' ? 'password' : 'text');
+    inputHtml = '<input id="pi-input" type="' + itype + '" value="' + curVal.replace(/"/g, '&quot;') + '" style="width:100px">';
+  }
+  span.innerHTML = inputHtml +
+    ' <button class="btn btn-success btn-sm" onclick="savePolicyValue(\'' + fullKey + '\',\'' + type + '\')">✓</button>' +
+    ' <button class="btn btn-sm" onclick="loadPolicy()">✕</button>';
+}
+
+function savePolicyValue(fullKey, type) {
+  const input = document.getElementById('pi-input');
+  if (!input) return;
+  let value = input.value;
+  if (type === 'number') value = parseFloat(value) || 0;
+  else if (type === 'bool') value = (value === 'true');
+  api('/api/policy', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({key: fullKey, value: value})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast('已保存 ' + fullKey + ' = ' + value + ' (即时生效)', 'success');
+    loadPolicy();
+  });
+}
+
+function resetPolicy() {
+  if (!confirm('确定重置全部策略为默认值? 已修改的阈值将恢复等保2.0基线口径。')) return;
+  api('/api/policy/reset', {method: 'POST'}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    loadPolicy();
+  });
+}
+
 // Tab 切换
 document.querySelectorAll('.tab').forEach(tab => {
   tab.addEventListener('click', () => {
@@ -885,6 +1014,7 @@ document.querySelectorAll('.tab').forEach(tab => {
     if (tab.dataset.tab === 'logs') loadLogs();
     if (tab.dataset.tab === 'sandbox') loadSandboxes();
     if (tab.dataset.tab === 'groups') loadGroups();
+    if (tab.dataset.tab === 'policy') loadPolicy();
   });
 });
 
