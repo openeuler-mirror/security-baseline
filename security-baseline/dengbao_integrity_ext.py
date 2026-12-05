@@ -293,12 +293,28 @@ class SUDOERS_PERMS(BaseFix):  # 等保 8.1.4.6 sudoers 权限
         return mode in ("0o440", "0o400")
 
     def run(self):
+        # 先记录原始权限到 JSON, recovery 精确还原
+        # (修复硬编码 chmod 640 回滚: 初始非 640(如已加固的 440)回滚不一致)
+        import json
+        state_file = os.path.join(Initial_dir, "sudoers_perm_state.json")
+        os.makedirs(Initial_dir, exist_ok=True)
         if _file_exists("/etc/sudoers"):
+            state = {"mode": format(os.stat("/etc/sudoers").st_mode & 0o777, "o")}
+            with open(state_file, "w", encoding="utf-8") as f:
+                json.dump(state, f)
             run_shell("chmod 440 /etc/sudoers", False)
 
     def recovery(self, backup_path=Initial_dir):
+        # 从 JSON 记录恢复 sudoers 原始权限
+        import json
+        state_file = os.path.join(backup_path, "sudoers_perm_state.json")
+        if not _file_exists(state_file):
+            return
+        with open(state_file, encoding="utf-8") as f:
+            state = json.load(f)
         if _file_exists("/etc/sudoers"):
-            run_shell("chmod 640 /etc/sudoers", False)
+            run_shell("chmod %s /etc/sudoers" % state["mode"], False)
+        run_shell("rm -f " + state_file, False)
 
 
 class CRON_PERMS(BaseFix):  # 等保 8.1.4.6 cron 配置权限
