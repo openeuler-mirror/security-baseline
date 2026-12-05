@@ -642,78 +642,62 @@ def cprint(string, color):
 
 
 def replace_line(f, s, new_line):
-    # 检查目标文件不存在,则不做处理
+    """把文件中以 s 开头的行替换为 new_line, 无匹配则追加。
+
+    修复历史缺陷:
+      - 旧实现改文件权限为 0o755 再写, 中间窗口期配置文件变可执行
+        (安全隐患), 且写失败权限残留 755; 现保留原权限不改动。
+      - 备份写 f+".bak" 与正式备份体系(_initialbak/CAS)不一致,
+        改为复用 backup_file(Initial_dir, f)(幂等, 不打断现有备份流)。
+      - 编码用 utf-8+errors=replace, 避免非 UTF-8 配置文件读写崩。
+    """
     if not os.path.exists(f):
         return
-
-    # 备份
-    if not os.path.exists(f + ".bak"):
-        shutil.copyfile(f, f + ".bak")
-
-    # 记录权限
-    mode = os.stat(f).st_mode
-
-    # 修改权限
-    os.chmod(f, 0o755)
-
-    # 读取文件
-    fp = open(f, "r")
-    lines = fp.readlines()
-    fp.close()
-
-    # 修改并写入文件
+    backup_file(Initial_dir, f)
+    with open(f, encoding="utf-8", errors="replace") as fp:
+        lines = fp.readlines()
     is_find = False
-    fp = open(f, "w")
-    for line in lines:
-        if line.find(s) == 0:
-            is_find = True
+    with open(f, "w", encoding="utf-8") as fp:
+        for line in lines:
+            if line.find(s) == 0:
+                is_find = True
+                fp.write(new_line + "\n")
+            else:
+                fp.write(line)
+        if is_find is False:
             fp.write(new_line + "\n")
-        else:
-            fp.write(line)
-    if is_find is False:
-        fp.write(new_line + "\n")
-    fp.close()
-
-    # 修改回权限
-    os.chmod(f, mode)
 
 
 def comment_out_line(f, s, comment_str):
-    # 检查目标文件不存在，则不做处理
+    """把文件中以 s 开头的行注释掉(行首加 comment_str)。
+
+    修复历史缺陷:
+      - 旧实现改文件权限为 0o755 再写, 中间窗口期配置文件变可执行
+        (安全隐患), 且写失败权限残留 755; 现保留原权限不改动。
+      - 编码用 utf-8+errors=replace, 避免非 UTF-8 配置文件读写崩。
+    """
     if not os.path.exists(f):
         return
-
-    # 记录权限
-    mode = os.stat(f).st_mode
-
-    # 修改权限
-    os.chmod(f, 0o755)
-
-    # 读取文件
-    fp = open(f, "r")
-    lines = fp.readlines()
-    fp.close()
-
-    # 修改并写入文件
-    fp = open(f, "w")
-    for line in lines:
-        if line.find(s) == 0:
-            fp.write(comment_str + line)
-        else:
-            fp.write(line)
-    fp.close()
-
-    # 修改回权限
-    os.chmod(f, mode)
+    with open(f, encoding="utf-8", errors="replace") as fp:
+        lines = fp.readlines()
+    with open(f, "w", encoding="utf-8") as fp:
+        for line in lines:
+            if line.find(s) == 0:
+                fp.write(comment_str + line)
+            else:
+                fp.write(line)
 
 
 def check_file_permission(file_path, mode_code="644"):
-    # 获取文件的权限
+    """检查文件权限是否不宽于 mode_code(默认 644)。
+
+    修复历史缺陷: 旧实现 `oct(mode)[-3:] <= mode_code` 用字符串比较
+    八进制权限, '1000'>'644'/'600'<'644' 等场景判断错误(字符串序
+    非数值序), 且 4 位权限(含特殊位)被截断误判。改为数值比较:
+    提取低 12 位权限位, 检查是否每位都不超出 mode_code 的对应位。
+    """
     file_stat = os.stat(file_path)
-    # 提取权限部分
-    file_permission = oct(file_stat.st_mode)[-3:]
-    # 检查是否为644
-    if file_permission <= mode_code:
-        return True
-    else:
-        return False
+    actual = file_stat.st_mode & 0o7777  # 含特殊位(suid/sgid/sticky)
+    allowed = int(mode_code, 8)
+    # 权限不宽于 allowed: actual 的权限位是 allowed 权限位的子集
+    return (actual & ~allowed) == 0
