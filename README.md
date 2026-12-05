@@ -14,7 +14,8 @@ security-baseline是天翼云科技有限公司孵化的自主创新项目，旨
 - 设置备份： 在进行加固操作之前，Security-Baseline 会自动备份涉及的设置文件。这一功能确保用户在加固过程中可以随时回退到之前的状态，避免因加固操作导致的系统异常或功能失效。
 - 加固还原： 当加固操作导致系统出现异常时，Security-Baseline 支持将加固项还原到加固之前的状态。如果没有可还原的备份设置文件，工具还能够将加固项还原到系统的初始状态，确保系统的稳定性和可用性。
 - 持续监测：Security-Baseline能够实时检测系统设置项是否符合安全基线规范要求，如不符合，可通过用户设定的渠道（如邮箱、企业微信、钉钉）告知用户，或根据用户设定自动修改。
-- 等保2.0 基线：按 GB/T 22239-2019 三级安全计算环境要求内置 83 个等保加固项(ID 340~422)，覆盖身份鉴别/访问控制/安全审计/入侵防范/恶意代码防范/可信验证/数据备份恢复各控制点，全部支持可回退。
+- 等保2.0 基线：按 GB/T 22239-2019 三级安全计算环境要求内置 89 个等保加固项(ID 340~428)，覆盖身份鉴别/访问控制/安全审计/入侵防范/恶意代码防范/可信验证/数据完整性与保密性/数据备份恢复各控制点，全部支持可回退。
+- 精简模式：--lean 只加载最初 22 个内置加固项(原始基线)，跳过扩展项与声明式模板，用于最小化加固(快速达标/低影响场景)，Web 面板显示精简模式徽章。
 - 监测细化配置：各加固项监测阈值(短口令长度/登录锁定次数/会话超时等)集中在 policy.json 配置，CLI 与 Web 面板可视化调整，即时生效于 check 判定，无需改代码。
 - 登录界面提醒：支持 /etc/issue|motd|issue.net 登录前/后法律警示横幅加固(等保合规要求)。
 - 能力清单：Web API /api/capabilities 返回全部 CLI mode(36+)与 Web 端点(48+)，供前端动态生成操作界面；/api/health 轻量探活，/api/version 版本信息。
@@ -239,9 +240,9 @@ security-baseline --mode fix-state             # 加固状态追踪
 security-baseline --mode restore-fix           # 恢复被还原的加固项
 ```
 
-##### 等保2.0 加固项(ID 340~422, 83 项)
+##### 等保2.0 加固项(ID 340~428, 89 项)
 
-按 GB/T 22239-2019(等保2.0)三级安全计算环境要求扩充的 83 个加固项,
+按 GB/T 22239-2019(等保2.0)三级安全计算环境要求扩充的 89 个加固项,
 全部支持 check/run/recovery 三态可回退:
 
 - **身份鉴别 8.1.4.1(340~359, 420~422)**: 口令策略(长度/复杂度/周期/历史)/
@@ -257,19 +258,43 @@ security-baseline --mode restore-fix           # 恢复被还原的加固项
   ptrace/dmesg/kptr/硬软链接/rsh 移除/IPv6 禁用/内核参数加固/外设禁用
 - **恶意代码防范 8.1.4.5(390~392)**: 危险命令管控/进程记账/罕见协议禁用
 - **可信验证 8.1.4.6(393~397)**: AIDE 部署与基线/关键文件属主/sudoers 权限
+- **数据完整性与保密性 8.1.4.7(423~428)**: SSH 密钥交换/主机密钥算法/
+  FTP SSL 加密/rsyslog 日志权限/口令哈希 SHA512/明文口令排查
 - **数据备份恢复 8.1.4.8(398~399)**: 配置备份脚本/定时任务
 
 ```bash
-security-baseline --mode check --group dengbao          # 全部等保项体检
+security-baseline --mode check --group dengbao          # 全部等保项体检(89 项)
 security-baseline --mode fix --group dengbao-audit      # 按控制点加固(安全审计)
+security-baseline --mode fix --group dengbao-data       # 数据完整性与保密性
 security-baseline --mode check --group dengbao-identity # 身份鉴别子组
 security-baseline --mode fix --group minimal            # 仅高危项快速达标(16 项)
 security-baseline --mode fix --group cloud              # 云主机适用(排除物理管控)
 ```
 
-等保分组体系: `dengbao`(80 项总组) + 7 个控制点子组(identity/audit/access/
-hardening/integrity/backup/network) + 4 个 identity 细分组(password/lock/ssh/
-session) + 场景分组(minimal 高危/server-basic 基础/cloud 云主机/physical 物理机)。
+等保分组体系: `dengbao`(89 项总组) + 8 个控制点子组(identity/audit/access/
+hardening/integrity/backup/network/data) + 4 个 identity 细分组(password/lock/
+ssh/session) + 场景分组(minimal 高危/server-basic 基础/cloud 云主机/physical 物理机)。
+
+##### 精简模式(--lean, 最初 22 个内置加固项)
+
+精简模式只加载最初的 22 个内置加固项(account_fixed 14 + service_fixed 8,
+ID 1~28), 跳过 164 个扩展项与声明式模板, 用于最小化加固(快速达标/
+低影响场景/兼容性验证):
+
+```bash
+security-baseline --mode check --lean        # 精简模式体检(仅 22 项)
+security-baseline --mode fix --lean          # 精简模式加固(仅 22 项)
+security-baseline --mode list --lean         # 精简模式列表
+security-baseline --mode fix --group lean    # 按 lean 分组批量执行(等效)
+SECURITY_BASELINE_LEAN=1 security-baseline --mode check   # 环境变量开启
+```
+
+精简模式与场景分组的关系:
+- `lean` 分组(22 项): 纯内置原始基线, 与 CLI `--lean` 等效
+- `minimal` 分组(16 项): 含等保高危项的快速达标(跨内置+等保)
+
+Web 面板在精简模式下 header 显示紫色"精简模式"徽章
+(/api/status 与 /api/capabilities 返回 lean_mode 字段)。
 
 ##### 监测细化配置(短口令等加固项阈值可调)
 
