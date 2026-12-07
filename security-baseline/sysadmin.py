@@ -2533,7 +2533,7 @@ def get_perf_history(hours=1, limit=200):
           disk_read_mb_s, disk_write_mb_s}], total, hours, oldest_ts, newest_ts}:
     按时间升序(最老在前, 供趋势图从左到右绘制)。
     """
-    hours = min(int(hours or 1), 72)
+    hours = max(1, min(int(hours or 1), 72))
     limit = max(1, min(int(limit or 200), 1000))
     samples = []
     if not os.path.exists(_PERF_HISTORY_FILE):
