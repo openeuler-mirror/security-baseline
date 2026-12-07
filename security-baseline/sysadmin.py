@@ -361,11 +361,11 @@ def get_network_info():
                     except (ValueError, IndexError):
                         pass
     result["interfaces"] = sorted(ifaces.values(), key=lambda x: x["name"])
-    # 路由表
-    rc, out = _run("ip route show 2>/dev/null", timeout=10)
+    # 路由表(截断前 50 条, 防超长路由表撑爆响应)
+    rc, out = _run("ip route show 2>/dev/null | head -50", timeout=10)
     result["routes"] = out
-    # DNS
-    rc, out = _run("cat /etc/resolv.conf 2>/dev/null | grep '^nameserver' | awk '{print $2}'")
+    # DNS(截断前 10 个, 防超长 DNS 列表撑爆响应)
+    rc, out = _run("cat /etc/resolv.conf 2>/dev/null | grep '^nameserver' | awk '{print $2}' | head -10")
     result["dns"] = [l.strip() for l in out if l.strip()]
     return result
 
