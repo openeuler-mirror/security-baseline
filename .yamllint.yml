@@ -1,0 +1,145 @@
+# Yamllint 配置(YAML 文档检查)
+# 文档: https://yamllint.readthedocs.io/en/stable/configuration.html
+
+# 继承默认配置
+extends: default
+
+# 规则配置
+rules:
+  # 花括号(对象)规则
+  braces:
+    # 最小内部空格(0)
+    min-spaces-inside: 0
+    # 最大内部空格(1)
+    max-spaces-inside: 1
+    # 最小内部空格(空对象, 0)
+    min-spaces-inside-empty: 0
+    # 最大内部空格(空对象, 1)
+    max-spaces-inside-empty: 1
+
+  # 方括号(数组)规则
+  brackets:
+    # 最小内部空格(0)
+    min-spaces-inside: 0
+    # 最大内部空格(1)
+    max-spaces-inside: 1
+    # 最小内部空格(空数组, 0)
+    min-spaces-inside-empty: 0
+    # 最大内部空格(空数组, 1)
+    max-spaces-inside-empty: 1
+
+  # 冒号规则
+  colons:
+    # 冒号前最大空格(0)
+    max-spaces-before: 0
+    # 冒号后最小空格(1)
+    min-spaces-after: 1
+    # 冒号后最大空格(1)
+    max-spaces-after: 1
+
+  # 逗号规则
+  commas:
+    # 逗号前最大空格(0)
+    max-spaces-before: 0
+    # 逗号后最小空格(1)
+    min-spaces-after: 1
+    # 逗号后最大空格(1)
+    max-spaces-after: 1
+    # 逗号前最小空格(0)
+    min-spaces-before: 0
+
+  # 注释规则
+  comments:
+    # 注释前最小空格(1)
+    min-spaces-from-content: 1
+    # 注释后最小空格(1)
+    min-spaces-after: 1
+
+  # 注释缩进规则
+  comments-indentation: disable
+
+  # 文档结束标记规则
+  document-end:
+    # 文档结束标记(...)
+    present: false
+
+  # 文档开始标记规则
+  document-start:
+    # 文档开始标记(---)
+    present: true
+
+  # 空行规则
+  empty-lines:
+    # 最大连续空行数(2)
+    max: 2
+    # 最大连续空行数(文档开始, 0)
+    max-start: 0
+    # 最大连续空行数(文档结束, 0)
+    max-end: 0
+
+  # 空值规则
+  empty-values:
+    # 禁止空值(false)
+    forbid-in-block-mappings: false
+    # 禁止空值(流式映射, false)
+    forbid-in-flow-mappings: false
+
+  # 浮点数规则
+  float-values:
+    # 禁止非标准浮点数(true)
+    forbid-non-inf: true
+    # 禁止非数字浮点数(true)
+    forbid-nan: true
+    # 禁止科学计数法(false)
+    forbid-scientific-notation: false
+    # 要求小数点前导零(true)
+    require-numeral-before-decimal: true
+
+  # 缩进规则
+  indentation:
+    # 缩进大小(2 空格)
+    spaces: 2
+    # 缩进一致性(true)
+    indent-sequences: true
+    # 检查多行字符串缩进(true)
+    check-multi-line-strings: true
+
+  # 键重复规则
+  key-duplicates: enable
+
+  # 键排序规则
+  key-ordering: disable
+
+  # 行长度规则
+  line-length:
+    # 最大行长度(120 字符)
+    max: 120
+    # 允许非单词字符超过行长度(false)
+    allow-non-breakable-words: false
+    # 允许非单词字符超过行长度(内联映射, false)
+    allow-non-breakable-inline-mappings: false
+
+  # 新行字符规则
+  new-line-at-end-of-file: enable
+
+  # 新行规则
+  new-lines:
+    # 新行类型(unix)
+    type: unix
+
+  # 尾部空格规则
+  trailing-spaces: enable
+
+  # 真值规则
+  truthy:
+    # 允许的真值(true/false/yes/no/on/off)
+    allowed-values: ["true", "false", "yes", "no", "on", "off"]
+    # 检查键(true)
+    check-keys: true
+
+  # 八进制值规则
+  octal-values:
+    # 禁止隐式八进制(true)
+    forbid-implicit-octal: true
+    # 禁止显式八进制(false)
+    forbid-explicit-octal: false
