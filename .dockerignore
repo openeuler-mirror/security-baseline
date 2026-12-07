@@ -1,0 +1,128 @@
+# Docker 构建忽略文件(排除不必要文件, 减小镜像大小)
+# 文档: https://docs.docker.com/engine/reference/builder/#dockerignore-file
+
+# 版本控制
+.git/
+.gitignore
+.gitattributes
+.gitmodules
+.gitkeep
+.git-blame-ignore-revs
+.gitmessage
+.mailmap
+
+# CI/CD
+.github/
+.gitlab/
+.gitlab-ci.yml
+.lgtm.yml
+.deepsource.toml
+.codeclimate.yml
+
+# 编辑器
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.project
+.pydevproject
+.settings/
+.editorconfig
+
+# 操作系统
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# 测试与覆盖率
+.pytest_cache/
+.coverage
+.coverage.*
+.cache/
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+.hypothesis/
+
+# 虚拟环境
+venv/
+env/
+ENV/
+.venv/
+
+# 日志与临时文件
+*.log
+*.tmp
+*.bak
+*.orig
+*.rej
+
+# 文档(可选, 如果不需要在镜像中包含文档)
+# doc/
+# examples/
+# README.md
+# CHANGELOG.md
+# CONTRIBUTING.md
+# SECURITY.md
+# CODE_OF_CONDUCT.md
+# MAINTAINERS.md
+# ROADMAP.md
+# CONTRIBUTORS.md
+# SUPPORT.md
+# ACKNOWLEDGMENTS.md
+
+# 配置文件(可选, 如果不需要在镜像中包含配置文件)
+# .pylintrc
+# .markdownlint.json
+# .yamllint.yml
+# .jsonlintrc
+# .shellcheckrc
+# .dockerignore
+
+# 构建产物
+*.rpm
+*.tar.gz
+*.zip
+
+# Docker 相关
+Dockerfile
+docker-compose.yml
+.dockerignore
+
+# Nginx 配置(可选, 如果不需要在镜像中包含 Nginx 配置)
+# nginx/
+
+# Prometheus 配置(可选, 如果不需要在镜像中包含 Prometheus 配置)
+# prometheus/
+
+# Grafana 配置(可选, 如果不需要在镜像中包含 Grafana 配置)
+# grafana/
