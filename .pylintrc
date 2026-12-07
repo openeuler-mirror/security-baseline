@@ -1,0 +1,205 @@
+# Pylint 配置(代码质量检查)
+# 运行: pylint security-baseline/
+
+[MASTER]
+# 忽略以下目录/文件
+ignore=__pycache__,tests,doc,examples
+
+# 加载插件
+load-plugins=
+
+# 并行检查(8 workers)
+jobs=8
+
+# 输出格式(colorized)
+output-format=colorized
+
+# 报告(yes)
+reports=yes
+
+# 评分(yes)
+score=yes
+
+[MESSAGES CONTROL]
+# 禁用以下检查
+disable=
+    # 文档字符串(项目有自己的文档规范)
+    missing-docstring,
+    # 行长度(项目使用 120 字符)
+    line-too-long,
+    # 函数参数数量(项目有大量参数)
+    too-many-arguments,
+    # 函数局部变量数量(项目有大量局部变量)
+    too-many-locals,
+    # 函数分支数量(项目有大量分支)
+    too-many-branches,
+    # 函数返回数量(项目有大量返回)
+    too-many-return-statements,
+    # 类属性数量(项目有大量类属性)
+    too-many-instance-attributes,
+    # 类公共方法数量(项目有大量公共方法)
+    too-many-public-methods,
+    # 模块行数(项目有大模块)
+    too-many-lines,
+    # 导入位置(项目有条件导入)
+    import-outside-toplevel,
+    # 裸 except(项目有通用异常处理)
+    bare-except,
+    # 宽泛 except(项目有通用异常处理)
+    broad-except,
+    # 未使用变量(项目有占位符变量)
+    unused-variable,
+    # 未使用参数(项目有回调函数)
+    unused-argument,
+    # 全局变量(项目有模块级配置)
+    global-statement,
+    # 重新赋值(项目有配置覆盖)
+    redefined-outer-name,
+    # 循环导入(项目有模块间导入)
+    cyclic-import,
+    # 相对导入(项目有包内导入)
+    relative-beyond-top-level,
+    # 导入错误(项目有条件导入)
+    import-error,
+    # 未定义变量(项目有动态导入)
+    undefined-variable,
+    # 属性不存在(项目有动态属性)
+    no-member,
+    # 参数数量不匹配(项目有可变参数)
+    no-value-for-parameter,
+    # 类型不匹配(项目有动态类型)
+    assignment-from-no-return,
+    # 异常类型(项目有通用异常)
+    raising-bad-type,
+    # 不推荐的函数(项目有兼容性考虑)
+    deprecated-method,
+    # 不推荐的模块(项目有兼容性考虑)
+    deprecated-module,
+    # 不推荐的类(项目有兼容性考虑)
+    deprecated-class,
+    # 不推荐的函数参数(项目有兼容性考虑)
+    deprecated-argument,
+    # 不推荐的函数返回值(项目有兼容性考虑)
+    deprecated-return,
+    # 不推荐的函数调用(项目有兼容性考虑)
+    deprecated-call,
+    # 不推荐的函数定义(项目有兼容性考虑)
+    deprecated-def,
+    # 不推荐的函数装饰器(项目有兼容性考虑)
+    deprecated-decorator,
+    # 不推荐的函数装饰器参数(项目有兼容性考虑)
+    deprecated-decorator-argument,
+    # 不推荐的函数装饰器返回值(项目有兼容性考虑)
+    deprecated-decorator-return,
+    # 不推荐的函数装饰器调用(项目有兼容性考虑)
+    deprecated-decorator-call,
+    # 不推荐的函数装饰器定义(项目有兼容性考虑)
+    deprecated-decorator-def,
+
+[FORMAT]
+# 最大行长度(120 字符)
+max-line-length=120
+
+# 缩进字符串(4 空格)
+indent-string='    '
+
+# 最大模块行数(5000 行)
+max-module-lines=5000
+
+# 最大函数行数(200 行)
+max-function-lines=200
+
+# 最大类行数(500 行)
+max-class-lines=500
+
+# 最大参数数量(20 个)
+max-args=20
+
+# 最大局部变量数量(50 个)
+max-locals=50
+
+# 最大返回数量(10 个)
+max-returns=10
+
+# 最大分支数量(30 个)
+max-branches=30
+
+# 最大语句数量(100 个)
+max-statements=100
+
+# 最大父类数量(5 个)
+max-parents=5
+
+# 最大属性数量(30 个)
+max-attributes=30
+
+# 最小公共方法数量(0 个)
+min-public-methods=0
+
+# 最大公共方法数量(50 个)
+max-public-methods=50
+
+[DESIGN]
+# 最小公共方法数量(0 个)
+min-public-methods=0
+
+# 最大公共方法数量(50 个)
+max-public-methods=50
+
+[VARIABLES]
+# 允许的变量名(正则)
+variable-rgx=[a-z_][a-z0-9_]*
+
+# 允许的常量名(正则)
+const-rgx=[A-Z_][A-Z0-9_]*
+
+# 允许的参数名(正则)
+argument-rgx=[a-z_][a-z0-9_]*
+
+# 允许的属性名(正则)
+attr-rgx=[a-z_][a-z0-9_]*
+
+# 允许的方法名(正则)
+method-rgx=[a-z_][a-z0-9_]*
+
+# 允许的类名(正则)
+class-rgx=[A-Z_][a-zA-Z0-9]*
+
+# 允许的模块名(正则)
+module-rgx=[a-z_][a-z0-9_]*
+
+# 允许的包名(正则)
+package-rgx=[a-z_][a-z0-9_]*
+
+# 允许的内联变量名(正则)
+inlinevar-rgx=[a-z_][a-z0-9_]*
+
+# 允许的循环变量名(正则)
+loopvar-rgx=[a-z_][a-z0-9_]*
+
+# 允许的函数名(正则)
+function-rgx=[a-z_][a-z0-9_]*
+
+# 允许的类型变量名(正则)
+typevar-rgx=[A-Z_][A-Z0-9_]*
+
+[CLASSES]
+# 忽略的类属性(正则)
+ignore-mixin-members=yes
+
+# 忽略的类方法(正则)
+ignore-none=yes
+
+[IMPORTS]
+# 允许的任何导入(是)
+allow-any-import-level=yes
+
+# 忽略的模块(正则)
+ignored-modules=
+
+# 忽略的包(正则)
+ignored-packages=
+
+[EXCEPTIONS]
+# 忽略的异常(正则)
+overgeneral-exceptions=Exception
