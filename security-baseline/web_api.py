@@ -2602,6 +2602,9 @@ def api_system_alerts_history(request):
             if raw and str(raw).isdigit():
                 limit = min(int(raw), 500)
             level = request.query_get("level")
+            # level 白名单校验(防无效 level 值导致过滤失败或注入)
+            if level and level not in ("critical", "high", "medium", "low"):
+                return _error("非法 level 值: %s(支持 critical/high/medium/low)" % level, 400)
         result = sysadmin.get_alert_history(limit=limit, level=level)
         return _json(result)
     except Exception as e:
