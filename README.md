@@ -232,7 +232,35 @@ Web 面板功能: 状态统计卡片(总数/满足/未通过/高危未过)、加
 短口令长度/锁定次数/超时等即时生效)、30 秒自动刷新。
 daemon 模式启动时自动开启 Web 面板(一直开, 随 daemon 生命周期)。
 
-Web API 端点(53, 与 CLI 对应, `GET /api/capabilities` 查看全部):
+**登录认证(必须使用系统管理员账户登录)**: Web 面板默认启用登录认证,
+未登录无法访问任何数据 API(401 拦截); 首次启动自动创建默认管理员 admin
+(随机密码打印到控制台, 强制首登改密); 登录失败限流(同 IP 连续 5 次失败
+锁定 5 分钟防暴力破解); 会话 token 8 小时滑动过期, HttpOnly Cookie 防 XSS,
+SameSite=Strict 防 CSRF; `--no-auth` 或 `SECURITY_BASELINE_NO_AUTH=1` 可禁用
+(仅测试环境, 生产必须启用)。
+
+**系统管理(tab-sysadmin)**: 系统状态卡片(内存/CPU/负载/磁盘使用率进度条)、
+服务健康(systemd 服务列表/状态过滤/搜索/启动重启/详情日志)、网络状况
+(接口/IP/路由/DNS/监听端口/活动连接)、软件包(rpm/dpkg 列表/搜索/详情)、
+系统日志(journal/file/dmesg 查看/服务过滤)、模拟终端(受限只读命令,
+危险命令黑名单)、网络配置(主机名/DNS/hosts 查看与设置)、TOP 进程(CPU/内存
+降序/详情/结束进程)、计划任务(crontab 列表/添加/删除/执行时间预览)、
+防火墙(firewalld/iptables/nftables 状态与规则摘要)、SELinux(状态/布尔值/
+模式切换)、系统更新(可更新包/安全更新标记/更新历史)、证书管理(SSL 证书
+列表/到期提醒/详情)、文件完整性(基线建立/变更检测/监控文件管理)、
+磁盘 IO(实时速率自动刷新/累计统计)、内核参数(查看/搜索/安全合规检查)、
+性能趋势(CPU/内存/负载趋势卡片/SVG 趋势图/采集/清空)。
+
+**报告防篡改下载**: 基线扫描报告下载时自动嵌入 HMAC-SHA256 防篡改签名
+(HTML 注释/JSON 字段), 验证签名确保报告未被篡改; Web 面板提供下载按钮
+(HTML/JSON)与验证弹窗(粘贴报告内容验证签名完整性); 签名密钥存
+`/etc/security-baseline/report_sign_key`(权限 600), 支持轮换与审计。
+
+**用户管理(tab-users)**: 管理员账户列表(用户名/角色/创建时间/状态)、
+创建用户(用户名/密码/角色)、删除用户(保护最后一个管理员)、
+修改当前用户密码(验证旧密码, 修改后强制重新登录)。
+
+Web API 端点(100+, 与 CLI 对应, `GET /api/capabilities` 查看全部):
 - 状态/信息: `/api/status` `/api/health` `/api/version` `/api/capabilities` `/api/env`
 - 加固项: `/api/items` `/api/items/{id}` `/api/check` `/api/fix` `/api/dry-run`
   `/api/preview` `/api/verify-rollback` `/api/baseline-report` `/api/deps`
@@ -244,6 +272,28 @@ Web API 端点(53, 与 CLI 对应, `GET /api/capabilities` 查看全部):
 - 分组/模板: `/api/groups` `/api/templates` `/api/export-items` `/api/import-items`
 - 策略/调度: `/api/policy` `/api/schedule` `/api/fix-progress`
 - 隔离环境: `/api/sandbox` `/api/sandbox/exec` `/api/sandbox/file`
+- 认证/用户: `/api/login` `/api/logout` `/api/current-user` `/api/users`
+  `/api/users/change-password` `/api/users/{username}`(DELETE)
+- 系统管理: `/api/system/info` `/api/system/services` `/api/system/services/{name}`
+  `/api/system/services/action` `/api/system/network` `/api/system/network/connections`
+  `/api/system/packages` `/api/system/packages/{name}` `/api/system/logs`
+  `/api/system/terminal` `/api/system/network/config` `/api/system/network/hostname`
+  `/api/system/status-summary`
+- 进程管理: `/api/system/processes` `/api/system/processes/{pid}`
+  `/api/system/processes/tree` `/api/system/processes/top` `/api/system/processes/kill`
+- 计划任务: `/api/system/cron` `/api/system/cron/delete` `/api/system/cron/next-runs`
+- 防火墙/SELinux: `/api/system/firewall` `/api/system/firewall/summary`
+  `/api/system/selinux` `/api/system/selinux/mode`
+- 系统更新: `/api/system/updates` `/api/system/updates/security` `/api/system/updates/history`
+- 证书管理: `/api/system/certificates` `/api/system/certificates/expiry`
+  `/api/system/certificates/detail`
+- 文件完整性: `/api/system/integrity` `/api/system/integrity/baseline`
+  `/api/system/integrity/watch-files`(GET/POST/DELETE)
+- 磁盘 IO/内核: `/api/system/disk-io` `/api/system/disk-io/rates`
+  `/api/system/sysctl` `/api/system/sysctl/param` `/api/system/sysctl/security`
+- 性能监控: `/api/system/perf/history` `/api/system/perf/summary`
+  `/api/system/perf/collect` `/api/system/perf/clear`
+- 报告下载: `/api/report/download`(带防篡改签名) `/api/report/verify`(验证签名)
 
 ##### Web 隔离环境
 
