@@ -1573,6 +1573,7 @@ def get_update_history(limit=50):
     返回 {history: [{date, action, packages, user}], total, source}:
     优先 yum history(RHEL 系), 其次 /var/log/apt/history.log(Debian 系)。
     """
+    limit = max(1, min(int(limit or 50), 500))
     history = []
     source = ""
     # yum history(RHEL 系)
