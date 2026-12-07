@@ -2394,7 +2394,11 @@ def get_sysctl_param(name):
     if shutil.which("sysctl"):
         rc, out = _run("sysctl -n %s 2>/dev/null" % name, timeout=5)
         if rc == 0 and out:
-            result["value"] = out[0].strip()
+            # 参数值长度截断(防超长参数值撑爆响应, 取前 512 字符)
+            value = out[0].strip()
+            if len(value) > 512:
+                value = value[:512] + "... (参数值超过 512 字符, 已截断)"
+            result["value"] = value
             result["exists"] = True
             return result
     # /proc/sys 兜底
@@ -2402,7 +2406,11 @@ def get_sysctl_param(name):
     if os.path.exists(proc_path):
         try:
             with open(proc_path, encoding="utf-8", errors="replace") as f:
-                result["value"] = f.read().strip()
+                value = f.read().strip()
+            # 参数值长度截断(防超长参数值撑爆响应, 取前 512 字符)
+            if len(value) > 512:
+                value = value[:512] + "... (参数值超过 512 字符, 已截断)"
+            result["value"] = value
             result["exists"] = True
         except (IOError, OSError):
             pass
