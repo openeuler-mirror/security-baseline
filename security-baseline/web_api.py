@@ -2440,11 +2440,19 @@ def api_system_sysctl_params(request):
     try:
         import sysadmin
         filter_prefix = request.query_get("prefix") if hasattr(request, "query_get") else None
+        # filter_prefix 格式校验(仅允许字母数字/点/下划线, 防命令注入)
+        if filter_prefix:
+            import re
+            if not re.match(r'^[a-zA-Z0-9._]+$', filter_prefix):
+                return _error("非法 prefix 值: %s(仅允许字母数字/点/下划线)" % filter_prefix, 400)
+            if len(filter_prefix) > 128:
+                return _error("prefix 过长(最大 128 字符)", 400)
         limit = 100
         if hasattr(request, "query_get"):
             raw = request.query_get("limit")
             if raw and str(raw).isdigit():
-                limit = min(int(raw), 500)
+                # limit 范围防护(1~500, 0 或负数回退默认 100)
+                limit = max(1, min(int(raw), 500))
         result = sysadmin.get_sysctl_params(filter_prefix=filter_prefix, limit=limit)
         if "error" in result:
             return _error(result["error"], 500)
@@ -2463,6 +2471,13 @@ def api_system_sysctl_param(request):
     name = request.query_get("name") if hasattr(request, "query_get") else None
     if not name:
         return _error("缺少必填参数 name(内核参数名)", 400)
+    # name 格式校验(仅允许字母数字/点/下划线/横线, 防路径遍历或命令注入)
+    import re
+    if not re.match(r'^[a-zA-Z0-9._-]+$', name):
+        return _error("非法 name 值: %s(仅允许字母数字/点/下划线/横线)" % name, 400)
+    # name 长度防护(防过长参数名导致缓冲区溢出)
+    if len(name) > 256:
+        return _error("name 过长(最大 256 字符)", 400)
     try:
         import sysadmin
         result = sysadmin.get_sysctl_param(name)
