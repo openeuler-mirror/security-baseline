@@ -1,0 +1,58 @@
+{
+  "extends": "jsonlint:recommended",
+  "rules": {
+    "indent": [
+      "error",
+      2
+    ],
+    "quotes": [
+      "error",
+      "double"
+    ],
+    "comma-dangle": [
+      "error",
+      "never"
+    ],
+    "no-trailing-spaces": "error",
+    "eol-last": "error",
+    "no-multiple-empty-lines": [
+      "error",
+      {
+        "max": 2,
+        "maxBOF": 0,
+        "maxEOF": 0
+      }
+    ],
+    "no-duplicate-keys": "error",
+    "no-undefined-keys": "error",
+    "no-extra-keys": "error",
+    "no-missing-keys": "error",
+    "no-invalid-keys": "error",
+    "no-invalid-values": "error",
+    "no-invalid-types": "error",
+    "no-invalid-structures": "error",
+    "no-invalid-schemas": "error",
+    "no-invalid-references": "error",
+    "no-invalid-formats": "error",
+    "no-invalid-patterns": "error",
+    "no-invalid-regexes": "error",
+    "no-invalid-uris": "error",
+    "no-invalid-urls": "error",
+    "no-invalid-emails": "error",
+    "no-invalid-hostnames": "error",
+    "no-invalid-ipv4": "error",
+    "no-invalid-ipv6": "error",
+    "no-invalid-dates": "error",
+    "no-invalid-times": "error",
+    "no-invalid-datetimes": "error",
+    "no-invalid-durations": "error",
+    "no-invalid-uuids": "error",
+    "no-invalid-pointers": "error",
+    "no-invalid-relative-pointers": "error",
+    "no-invalid-fragments": "error",
+    "no-invalid-encodings": "error",
+    "no-invalid-medias": "error",
+    "no-invalid-schemas": "error",
+    "no-invalid-references": "error"
+  }
+}
