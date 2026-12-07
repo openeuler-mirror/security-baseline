@@ -443,6 +443,31 @@ tr:hover { background: #f8f9fa; }
         <div class="hint" style="color:#7f8c8d;font-size:12px;margin-top:6px">仅允许只读系统管理命令(ls/cat/df/free/ps/ss/ip/journalctl 等), 危险命令(rm/mkfs/dd/shutdown)被禁止</div>
       </div>
       <div class="sysadmin-section">
+        <h3>💾 磁盘 IO <button class="btn btn-sm btn-warning" onclick="loadDiskIO()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <label style="font-size:13px;color:#7f8c8d">实时速率(自动刷新):</label>
+          <label style="font-size:13px"><input type="checkbox" id="diskIOAutoRefresh" onchange="toggleDiskIORefresh()"> 开启</label>
+          <span id="diskIOInterval" style="color:#7f8c8d;font-size:12px"></span>
+        </div>
+        <div id="diskIOTable"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
+        <h3>⚙️ 内核参数 <button class="btn btn-sm btn-warning" onclick="loadSysctl()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <select id="sysctlPrefix" onchange="loadSysctl()" style="padding:6px">
+            <option value="">全部参数</option>
+            <option value="net.ipv4">net.ipv4(网络)</option>
+            <option value="net.ipv6">net.ipv6</option>
+            <option value="kernel">kernel(内核)</option>
+            <option value="vm">vm(内存)</option>
+            <option value="fs">fs(文件系统)</option>
+          </select>
+          <input type="search" id="sysctlSearch" placeholder="搜索参数名..." oninput="onSysctlSearchChange()" style="flex:1;max-width:220px">
+          <button class="btn btn-warning" onclick="loadSysctlSecurity()">🛡️ 安全合规检查</button>
+        </div>
+        <div id="sysctlTable"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
         <h3>📋 文件完整性 <button class="btn btn-sm btn-warning" onclick="loadIntegrity()" style="margin-left:10px">🔄</button></h3>
         <div class="actions" style="margin-bottom:10px">
           <button class="btn btn-primary" onclick="buildIntegrityBaseline()">📸 建立基线</button>
@@ -1675,6 +1700,130 @@ function viewPackageDetail(name) {
 // 计划任务管理(crontab 列表/添加/删除/下次执行时间预览)
 let cronJobsData = null;
 
+// 磁盘 IO 监控(实时速率自动刷新/累计统计)
+let diskIORefreshTimer = null;
+
+function loadDiskIO() {
+  Promise.all([
+    api('/api/system/disk-io/rates?interval=500'),
+    api('/api/system/disk-io'),
+  ]).then(([rates, stats]) => {
+    if (rates.error) { document.getElementById('diskIOTable').innerHTML = '<div class="error">' + rates.error + '</div>'; return; }
+    renderDiskIO(rates, stats);
+    // 显示采样间隔
+    const intervalEl = document.getElementById('diskIOInterval');
+    if (intervalEl) intervalEl.textContent = '采样间隔: ' + (rates.interval_ms || 500) + 'ms';
+  }).catch(() => {
+    document.getElementById('diskIOTable').innerHTML = '<div class="error">加载磁盘 IO 失败</div>';
+  });
+}
+
+function renderDiskIO(rates, stats) {
+  const disks = rates.disks || [];
+  // 总速率卡片
+  let html = '<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px">' +
+    '<div class="sys-card" style="min-width:140px;flex:0 1 auto"><div class="sys-card-label">读速率</div><div class="sys-card-value" style="color:#27ae60">' + (rates.total_read_mb_s || 0) + ' MB/s</div><div class="sys-card-sub">' + (rates.total_read_iops || 0) + ' IO/s</div></div>' +
+    '<div class="sys-card" style="min-width:140px;flex:0 1 auto"><div class="sys-card-label">写速率</div><div class="sys-card-value" style="color:#e67e22">' + (rates.total_write_mb_s || 0) + ' MB/s</div><div class="sys-card-sub">' + (rates.total_write_iops || 0) + ' IO/s</div></div>' +
+    '<div class="sys-card" style="min-width:140px;flex:0 1 auto"><div class="sys-card-label">累计读</div><div class="sys-card-value" style="font-size:16px">' + (stats.total_read_mb || 0) + ' MB</div><div class="sys-card-sub">' + (stats.total_reads || 0) + ' 次</div></div>' +
+    '<div class="sys-card" style="min-width:140px;flex:0 1 auto"><div class="sys-card-label">累计写</div><div class="sys-card-value" style="font-size:16px">' + (stats.total_write_mb || 0) + ' MB</div><div class="sys-card-sub">' + (stats.total_writes || 0) + ' 次</div></div>' +
+    '</div>';
+  // 各磁盘速率表
+  html += '<table><thead><tr><th>磁盘</th><th>读速率(MB/s)</th><th>写速率(MB/s)</th><th>读 IO/s</th><th>写 IO/s</th><th>累计读(MB)</th><th>累计写(MB)</th></tr></thead><tbody>';
+  if (disks.length === 0) html += '<tr><td colspan="7" style="text-align:center;color:#95a5a6;padding:2em">(无磁盘 IO 数据)</td></tr>';
+  const statsMap = {};
+  (stats.disks || []).forEach(d => { statsMap[d.name] = d; });
+  disks.forEach(d => {
+    const readColor = d.read_mb_s > 50 ? '#c0392b' : d.read_mb_s > 10 ? '#e67e22' : '#27ae60';
+    const writeColor = d.write_mb_s > 50 ? '#c0392b' : d.write_mb_s > 10 ? '#e67e22' : '#2c3e50';
+    const stat = statsMap[d.name] || {};
+    html += '<tr><td><code>' + d.name + '</code></td>' +
+      '<td style="color:' + readColor + ';font-weight:' + (d.read_mb_s > 50 ? '700' : '400') + '">' + d.read_mb_s + '</td>' +
+      '<td style="color:' + writeColor + '">' + d.write_mb_s + '</td>' +
+      '<td>' + d.read_iops + '</td><td>' + d.write_iops + '</td>' +
+      '<td style="font-size:12px">' + (stat.read_mb || 0) + '</td><td style="font-size:12px">' + (stat.write_mb || 0) + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  document.getElementById('diskIOTable').innerHTML = html;
+}
+
+// 磁盘 IO 自动刷新开关(每 2 秒刷新实时速率)
+function toggleDiskIORefresh() {
+  const enabled = document.getElementById('diskIOAutoRefresh').checked;
+  if (diskIORefreshTimer) {
+    clearInterval(diskIORefreshTimer);
+    diskIORefreshTimer = null;
+  }
+  if (enabled) {
+    loadDiskIO();
+    diskIORefreshTimer = setInterval(loadDiskIO, 2000);
+    showToast('磁盘 IO 实时速率自动刷新已开启(每 2 秒)', 'success');
+  } else {
+    showToast('磁盘 IO 自动刷新已关闭', 'info');
+  }
+}
+
+// 内核参数查看(全部/前缀过滤/搜索)
+let sysctlData = [];
+
+function loadSysctl() {
+  const prefix = document.getElementById('sysctlPrefix').value;
+  let url = '/api/system/sysctl?limit=200';
+  if (prefix) url += '&prefix=' + encodeURIComponent(prefix);
+  api(url).then(d => {
+    if (d.error) { document.getElementById('sysctlTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    sysctlData = d.params || [];
+    renderSysctl(sysctlData, d.source);
+  });
+}
+
+let _sysctlSearchTimer = null;
+function onSysctlSearchChange() {
+  clearTimeout(_sysctlSearchTimer);
+  _sysctlSearchTimer = setTimeout(() => {
+    const q = document.getElementById('sysctlSearch').value.toLowerCase();
+    const filtered = sysctlData.filter(p => p.name.toLowerCase().includes(q));
+    renderSysctl(filtered);
+  }, 300);
+}
+
+function renderSysctl(params, source) {
+  let html = '<p style="font-size:13px;color:#7f8c8d;margin-bottom:10px">共 ' + params.length + ' 个参数' + (source ? '(来源: ' + source + ')' : '') + '</p>';
+  html += '<table><thead><tr><th>参数名</th><th>当前值</th></tr></thead><tbody>';
+  if (params.length === 0) html += '<tr><td colspan="2" style="text-align:center;color:#95a5a6;padding:2em">(无匹配参数)</td></tr>';
+  params.slice(0, 100).forEach(p => {
+    html += '<tr><td style="font-size:12px;word-break:break-all;max-width:280px"><code>' + p.name + '</code></td>' +
+      '<td style="font-size:12px;word-break:break-all;max-width:280px">' + (p.value || '-').substring(0, 80) + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  if (params.length > 100) html += '<div class="hint" style="color:#7f8c8d;font-size:12px;padding:8px">仅显示前 100 个, 共 ' + params.length + ' 个(用搜索过滤)</div>';
+  document.getElementById('sysctlTable').innerHTML = html;
+}
+
+// 安全内核参数合规检查(等保2.0/安全基线对照)
+function loadSysctlSecurity() {
+  api('/api/system/sysctl/security').then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const params = d.params || [];
+    const compliant = d.compliant_count || 0;
+    const nonCompliant = d.non_compliant_count || 0;
+    let html = '<h3>安全内核参数合规检查(等保2.0/安全基线)</h3>' +
+      '<p>共 ' + (d.total || 0) + ' 个安全参数: <span style="color:#27ae60;font-weight:600">' + compliant + ' 个合规</span>' +
+      (nonCompliant > 0 ? ', <span style="color:#c0392b;font-weight:600">' + nonCompliant + ' 个不合规</span>' : '') + '</p>';
+    html += '<table><thead><tr><th>参数名</th><th>当前值</th><th>预期值</th><th>合规</th><th>说明</th></tr></thead><tbody>';
+    params.forEach(p => {
+      const compliantBadge = p.compliant ? '<span class="badge ok">合规</span>' : '<span class="badge fail">不合规</span>';
+      const rowClass = p.compliant ? '' : 'row-fail';
+      html += '<tr class="' + rowClass + '"><td style="font-size:12px;word-break:break-all;max-width:240px"><code>' + p.name + '</code></td>' +
+        '<td style="font-size:12px">' + (p.value || '-') + '</td>' +
+        '<td style="font-size:12px">' + (p.expected || '-') + '</td>' +
+        '<td>' + compliantBadge + '</td>' +
+        '<td style="font-size:12px;word-break:break-all;max-width:240px">' + (p.description || '-') + '</td></tr>';
+    });
+    html += '</tbody></table>';
+    showModal('安全内核参数合规检查', html);
+  });
+}
+
 // 文件完整性监控(变更检测/基线建立/监控文件管理)
 function loadIntegrity() {
   Promise.all([
@@ -2648,6 +2797,8 @@ document.querySelectorAll('.tab').forEach(tab => {
       loadSysUpdates();
       loadCertificates();
       loadIntegrity();
+      loadDiskIO();
+      loadSysctl();
     }
     if (tab.dataset.tab === 'users') loadUsers();
   });
