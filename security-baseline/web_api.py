@@ -2183,7 +2183,8 @@ def api_system_certificates(request):
         if hasattr(request, "query_get"):
             raw = request.query_get("warn_days")
             if raw and str(raw).isdigit():
-                warn_days = int(raw)
+                # warn_days 范围防护(1~3650, 0 或负数回退默认 30)
+                warn_days = max(1, min(int(raw), 3650))
         result = sysadmin.list_certificates(warn_days=warn_days)
         return _json(result)
     except Exception as e:
@@ -2206,7 +2207,8 @@ def api_system_certificates_expiry(request):
         if hasattr(request, "query_get"):
             raw = request.query_get("warn_days")
             if raw and str(raw).isdigit():
-                warn_days = int(raw)
+                # warn_days 范围防护(1~3650, 0 或负数回退默认 30)
+                warn_days = max(1, min(int(raw), 3650))
         result = sysadmin.check_certificates_expiry(warn_days=warn_days)
         return _json(result)
     except Exception as e:
