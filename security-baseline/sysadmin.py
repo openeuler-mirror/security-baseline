@@ -1054,6 +1054,14 @@ def add_cron_job(schedule, command, user=None, comment=""):
         return False, "命令不允许包含换行符(防 crontab 注入)"
     if "`" in command or "$(" in command:
         return False, "命令不允许包含命令替换(反引号/$()), 防注入"
+    # 危险命令黑名单检查(防误操作: rm/mkfs/dd/shutdown 等)
+    dangerous_cmds = ['rm ', 'rm -', 'mkfs', 'dd ', 'dd if=', 'shutdown', 'poweroff',
+                      'halt', 'reboot', 'init 0', 'init 6', '> /dev/sda', '> /dev/hda',
+                      'chmod -R 777 /', 'chown -R', 'passwd ', 'userdel ', 'usermod ']
+    cmd_lower = command.lower()
+    for dangerous in dangerous_cmds:
+        if dangerous in cmd_lower:
+            return False, "危险命令禁止添加为定时任务: %s(包含 '%s')" % (command[:50], dangerous.strip())
     # 记录审计日志(高危操作)
     try:
         import audit_log
