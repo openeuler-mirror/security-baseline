@@ -2612,3 +2612,402 @@ def clear_perf_history():
         return True, "性能监控历史已清空"
     except (IOError, OSError) as e:
         return False, "清空性能历史失败: %s" % e
+
+
+# ---------------- 告警通知管理 ----------------
+
+# 告警配置存储(通知渠道/告警规则/告警历史)
+_ALERT_CONFIG_FILE = "/etc/security-baseline/alert_config.json"
+_ALERT_HISTORY_FILE = "/var/log/security-baseline/alert_history.jsonl"
+_ALERT_HISTORY_MAX = 500
+
+# 默认告警配置(通知渠道与告警规则)
+DEFAULT_ALERT_CONFIG = {
+    "channels": {
+        "wecom": {
+            "enabled": False,
+            "webhook_keys": [],  # 企业微信机器人 webhook key 列表
+            "description": "企业微信机器人通知",
+        },
+        "webhook": {
+            "enabled": False,
+            "url": "",  # 自定义 webhook URL(POST JSON)
+            "description": "自定义 webhook 通知",
+        },
+        "script": {
+            "enabled": False,
+            "path": "",  # 自定义通知脚本路径(接收 JSON 参数)
+            "description": "自定义脚本通知",
+        },
+    },
+    "rules": {
+        "fix_failed": {"enabled": True, "level": "high", "description": "加固失败时告警"},
+        "check_failed_high": {"enabled": True, "level": "medium", "description": "高危项检测未通过时告警"},
+        "integrity_change": {"enabled": True, "level": "critical", "description": "文件完整性变更时告警(critical)"},
+        "cert_expiring": {"enabled": True, "level": "high", "description": "证书即将到期时告警(30 天内)"},
+        "security_update": {"enabled": True, "level": "medium", "description": "有安全更新时告警"},
+        "disk_full": {"enabled": True, "level": "high", "description": "磁盘使用率超 90% 时告警"},
+        "service_failed": {"enabled": True, "level": "high", "description": "关键服务失败时告警"},
+    },
+}
+
+
+def _load_alert_config():
+    """加载告警配置(通知渠道与告警规则)。返回配置 dict(缺省用默认值)。"""
+    if not os.path.exists(_ALERT_CONFIG_FILE):
+        return json.loads(json.dumps(DEFAULT_ALERT_CONFIG))  # 深拷贝默认值
+    try:
+        with open(_ALERT_CONFIG_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        # 深合并默认值(新增字段用默认)
+        config = json.loads(json.dumps(DEFAULT_ALERT_CONFIG))
+        for section in ("channels", "rules"):
+            if section in data:
+                for key, val in data[section].items():
+                    if key in config[section]:
+                        if isinstance(val, dict):
+                            config[section][key].update(val)
+                        else:
+                            config[section][key] = val
+                    else:
+                        config[section][key] = val
+        return config
+    except (json.JSONDecodeError, IOError, OSError):
+        return json.loads(json.dumps(DEFAULT_ALERT_CONFIG))
+
+
+def _save_alert_config(config):
+    """保存告警配置(原子写, 权限 600)。返回 (success, message)。"""
+    try:
+        os.makedirs(os.path.dirname(_ALERT_CONFIG_FILE), exist_ok=True)
+        tmp = _ALERT_CONFIG_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(config, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, _ALERT_CONFIG_FILE)
+        os.chmod(_ALERT_CONFIG_FILE, 0o600)
+        return True, "告警配置已保存"
+    except (IOError, OSError) as e:
+        return False, "保存告警配置失败: %s" % e
+
+
+def get_alert_config():
+    """获取当前告警配置(通知渠道与告警规则, 供前端展示)。
+
+    返回 {channels: {wecom: {enabled, webhook_keys}, webhook: {enabled, url},
+          script: {enabled, path}}, rules: {rule_name: {enabled, level, description}}}。
+    """
+    return _load_alert_config()
+
+
+def update_alert_channel(channel, settings):
+    """更新通知渠道配置(wecom/webhook/script, 高危操作记录审计日志)。
+
+    参数:
+      channel   渠道名: wecom / webhook / script
+      settings  配置字段 dict(如 {"enabled": True, "webhook_keys": ["key1"]})
+    返回 (success, message)。
+    """
+    if channel not in ("wecom", "webhook", "script"):
+        return False, "非法通知渠道: %s(支持 wecom/webhook/script)" % channel
+    config = _load_alert_config()
+    if channel not in config["channels"]:
+        config["channels"][channel] = dict(DEFAULT_ALERT_CONFIG["channels"].get(channel, {}))
+    # 更新字段(仅允许已知字段, 防注入)
+    allowed_fields = {
+        "wecom": ("enabled", "webhook_keys"),
+        "webhook": ("enabled", "url"),
+        "script": ("enabled", "path"),
+    }
+    for key, val in settings.items():
+        if key in allowed_fields.get(channel, ()):
+            config["channels"][channel][key] = val
+    ok, msg = _save_alert_config(config)
+    if ok:
+        # 记录审计日志(高危操作)
+        try:
+            import audit_log
+            audit_log.record("update_alert_channel", 0, "success",
+                             detail="渠道: %s, 启用: %s" % (channel, settings.get("enabled", "?")))
+        except Exception:
+            pass
+        return True, "通知渠道 '%s' 配置已更新" % channel
+    return False, msg
+
+
+def update_alert_rule(rule_name, settings):
+    """更新告警规则配置(启用/级别, 高危操作记录审计日志)。
+
+    参数:
+      rule_name  规则名(如 fix_failed / integrity_change / cert_expiring)
+      settings   配置字段 dict(如 {"enabled": True, "level": "high"})
+    返回 (success, message)。
+    """
+    config = _load_alert_config()
+    if rule_name not in config["rules"]:
+        return False, "告警规则不存在: %s(支持 %s)" % (rule_name, "/".join(config["rules"].keys()))
+    # 更新字段(仅允许 enabled/level, 防注入)
+    if "enabled" in settings:
+        config["rules"][rule_name]["enabled"] = bool(settings["enabled"])
+    if "level" in settings and settings["level"] in ("critical", "high", "medium", "low"):
+        config["rules"][rule_name]["level"] = settings["level"]
+    ok, msg = _save_alert_config(config)
+    if ok:
+        try:
+            import audit_log
+            audit_log.record("update_alert_rule", 0, "success",
+                             detail="规则: %s, 启用: %s" % (rule_name, settings.get("enabled", "?")))
+        except Exception:
+            pass
+        return True, "告警规则 '%s' 配置已更新" % rule_name
+    return False, msg
+
+
+def _record_alert_history(level, title, message, source="", sent=False, channels=None):
+    """记录告警历史(JSON Lines 追加, 供告警历史查询)。
+
+    返回 (success, message)。level: critical/high/medium/low。
+    """
+    record = {
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "ts_epoch": int(time.time()),
+        "level": level,
+        "title": title,
+        "message": message,
+        "source": source,
+        "sent": sent,
+        "channels": channels or [],
+    }
+    try:
+        os.makedirs(os.path.dirname(_ALERT_HISTORY_FILE), exist_ok=True)
+        with open(_ALERT_HISTORY_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        # 轮转(保留最近 N 条)
+        _rotate_alert_history()
+        return True, "告警历史已记录"
+    except (IOError, OSError) as e:
+        return False, "记录告警历史失败: %s" % e
+
+
+def _rotate_alert_history():
+    """轮转告警历史文件(保留最近 _ALERT_HISTORY_MAX 条, 防无限增长)。"""
+    if not os.path.exists(_ALERT_HISTORY_FILE):
+        return
+    try:
+        with open(_ALERT_HISTORY_FILE, encoding="utf-8") as f:
+            lines = f.readlines()
+        if len(lines) <= _ALERT_HISTORY_MAX:
+            return
+        keep = lines[-_ALERT_HISTORY_MAX:]
+        tmp = _ALERT_HISTORY_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.writelines(keep)
+        os.replace(tmp, _ALERT_HISTORY_FILE)
+    except (IOError, OSError):
+        pass
+
+
+def get_alert_history(limit=100, level=None):
+    """获取告警历史(最近 N 条, 按时间倒序最新在前)。
+
+    参数:
+      limit  返回条数(默认 100, 上限 500 防响应过大)
+      level  按级别过滤(critical/high/medium/low, 可选)
+    返回 {history: [{ts, level, title, message, source, sent, channels}],
+          total, level_count: {critical, high, medium, low}}。
+    """
+    limit = min(int(limit or 100), 500)
+    history = []
+    level_count = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+    if not os.path.exists(_ALERT_HISTORY_FILE):
+        return {"history": [], "total": 0, "level_count": level_count,
+                "message": "无告警历史数据"}
+    try:
+        with open(_ALERT_HISTORY_FILE, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                    lv = record.get("level", "low")
+                    if lv in level_count:
+                        level_count[lv] += 1
+                    if level and lv != level:
+                        continue
+                    history.append(record)
+                except (json.JSONDecodeError, ValueError):
+                    continue
+    except (IOError, OSError):
+        return {"history": [], "total": 0, "level_count": level_count,
+                "error": "读取告警历史失败"}
+    # 按时间倒序(最新在前) + 限制条数
+    history.sort(key=lambda r: r.get("ts_epoch", 0), reverse=True)
+    history = history[:limit]
+    return {
+        "history": history,
+        "total": len(history),
+        "level_count": level_count,
+    }
+
+
+def send_test_alert(channel=None, title="测试告警", message="这是一条测试告警消息"):
+    """发送测试告警(验证通知渠道配置是否正常, 高危操作记录审计日志)。
+
+    参数:
+      channel  指定渠道(缺省所有启用的渠道都发): wecom / webhook / script
+      title    告警标题
+      message  告警内容
+    返回 {success, results: [{channel, success, message}], sent_count}:
+    供前端测试通知渠道配置(配置后发送测试消息验证可达性)。
+    """
+    config = _load_alert_config()
+    channels_config = config.get("channels", {})
+    results = []
+    sent_count = 0
+    # 确定目标渠道
+    if channel:
+        if channel not in channels_config:
+            return {"success": False, "error": "渠道不存在: %s" % channel,
+                    "results": [], "sent_count": 0}
+        target_channels = [channel]
+    else:
+        target_channels = [c for c, cfg in channels_config.items() if cfg.get("enabled")]
+        if not target_channels:
+            return {"success": False, "error": "无启用的通知渠道, 先配置通知渠道",
+                    "results": [], "sent_count": 0}
+    # 逐渠道发送测试消息
+    for ch in target_channels:
+        cfg = channels_config.get(ch, {})
+        if not cfg.get("enabled") and channel is None:
+            continue
+        success, msg = _send_alert_to_channel(ch, cfg, title, message)
+        results.append({"channel": ch, "success": success, "message": msg})
+        if success:
+            sent_count += 1
+    # 记录审计日志(高危操作)
+    try:
+        import audit_log
+        audit_log.record("send_test_alert", 0,
+                         "success" if sent_count > 0 else "failed",
+                         detail="渠道: %s, 成功 %d/%d" % (
+                             channel or "全部启用", sent_count, len(results)))
+    except Exception:
+        pass
+    # 记录告警历史
+    _record_alert_history("low", title, message, source="test",
+                          sent=sent_count > 0,
+                          channels=[r["channel"] for r in results if r["success"]])
+    return {
+        "success": sent_count > 0,
+        "results": results,
+        "sent_count": sent_count,
+        "total_channels": len(results),
+    }
+
+
+def _send_alert_to_channel(channel, cfg, title, message):
+    """发送告警到指定渠道(内部实现, 按渠道类型分发)。
+
+    返回 (success, message)。
+    """
+    payload = {
+        "title": title,
+        "message": message,
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "hostname": _get_hostname_safe(),
+    }
+    if channel == "wecom":
+        return _send_wecom_alert(cfg.get("webhook_keys", []), payload)
+    if channel == "webhook":
+        return _send_webhook_alert(cfg.get("url", ""), payload)
+    if channel == "script":
+        return _send_script_alert(cfg.get("path", ""), payload)
+    return False, "不支持的渠道类型: %s" % channel
+
+
+def _get_hostname_safe():
+    """安全获取主机名(容错)。"""
+    try:
+        import socket
+        return socket.gethostname()
+    except Exception:
+        return "unknown"
+
+
+def _send_wecom_alert(webhook_keys, payload):
+    """发送企业微信机器人告警(POST JSON 到 webhook key)。
+
+    返回 (success, message)。webhook_keys 为企业微信机器人 key 列表。
+    """
+    if not webhook_keys:
+        return False, "企业微信未配置 webhook_keys"
+    import urllib.request
+    import urllib.error
+    # 企业微信 markdown 消息格式
+    content = "**%s**\n> 主机: %s\n> 时间: %s\n> %s" % (
+        payload["title"], payload["hostname"], payload["ts"], payload["message"])
+    body = json.dumps({
+        "msgtype": "markdown",
+        "markdown": {"content": content},
+    }, ensure_ascii=False).encode("utf-8")
+    success_count = 0
+    errors = []
+    for key in webhook_keys:
+        url = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=%s" % key
+        try:
+            req = urllib.request.Request(url, data=body,
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                resp_data = json.loads(resp.read())
+                if resp_data.get("errcode") == 0:
+                    success_count += 1
+                else:
+                    errors.append("errcode=%s" % resp_data.get("errcode"))
+        except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError, OSError) as e:
+            errors.append(str(e)[:50])
+    if success_count > 0:
+        return True, "企业微信发送成功(%d/%d)" % (success_count, len(webhook_keys))
+    return False, "企业微信发送失败: %s" % "; ".join(errors[:2])
+
+
+def _send_webhook_alert(url, payload):
+    """发送自定义 webhook 告警(POST JSON 到自定义 URL)。
+
+    返回 (success, message)。
+    """
+    if not url:
+        return False, "webhook 未配置 url"
+    import urllib.request
+    import urllib.error
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    try:
+        req = urllib.request.Request(url, data=body,
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status in (200, 201, 204):
+                return True, "webhook 发送成功(HTTP %d)" % resp.status
+            return False, "webhook 返回非成功状态码: HTTP %d" % resp.status
+    except (urllib.error.URLError, urllib.error.HTTPError, OSError) as e:
+        return False, "webhook 发送失败: %s" % str(e)[:80]
+
+
+def _send_script_alert(script_path, payload):
+    """发送自定义脚本告警(调用外部脚本, 传 JSON 参数)。
+
+    返回 (success, message)。
+    """
+    if not script_path:
+        return False, "script 未配置 path"
+    if not os.path.isfile(script_path) or not os.access(script_path, os.X_OK):
+        return False, "通知脚本不存在或不可执行: %s" % script_path
+    try:
+        proc = subprocess.run(
+            [script_path, json.dumps(payload, ensure_ascii=False)],
+            capture_output=True, text=True, timeout=10)
+        if proc.returncode == 0:
+            return True, "脚本调用成功"
+        return False, "脚本返回非零(%d): %s" % (proc.returncode, (proc.stderr or "")[:80])
+    except subprocess.TimeoutExpired:
+        return False, "脚本执行超时(10s)"
+    except (OSError, ValueError) as e:
+        return False, "脚本调用失败: %s" % e
