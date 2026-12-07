@@ -1,0 +1,218 @@
+# LGTM 代码质量配置(自动化代码质量检查)
+# 文档: https://lgtm.com/help/lgtm/lgtm.yml
+
+# 提取配置(代码提取)
+extraction:
+  # Python 代码提取
+  python:
+    # Python 版本(3.6+)
+    python_version: 3
+    # 索引配置
+    index:
+      # 排除目录/文件
+      exclude:
+        - __pycache__
+        - tests
+        - doc
+        - examples
+        - .github
+        - .gitlab
+        - .git
+        - .pytest_cache
+        - .coverage
+        - .cache
+        - htmlcov
+        - .tox
+        - .nox
+        - coverage.xml
+        - .hypothesis
+        - venv
+        - env
+        - ENV
+        - .venv
+        - .idea
+        - .vscode
+        - .project
+        - .pydevproject
+        - .settings
+        - .DS_Store
+        - Thumbs.db
+        - ehthumbs.db
+        - .Spotlight-V100
+        - .Trashes
+        - ._* 
+        - *.pyc
+        - *.pyo
+        - *.pyd
+        - *.so
+        - *.egg
+        - *.egg-info
+        - .installed.cfg
+        - build
+        - develop-eggs
+        - dist
+        - downloads
+        - eggs
+        - .eggs
+        - lib
+        - lib64
+        - parts
+        - sdist
+        - var
+        - wheels
+        - *.rpm
+        - *.tar.gz
+        - *.zip
+
+# 查询配置(代码质量查询)
+queries:
+  # 包含的查询(安全/可靠性/可维护性)
+  include:
+    # 安全查询(安全漏洞/注入攻击/跨站脚本等)
+    - "security"
+    # 可靠性查询(空指针/数组越界/除零等)
+    - "reliability"
+    # 可维护性查询(代码重复/复杂度过高/未使用变量等)
+    - "maintainability"
+    # 可读性查询(命名规范/注释规范/代码风格等)
+    - "readability"
+    # 性能查询(性能问题/资源泄漏/低效算法等)
+    - "performance"
+    # 正确性查询(逻辑错误/类型错误/边界条件等)
+    - "correctness"
+
+  # 排除的查询(不适用于本项目的查询)
+  exclude:
+    # 文档字符串查询(项目有自己的文档规范)
+    - "py/missing-docstring"
+    # 行长度查询(项目使用 120 字符)
+    - "py/line-too-long"
+    # 函数参数数量查询(项目有大量参数)
+    - "py/too-many-arguments"
+    # 函数局部变量数量查询(项目有大量局部变量)
+    - "py/too-many-locals"
+    # 函数分支数量查询(项目有大量分支)
+    - "py/too-many-branches"
+    # 函数返回数量查询(项目有大量返回)
+    - "py/too-many-return-statements"
+    # 类属性数量查询(项目有大量类属性)
+    - "py/too-many-instance-attributes"
+    # 类公共方法数量查询(项目有大量公共方法)
+    - "py/too-many-public-methods"
+    # 模块行数查询(项目有大模块)
+    - "py/too-many-lines"
+    # 导入位置查询(项目有条件导入)
+    - "py/import-outside-toplevel"
+    # 裸 except 查询(项目有通用异常处理)
+    - "py/bare-except"
+    # 宽泛 except 查询(项目有通用异常处理)
+    - "py/broad-except"
+    # 未使用变量查询(项目有占位符变量)
+    - "py/unused-variable"
+    # 未使用参数查询(项目有回调函数)
+    - "py/unused-argument"
+    # 全局变量查询(项目有模块级配置)
+    - "py/global-statement"
+    # 重新赋值查询(项目有配置覆盖)
+    - "py/redefined-outer-name"
+    # 循环导入查询(项目有模块间导入)
+    - "py/cyclic-import"
+    # 相对导入查询(项目有包内导入)
+    - "py/relative-beyond-top-level"
+    # 导入错误查询(项目有条件导入)
+    - "py/import-error"
+    # 未定义变量查询(项目有动态导入)
+    - "py/undefined-variable"
+    # 属性不存在查询(项目有动态属性)
+    - "py/no-member"
+    # 参数数量不匹配查询(项目有可变参数)
+    - "py/no-value-for-parameter"
+    # 类型不匹配查询(项目有动态类型)
+    - "py/assignment-from-no-return"
+    # 异常类型查询(项目有通用异常)
+    - "py/raising-bad-type"
+    # 不推荐的函数查询(项目有兼容性考虑)
+    - "py/deprecated-method"
+    # 不推荐的模块查询(项目有兼容性考虑)
+    - "py/deprecated-module"
+    # 不推荐的类查询(项目有兼容性考虑)
+    - "py/deprecated-class"
+    # 不推荐的函数参数查询(项目有兼容性考虑)
+    - "py/deprecated-argument"
+    # 不推荐的函数返回值查询(项目有兼容性考虑)
+    - "py/deprecated-return"
+    # 不推荐的函数调用查询(项目有兼容性考虑)
+    - "py/deprecated-call"
+    # 不推荐的函数定义查询(项目有兼容性考虑)
+    - "py/deprecated-def"
+    # 不推荐的函数装饰器查询(项目有兼容性考虑)
+    - "py/deprecated-decorator"
+    # 不推荐的函数装饰器参数查询(项目有兼容性考虑)
+    - "py/deprecated-decorator-argument"
+    # 不推荐的函数装饰器返回值查询(项目有兼容性考虑)
+    - "py/deprecated-decorator-return"
+    # 不推荐的函数装饰器调用查询(项目有兼容性考虑)
+    - "py/deprecated-decorator-call"
+    # 不推荐的函数装饰器定义查询(项目有兼容性考虑)
+    - "py/deprecated-decorator-def"
+
+# 路径分类(代码路径分类)
+path_classifiers:
+  # 源代码(主要代码)
+  src:
+    - security-baseline
+  # 测试代码(测试用例)
+  test:
+    - tests
+  # 文档代码(文档/示例)
+  docs:
+    - doc
+    - examples
+    - README.md
+    - CHANGELOG.md
+    - CONTRIBUTING.md
+    - SECURITY.md
+    - CODE_OF_CONDUCT.md
+    - MAINTAINERS.md
+    - ROADMAP.md
+    - CONTRIBUTORS.md
+    - SUPPORT.md
+    - ACKNOWLEDGMENTS.md
+  # 配置代码(配置文件)
+  config:
+    - "*.json"
+    - "*.yml"
+    - "*.yaml"
+    - "*.cfg"
+    - "*.conf"
+    - "*.ini"
+    - "*.spec"
+    - "*.service"
+    - Makefile
+    - Dockerfile
+    - docker-compose.yml
+    - .gitignore
+    - .gitattributes
+    - .editorconfig
+    - .pylintrc
+    - .gitlab-ci.yml
+    - .lgtm.yml
+    - .mailmap
+    - .gitmessage
+    - .git-blame-ignore-revs
+  # 构建代码(构建脚本)
+  build:
+    - Makefile
+    - Dockerfile
+    - docker-compose.yml
+    - security-baseline.spec
+  # 第三方代码(第三方库/依赖)
+  third_party:
+    - venv
+    - env
+    - ENV
+    - .venv
+    - lib
+    - lib64
+    - *.egg
+    - *.egg-info
