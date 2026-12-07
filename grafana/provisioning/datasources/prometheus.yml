@@ -1,0 +1,32 @@
+# Grafana 数据源配置(自动配置 Prometheus 数据源)
+# 文档: https://grafana.com/docs/grafana/latest/administration/provisioning/#data-sources
+
+apiVersion: 1
+
+# 数据源列表
+datasources:
+  # Prometheus 数据源(默认)
+  - name: Prometheus
+    # 数据源类型(Prometheus)
+    type: prometheus
+    # 访问模式(proxy 通过 Grafana 服务器代理)
+    access: proxy
+    # Prometheus 地址
+    url: http://prometheus:9090
+    # 是否默认数据源
+    isDefault: true
+    # 是否可编辑(UI 中可编辑)
+    editable: true
+    # JSON 数据(额外配置)
+    jsonData:
+      # 时间间隔(15 秒)
+      timeInterval: 15s
+      # 查询超时(60 秒)
+      queryTimeout: 60s
+      # HTTP 方法(POST)
+      httpMethod: POST
+    # 安全配置(可选)
+    # secureJsonData:
+    #   # 基础认证(可选)
+    #   basicAuthUser: admin
+    #   basicAuthPassword: your-password

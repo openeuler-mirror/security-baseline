@@ -1,0 +1,29 @@
+# Grafana 仪表盘配置(自动配置 security-baseline 监控仪表盘)
+# 文档: https://grafana.com/docs/grafana/latest/administration/provisioning/#dashboards
+
+apiVersion: 1
+
+# 仪表盘提供者列表
+providers:
+  # security-baseline 仪表盘提供者
+  - name: 'security-baseline'
+    # 组织 ID(1 为默认组织)
+    orgId: 1
+    # 仪表盘文件夹(空为根目录)
+    folder: ''
+    # 仪表盘类型(file 从文件加载)
+    type: file
+    # 是否禁用
+    disableDeletion: false
+    # 是否可编辑(UI 中可编辑)
+    editable: true
+    # 更新间隔(10 秒)
+    updateIntervalSeconds: 10
+    # 允许 UI 更新(是)
+    allowUiUpdates: true
+    # 选项
+    options:
+      # 仪表盘文件路径
+      path: /etc/grafana/provisioning/dashboards
+      # 文件夹(从文件路径创建)
+      foldersFromFilesStructure: true
