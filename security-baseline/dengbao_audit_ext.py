@@ -49,6 +49,21 @@ def _file_exists(path):
     return os.path.exists(path)
 
 
+def _read_file_safe(path):
+    """安全读取文件全部内容(文件不存在或读失败时返回空字符串)。
+
+    用 with 管理文件句柄(防句柄泄漏), 替代 open().read() 裸读模式。
+    返回 str: 文件内容; 文件不存在/读异常时返回 ""。
+    """
+    if not os.path.exists(path):
+        return ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except (IOError, OSError, UnicodeDecodeError):
+        return ""
+
+
 def _set_kv(path, key, value, sep=" "):
     """在配置文件中设置 key value(幂等), 修改前自动备份供 recovery 恢复。"""
     backup_file_once(Initial_dir, path)
@@ -176,10 +191,8 @@ class RESTRICT_CRON(BaseFix):  # 等保 8.1.4.2 限制 cron 使用
         state = {
             "allow_exists": _file_exists("/etc/cron.allow"),
             "deny_exists": _file_exists("/etc/cron.deny"),
-            "allow_content": open("/etc/cron.allow", encoding="utf-8").read()
-                if _file_exists("/etc/cron.allow") else "",
-            "deny_content": open("/etc/cron.deny", encoding="utf-8").read()
-                if _file_exists("/etc/cron.deny") else "",
+            "allow_content": _read_file_safe("/etc/cron.allow"),
+            "deny_content": _read_file_safe("/etc/cron.deny"),
         }
         with open(state_file, "w", encoding="utf-8") as f:
             json.dump(state, f)
@@ -232,10 +245,8 @@ class RESTRICT_AT(BaseFix):  # 等保 8.1.4.2 限制 at 使用
         state = {
             "allow_exists": _file_exists("/etc/at.allow"),
             "deny_exists": _file_exists("/etc/at.deny"),
-            "allow_content": open("/etc/at.allow", encoding="utf-8").read()
-                if _file_exists("/etc/at.allow") else "",
-            "deny_content": open("/etc/at.deny", encoding="utf-8").read()
-                if _file_exists("/etc/at.deny") else "",
+            "allow_content": _read_file_safe("/etc/at.allow"),
+            "deny_content": _read_file_safe("/etc/at.deny"),
         }
         with open(state_file, "w", encoding="utf-8") as f:
             json.dump(state, f)
