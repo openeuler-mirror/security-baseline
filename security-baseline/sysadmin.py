@@ -614,9 +614,9 @@ def exec_terminal(cmd, cwd="/root", timeout=15):
         output = proc.stdout
         if proc.stderr:
             output += ("\n" if output else "") + proc.stderr
-        # 输出上限保护(防大输出撑爆响应, 取前 10000 字符)
-        if len(output) > 10000:
-            output = output[:10000] + "\n... (输出超过 10000 字符, 已截断)"
+        # 输出上限保护(防大输出撑爆响应, 取前 5000 字符)
+        if len(output) > 5000:
+            output = output[:5000] + "\n... (输出超过 5000 字符, 已截断)"
         return {
             "cmd": cmd, "cwd": cwd, "returncode": proc.returncode,
             "output": output, "success": proc.returncode == 0,
