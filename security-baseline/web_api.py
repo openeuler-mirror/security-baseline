@@ -2804,8 +2804,9 @@ def api_system_alerts_check_cert(request):
     warn_days = 30
     if isinstance(body, dict):
         raw = body.get("warn_days")
+        # warn_days 范围防护(1~3650, 超范围回退默认 30)
         if raw and isinstance(raw, int) and raw > 0:
-            warn_days = raw
+            warn_days = min(raw, 3650)
     try:
         import sysadmin
         result = sysadmin.check_and_alert_cert_expiry(warn_days=warn_days)
