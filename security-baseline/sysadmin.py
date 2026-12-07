@@ -589,6 +589,8 @@ def exec_terminal(cmd, cwd="/root", timeout=15):
     # 否则 subprocess cwd=/root 直接 Permission denied(测试环境非 root 踩此坑)
     if not os.access(cwd, os.R_OK | os.X_OK):
         cwd = "/tmp"
+    # timeout 范围防护(1~300 秒, 防负数抛 ValueError/0 值立即超时/超大值长时间阻塞)
+    timeout = max(1, min(int(timeout or 15), 300))
     try:
         proc = subprocess.run(
             cmd, shell=True, cwd=cwd, capture_output=True, text=True,
