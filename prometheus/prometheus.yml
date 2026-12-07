@@ -1,0 +1,103 @@
+# Prometheus 配置(监控 security-baseline 应用)
+# 文档: https://prometheus.io/docs/prometheus/latest/configuration/configuration/
+
+# 全局配置
+global:
+  # 抓取间隔(15 秒)
+  scrape_interval: 15s
+  # 评估间隔(15 秒)
+  evaluation_interval: 15s
+  # 外部标签(用于联邦/远程写入)
+  external_labels:
+    monitor: 'security-baseline-monitor'
+    environment: 'production'
+
+# 告警配置(可选, 用于告警通知)
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            # Alertmanager 地址(可选)
+            # - 'alertmanager:9093'
+
+# 规则文件(可选, 用于告警规则)
+rule_files:
+  # - '/etc/prometheus/rules/*.yml'
+
+# 抓取配置(监控目标)
+scrape_configs:
+  # security-baseline 应用监控
+  - job_name: 'security-baseline'
+    # 抓取间隔(15 秒)
+    scrape_interval: 15s
+    # 抓取超时(10 秒)
+    scrape_timeout: 10s
+    # 指标路径(/api/metrics, 可选)
+    metrics_path: '/api/metrics'
+    # 目标地址(security-baseline 应用)
+    static_configs:
+      - targets:
+          - 'security-baseline:8080'
+        labels:
+          instance: 'security-baseline-prod'
+          job: 'security-baseline'
+    # 基础认证(可选)
+    # basic_auth:
+    #   username: 'admin'
+    #   password: 'your-password'
+    # TLS 配置(可选, 用于 HTTPS)
+    # tls_config:
+    #   ca_file: /etc/prometheus/ssl/ca.crt
+    #   cert_file: /etc/prometheus/ssl/client.crt
+    #   key_file: /etc/prometheus/ssl/client.key
+    #   insecure_skip_verify: false
+
+  # Node Exporter 监控(主机指标, 可选)
+  - job_name: 'node-exporter'
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    static_configs:
+      - targets:
+          - 'node-exporter:9100'
+        labels:
+          instance: 'security-baseline-host'
+          job: 'node-exporter'
+
+  # Nginx Exporter 监控(Nginx 指标, 可选)
+  - job_name: 'nginx-exporter'
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    static_configs:
+      - targets:
+          - 'nginx-exporter:9113'
+        labels:
+          instance: 'security-baseline-nginx'
+          job: 'nginx-exporter'
+
+  # Prometheus 自身监控
+  - job_name: 'prometheus'
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    static_configs:
+      - targets:
+          - 'localhost:9090'
+        labels:
+          instance: 'prometheus'
+          job: 'prometheus'
+
+# 远程写入(可选, 用于长期存储)
+# remote_write:
+#   - url: 'http://remote-storage:9201/write'
+#     queue_config:
+#       capacity: 10000
+#       max_shards: 1000
+#       min_shards: 1
+#       max_samples_per_send: 100
+#       batch_send_deadline: 5s
+#       min_backoff: 30ms
+#       max_backoff: 100ms
+
+# 远程读取(可选, 用于长期存储)
+# remote_read:
+#   - url: 'http://remote-storage:9201/read'
+#     read_recent: true
