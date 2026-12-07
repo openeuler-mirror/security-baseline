@@ -2734,6 +2734,15 @@ def api_system_alerts_test(request):
     channel = body.get("channel") if isinstance(body, dict) else None
     title = (body.get("title") or "测试告警") if isinstance(body, dict) else "测试告警"
     message = (body.get("message") or "这是一条测试告警消息") if isinstance(body, dict) else "这是一条测试告警消息"
+    # channel 白名单校验(防无效 channel 值传入 sysadmin 层, 快速失败)
+    if channel and channel not in ("wecom", "webhook", "script"):
+        return _error("非法 channel 值: %s(支持 wecom/webhook/script)" % channel, 400)
+    # title 长度防护(防过长标题导致存储问题)
+    if title and len(str(title)) > 200:
+        return _error("title 过长(最大 200 字符)", 400)
+    # message 长度防护(防过长消息导致存储问题)
+    if message and len(str(message)) > 2000:
+        return _error("message 过长(最大 2000 字符)", 400)
     try:
         import sysadmin
         result = sysadmin.send_test_alert(channel=channel, title=title, message=message)
