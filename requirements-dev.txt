@@ -1,0 +1,40 @@
+# security-baseline 开发依赖(代码质量检查/测试/构建工具)
+# 安装: pip install -r requirements-dev.txt
+
+# 代码质量检查
+pylint>=2.17.0          # Python 代码质量检查
+autopep8>=2.0.0         # Python 代码格式化
+bandit>=1.7.5           # Python 安全检查
+safety>=2.3.0           # Python 依赖漏洞扫描
+
+# 测试工具
+pytest>=7.3.0           # 测试框架(可选, 项目使用零依赖测试运行器)
+pytest-cov>=4.1.0       # 测试覆盖率(可选, 项目使用零依赖测试运行器)
+
+# 构建工具
+setuptools>=67.0.0      # Python 打包
+wheel>=0.40.0           # Python 轮子包
+twine>=4.0.0            # PyPI 上传
+bump2version>=1.0.0     # 版本号管理
+
+# 文档工具
+sphinx>=6.0.0           # 文档生成
+sphinx-rtd-theme>=1.2.0  # 文档主题
+myst-parser>=1.0.0      # Markdown 支持
+
+# 预提交钩子
+pre-commit>=3.0.0       # 预提交钩子管理
+
+# 代码质量检查工具
+yamllint>=1.32.0        # YAML 文档检查
+markdownlint>=0.12.0    # Markdown 文档检查
+jsonlint>=1.0.0         # JSON 文档检查
+shellcheck-py>=0.9.0    # Shell 脚本检查
+hadolint>=2.12.0        # Dockerfile 检查
+
+# 其他工具
+ipython>=8.0.0          # 交互式 Python
+ipdb>=0.13.0            # 调试器
+line-profiler>=4.0.0    # 性能分析
+memory-profiler>=0.61.0  # 内存分析
+py-spy>=0.3.0           # 性能分析
