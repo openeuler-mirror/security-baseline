@@ -1,0 +1,24 @@
+# Git blame 忽略提交(格式化/重构/重命名等不改变功能的提交)
+# 用法: git blame --ignore-revs-file .git-blame-ignore-revs
+# 文档: https://git-scm.com/docs/git-blame#Documentation/git-blame.txt---ignore-revs-fileltfilegt
+
+# 格式化提交(代码风格/缩进/空格/换行符等)
+# 示例: a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0
+
+# 重构提交(重命名变量/函数/类等)
+# 示例: b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0a1
+
+# 重命名提交(移动/重命名文件等)
+# 示例: c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0a1b2
+
+# 注释提交(添加/修改注释等)
+# 示例: d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0a1b2c3
+
+# 文档提交(添加/修改文档等)
+# 示例: e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0a1b2c3d4
+
+# 测试提交(添加/修改测试等)
+# 示例: f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0a1b2c3d4e5
+
+# 构建提交(构建配置/依赖等)
+# 示例: g7h8i9j0k1l2m3n4o5p6q7r8s9t0a1b2c3d4e5f6
