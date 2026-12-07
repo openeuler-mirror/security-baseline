@@ -2230,6 +2230,8 @@ def get_disk_io_rates(interval_ms=500):
           interval_ms}:
     运维快速定位磁盘 IO 瓶颈(读写速率/IO 次数)。
     """
+    # interval_ms 范围防护(10~10000ms, 防负数抛异常/0 值除零/超大值长时间阻塞)
+    interval_ms = max(10, min(int(interval_ms or 500), 10000))
     # 第一次采样
     stats1 = get_disk_io_stats()
     if "error" in stats1:
