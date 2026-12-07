@@ -2516,6 +2516,120 @@ def api_system_perf_clear(request):
         return _error("清空性能历史失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/alerts/config")
+def api_system_alerts_config(request):
+    """告警通知配置(通知渠道与告警规则, 供前端展示)。
+
+    返回 {channels: {wecom: {enabled, webhook_keys}, webhook: {enabled, url},
+    script: {enabled, path}}, rules: {rule_name: {enabled, level, description}}}:
+    供前端告警配置展示与编辑。
+    """
+    try:
+        import sysadmin
+        result = sysadmin.get_alert_config()
+        return _json(result)
+    except Exception as e:
+        return _error("获取告警配置失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/alerts/channel")
+def api_system_alerts_channel(request):
+    """更新通知渠道配置(wecom/webhook/script, 高危操作记录审计日志)。
+
+    请求体 {"channel": "wecom", "settings": {"enabled": true, "webhook_keys": ["key1"]}}:
+    channel 为 wecom/webhook/script; settings 仅允许已知字段(防注入)。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    channel = (body.get("channel") or "").strip()
+    settings = body.get("settings")
+    # 参数校验: settings 必须是 dict 且至少有一个字段(空 dict 视为缺少参数,
+    # 否则更新渠道时无任何字段被修改, 属无效请求应 400 提示)
+    if not channel or not isinstance(settings, dict) or not settings:
+        return _error("缺少必填参数 channel(渠道名)与 settings(配置 dict, 至少一个字段)", 400)
+    try:
+        import sysadmin
+        success, msg = sysadmin.update_alert_channel(channel, settings)
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("更新通知渠道失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/alerts/rule")
+def api_system_alerts_rule(request):
+    """更新告警规则配置(启用/级别, 高危操作记录审计日志)。
+
+    请求体 {"rule": "integrity_change", "settings": {"enabled": true, "level": "high"}}:
+    rule 为规则名; settings 仅允许 enabled/level(防注入)。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    rule_name = (body.get("rule") or "").strip()
+    settings = body.get("settings")
+    # 参数校验: settings 必须是 dict 且至少有一个字段(空 dict 视为缺少参数)
+    if not rule_name or not isinstance(settings, dict) or not settings:
+        return _error("缺少必填参数 rule(规则名)与 settings(配置 dict, 至少一个字段)", 400)
+    try:
+        import sysadmin
+        success, msg = sysadmin.update_alert_rule(rule_name, settings)
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("更新告警规则失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/alerts/history")
+def api_system_alerts_history(request):
+    """告警历史(最近 N 条, 按时间倒序最新在前)。
+
+    查询参数 ?limit=N(缺省 100 最大 500) & ?level=critical|high|medium|low(过滤):
+    返回 {history: [{ts, level, title, message, source, sent, channels}],
+    total, level_count: {critical, high, medium, low}}。
+    """
+    try:
+        import sysadmin
+        limit = 100
+        level = None
+        if hasattr(request, "query_get"):
+            raw = request.query_get("limit")
+            if raw and str(raw).isdigit():
+                limit = min(int(raw), 500)
+            level = request.query_get("level")
+        result = sysadmin.get_alert_history(limit=limit, level=level)
+        return _json(result)
+    except Exception as e:
+        return _error("获取告警历史失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/alerts/test")
+def api_system_alerts_test(request):
+    """发送测试告警(验证通知渠道配置是否正常, 高危操作记录审计日志)。
+
+    请求体 {"channel": "wecom", "title": "测试告警", "message": "测试消息"}:
+    channel 可选(缺省所有启用的渠道都发); 返回每渠道发送结果。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        body = {}
+    channel = body.get("channel") if isinstance(body, dict) else None
+    title = (body.get("title") or "测试告警") if isinstance(body, dict) else "测试告警"
+    message = (body.get("message") or "这是一条测试告警消息") if isinstance(body, dict) else "这是一条测试告警消息"
+    try:
+        import sysadmin
+        result = sysadmin.send_test_alert(channel=channel, title=title, message=message)
+        return _json(result)
+    except Exception as e:
+        return _error("发送测试告警失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/status-summary")
 def api_system_status_summary(request):
     """系统状态摘要(系统信息 + 关键服务状态 + 网络摘要, 一页看板)。
