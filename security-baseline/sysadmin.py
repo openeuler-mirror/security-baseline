@@ -206,6 +206,7 @@ def list_services(unit_type="service", limit=200):
     返回 [{name, status, enabled, description}], status 为
     active/inactive/failed/activating/deactivating; enabled 为 enabled/disabled/static。
     """
+    limit = max(1, min(int(limit or 200), 500))
     services = []
     rc, out = _run(
         "systemctl list-units --type=%s --all --no-pager --no-legend 2>/dev/null | head -%d"
@@ -359,6 +360,7 @@ def get_network_connections(limit=100):
 
     返回 {listening: [{proto, local, state}], established_count, established: [...]}。
     """
+    limit = max(1, min(int(limit or 100), 500))
     result = {"listening": [], "established": [], "established_count": 0}
     # 监听端口(ss -tlnp 或 netstat)
     rc, out = _run("ss -tlnp 2>/dev/null | head -%d" % limit, timeout=15)
@@ -683,7 +685,7 @@ def list_processes(sort_by="cpu", limit=100):
       limit    返回条数(默认 100, 上限 500 防响应过大)
     返回 [{pid, user, cpu_percent, mem_percent, vsz_mb, rss_mb, tty, stat, start, command}]。
     """
-    limit = min(int(limit or 100), 500)
+    limit = max(1, min(int(limit or 100), 500))
     processes = []
     # ps aux 输出: USER PID %CPU %MEM VSZ RSS TTY STAT START TIME COMMAND
     rc, out = _run("ps aux --no-headers 2>/dev/null | head -%d" % (limit * 2), timeout=15)
@@ -1460,7 +1462,7 @@ def list_updates(limit=100, security_only=False):
           security_count}:
     优先 yum(CTyunOS/CentOS/RHEL), 其次 apt(Debian/Ubuntu)。
     """
-    limit = min(int(limit or 100), 500)
+    limit = max(1, min(int(limit or 100), 500))
     updates = []
     security_count = 0
     pm = None
@@ -2289,7 +2291,7 @@ def get_sysctl_params(filter_prefix=None, limit=100):
     返回 {params: [{name, value}], total, filtered_by, source}:
     source: sysctl -a 命令或 /proc/sys 直接读取。
     """
-    limit = min(int(limit or 100), 500)
+    limit = max(1, min(int(limit or 100), 500))
     params = []
     source = ""
     # 优先 sysctl -a(可读性好)
@@ -2528,7 +2530,7 @@ def get_perf_history(hours=1, limit=200):
     按时间升序(最老在前, 供趋势图从左到右绘制)。
     """
     hours = min(int(hours or 1), 72)
-    limit = min(int(limit or 200), 1000)
+    limit = max(1, min(int(limit or 200), 1000))
     samples = []
     if not os.path.exists(_PERF_HISTORY_FILE):
         return {"samples": [], "total": 0, "hours": hours,
@@ -2823,7 +2825,7 @@ def get_alert_history(limit=100, level=None):
     返回 {history: [{ts, level, title, message, source, sent, channels}],
           total, level_count: {critical, high, medium, low}}。
     """
-    limit = min(int(limit or 100), 500)
+    limit = max(1, min(int(limit or 100), 500))
     history = []
     level_count = {"critical": 0, "high": 0, "medium": 0, "low": 0}
     if not os.path.exists(_ALERT_HISTORY_FILE):
