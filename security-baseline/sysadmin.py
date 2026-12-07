@@ -3011,3 +3011,250 @@ def _send_script_alert(script_path, payload):
         return False, "脚本执行超时(10s)"
     except (OSError, ValueError) as e:
         return False, "脚本调用失败: %s" % e
+
+
+# ---------------- 告警触发集成 ----------------
+
+def trigger_alert(rule_name, title, message, source=""):
+    """按告警规则触发告警(检查规则启用状态与级别, 发送到启用的渠道)。
+
+    参数:
+      rule_name  告警规则名(如 integrity_change / cert_expiring / security_update)
+      title      告警标题
+      message    告警内容
+      source     告警来源(如 integrity/cert/update/service)
+    返回 {triggered, sent, channels, message}:
+      triggered=True 表示规则启用且已尝试发送; sent 为成功发送的渠道数。
+      规则禁用或无启用渠道时 triggered=False(仅记录历史不发送)。
+    """
+    config = _load_alert_config()
+    rules = config.get("rules", {})
+    rule = rules.get(rule_name)
+    if not rule or not rule.get("enabled"):
+        # 规则禁用: 仅记录历史(不发送), 供追溯
+        _record_alert_history(rule.get("level", "low") if rule else "low",
+                              title, message, source=source, sent=False,
+                              channels=[])
+        return {
+            "triggered": False,
+            "sent": 0,
+            "channels": [],
+            "message": "告警规则 '%s' 未启用, 仅记录历史" % rule_name,
+        }
+    # 规则启用: 发送到所有启用的渠道
+    level = rule.get("level", "medium")
+    channels_config = config.get("channels", {})
+    enabled_channels = [c for c, cfg in channels_config.items() if cfg.get("enabled")]
+    if not enabled_channels:
+        # 无启用渠道: 记录历史但不发送
+        _record_alert_history(level, title, message, source=source, sent=False,
+                              channels=[])
+        return {
+            "triggered": True,
+            "sent": 0,
+            "channels": [],
+            "message": "规则 '%s' 已启用但无启用的通知渠道, 仅记录历史" % rule_name,
+        }
+    # 逐渠道发送
+    results = []
+    sent_count = 0
+    for ch in enabled_channels:
+        cfg = channels_config.get(ch, {})
+        success, msg = _send_alert_to_channel(ch, cfg, title, message)
+        results.append({"channel": ch, "success": success, "message": msg})
+        if success:
+            sent_count += 1
+    # 记录告警历史(带发送状态与成功渠道)
+    _record_alert_history(level, title, message, source=source,
+                          sent=sent_count > 0,
+                          channels=[r["channel"] for r in results if r["success"]])
+    return {
+        "triggered": True,
+        "sent": sent_count,
+        "channels": [r["channel"] for r in results if r["success"]],
+        "results": results,
+        "message": "告警已触发: 成功 %d/%d 渠道" % (sent_count, len(results)),
+    }
+
+
+def check_and_alert_integrity():
+    """检测文件完整性变更并按规则触发告警(integrity_change 规则)。
+
+    返回 {changes, alerted, sent}: changes 为检测到的变更数,
+    alerted=True 表示已触发告警(critical 变更时), sent 为成功发送的渠道数。
+    供 daemon/定时任务定期调用(如每小时检测一次)。
+    """
+    try:
+        result = check_integrity()
+        if "error" in result:
+            return {"changes": 0, "alerted": False, "sent": 0,
+                    "message": result["error"]}
+        changes = result.get("changes", [])
+        total = result.get("total_changes", 0)
+        has_critical = result.get("has_critical", False)
+        if total == 0:
+            return {"changes": 0, "alerted": False, "sent": 0,
+                    "message": "无完整性变更"}
+        # 有 critical 变更时触发 critical 级告警, 否则 high 级
+        level = "critical" if has_critical else "high"
+        critical_changes = [c for c in changes if c.get("severity") == "critical"]
+        title = "文件完整性变更告警(%s)" % ("严重" if has_critical else "高")
+        message = "检测到 %d 个关键文件完整性变更:\n" % total
+        # 列出前 5 个变更(详情)
+        for c in changes[:5]:
+            message += "- [%s] %s: %s\n" % (c.get("severity", "?"), c.get("path", "?"),
+                                            c.get("detail", "")[:80])
+        if total > 5:
+            message += "... 共 %d 个变更, 详见系统管理 -> 文件完整性\n" % total
+        alert_result = trigger_alert("integrity_change", title, message, source="integrity")
+        return {
+            "changes": total,
+            "alerted": alert_result["triggered"],
+            "sent": alert_result["sent"],
+            "channels": alert_result.get("channels", []),
+            "message": alert_result["message"],
+        }
+    except Exception as e:
+        return {"changes": 0, "alerted": False, "sent": 0,
+                "message": "检测文件完整性失败: %s" % e}
+
+
+def check_and_alert_cert_expiry(warn_days=30):
+    """检测证书即将到期并按规则触发告警(cert_expiring 规则)。
+
+    返回 {expiring, expired, alerted, sent}: expiring/expired 为到期证书数,
+    alerted=True 表示已触发告警(有即将到期或已过期证书时)。
+    供 daemon/定时任务定期调用(如每日检测一次)。
+    """
+    try:
+        result = check_certificates_expiry(warn_days=warn_days)
+        expiring = result.get("expiring", [])
+        expired = result.get("expired", [])
+        expiring_count = result.get("expiring_count", 0)
+        expired_count = result.get("expired_count", 0)
+        if expiring_count == 0 and expired_count == 0:
+            return {"expiring": 0, "expired": 0, "alerted": False, "sent": 0,
+                    "message": "无即将到期或已过期证书"}
+        # 有已过期证书时触发 critical 级告警, 仅即将到期时 high 级
+        level = "critical" if expired_count > 0 else "high"
+        title = "证书到期告警(%s)" % ("已过期 %d 个" % expired_count if expired_count > 0 else "即将到期 %d 个" % expiring_count)
+        message = "检测到证书即将到期或已过期:\n"
+        if expired_count > 0:
+            message += "已过期 %d 个(需立即处理):\n" % expired_count
+            for c in expired[:3]:
+                message += "- %s(过期于 %s)\n" % (c.get("path", "?"), c.get("not_after", "?"))
+        if expiring_count > 0:
+            message += "即将到期 %d 个(需优先处理):\n" % expiring_count
+            for c in expiring[:3]:
+                message += "- %s(剩 %d 天)\n" % (c.get("path", "?"), c.get("days_left", 0))
+        alert_result = trigger_alert("cert_expiring", title, message, source="cert")
+        return {
+            "expiring": expiring_count,
+            "expired": expired_count,
+            "alerted": alert_result["triggered"],
+            "sent": alert_result["sent"],
+            "channels": alert_result.get("channels", []),
+            "message": alert_result["message"],
+        }
+    except Exception as e:
+        return {"expiring": 0, "expired": 0, "alerted": False, "sent": 0,
+                "message": "检测证书到期失败: %s" % e}
+
+
+def check_and_alert_security_update():
+    """检测安全更新并按规则触发告警(security_update 规则)。
+
+    返回 {count, alerted, sent}: count 为安全更新数,
+    alerted=True 表示已触发告警(有安全更新时)。
+    供 daemon/定时任务定期调用(如每日检测一次)。
+    """
+    try:
+        result = check_security_updates()
+        if "error" in result:
+            return {"count": 0, "alerted": False, "sent": 0,
+                    "message": result["error"]}
+        count = result.get("count", 0)
+        updates = result.get("updates", [])
+        if count == 0:
+            return {"count": 0, "alerted": False, "sent": 0,
+                    "message": "无安全更新"}
+        title = "安全更新告警(%d 个)" % count
+        message = "检测到 %d 个安全更新可用, 建议尽快更新:\n" % count
+        for u in updates[:5]:
+            message += "- %s -> %s(%s)\n" % (u.get("name", "?"), u.get("version", "?"), u.get("repo", "?"))
+        if count > 5:
+            message += "... 共 %d 个安全更新, 详见系统管理 -> 系统更新\n" % count
+        alert_result = trigger_alert("security_update", title, message, source="update")
+        return {
+            "count": count,
+            "alerted": alert_result["triggered"],
+            "sent": alert_result["sent"],
+            "channels": alert_result.get("channels", []),
+            "message": alert_result["message"],
+        }
+    except Exception as e:
+        return {"count": 0, "alerted": False, "sent": 0,
+                "message": "检测安全更新失败: %s" % e}
+
+
+def check_and_alert_service_failed(critical_services=None):
+    """检测关键服务失败并按规则触发告警(service_failed 规则)。
+
+    参数 critical_services: 关键服务列表(缺省 sshd/rsyslog/crond/auditd)。
+    返回 {failed, alerted, sent}: failed 为失败服务数,
+    alerted=True 表示已触发告警(有关键服务失败时)。
+    供 daemon/定时任务定期调用(如每 5 分钟检测一次)。
+    """
+    if critical_services is None:
+        critical_services = ["sshd.service", "rsyslog.service", "crond.service",
+                             "auditd.service", "firewalld.service"]
+    try:
+        failed_services = []
+        for svc in critical_services:
+            status = get_service_status(svc)
+            if status.get("status") == "failed":
+                failed_services.append({
+                    "name": svc,
+                    "status": status.get("status"),
+                    "description": status.get("description", ""),
+                })
+        if not failed_services:
+            return {"failed": 0, "alerted": False, "sent": 0,
+                    "message": "关键服务全部正常"}
+        title = "关键服务失败告警(%d 个)" % len(failed_services)
+        message = "检测到 %d 个关键服务处于失败状态:\n" % len(failed_services)
+        for svc in failed_services:
+            message += "- %s(%s)\n" % (svc["name"], svc.get("description", "")[:60])
+        message += "建议检查服务状态并重启: 系统管理 -> 服务健康"
+        alert_result = trigger_alert("service_failed", title, message, source="service")
+        return {
+            "failed": len(failed_services),
+            "alerted": alert_result["triggered"],
+            "sent": alert_result["sent"],
+            "channels": alert_result.get("channels", []),
+            "message": alert_result["message"],
+        }
+    except Exception as e:
+        return {"failed": 0, "alerted": False, "sent": 0,
+                "message": "检测关键服务失败: %s" % e}
+
+
+def run_all_alert_checks():
+    """执行全部告警检查(文件完整性/证书/安全更新/关键服务, 一键巡检)。
+
+    返回 {integrity: {...}, cert: {...}, update: {...}, service: {...},
+          total_alerts, total_sent}:
+    供 daemon/定时任务一键巡检(如每日一次全面检查), 汇总各告警触发结果。
+    """
+    results = {
+        "integrity": check_and_alert_integrity(),
+        "cert": check_and_alert_cert_expiry(),
+        "update": check_and_alert_security_update(),
+        "service": check_and_alert_service_failed(),
+    }
+    total_alerts = sum(1 for r in results.values() if r.get("alerted"))
+    total_sent = sum(r.get("sent", 0) for r in results.values())
+    results["total_alerts"] = total_alerts
+    results["total_sent"] = total_sent
+    results["ts"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    return results
