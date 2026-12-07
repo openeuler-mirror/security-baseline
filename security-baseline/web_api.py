@@ -1920,6 +1920,16 @@ def api_system_process_kill(request):
     force = bool(body.get("force", False))
     if not pid or not str(pid).isdigit():
         return _error("缺少必填参数 pid(数字)", 400)
+    # signal 白名单校验(仅允许 15/SIGTERM 和 9/SIGKILL, 防任意信号注入)
+    try:
+        signal_num = int(signal_num)
+    except (TypeError, ValueError):
+        return _error("非法 signal 值: %s(支持 15/SIGTERM 或 9/SIGKILL)" % signal_num, 400)
+    if signal_num not in (15, 9):
+        return _error("非法 signal 值: %d(支持 15/SIGTERM 或 9/SIGKILL)" % signal_num, 400)
+    # force=true 时强制 SIGKILL(与 signal=9 一致, 优先级更高)
+    if force:
+        signal_num = 9
     try:
         import sysadmin
         success, msg = sysadmin.kill_process(int(pid), signal_num=signal_num, force=force)
