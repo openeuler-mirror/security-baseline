@@ -1304,11 +1304,21 @@ def api_audit(request):
         if hasattr(request, "query_get"):
             raw = request.query_get("limit")
             if raw and str(raw).isdigit():
-                limit = min(int(raw), 1000)
+                # limit 范围防护(1~1000, 0 或负数回退默认 100)
+                limit = max(1, min(int(raw), 1000))
             action = request.query_get("action")
+            # action 长度防护(防过长过滤条件导致缓冲区溢出)
+            if action and len(str(action)) > 128:
+                return _error("action 过长(最大 128 字符)", 400)
+            # action 格式校验(仅允许字母数字/下划线/横线, 防注入)
+            if action:
+                import re
+                if not re.match(r'^[a-zA-Z0-9_-]+$', str(action)):
+                    return _error("非法 action 值: %s(仅允许字母数字/下划线/横线)" % action, 400)
             raw_id = request.query_get("item_id")
             if raw_id and str(raw_id).isdigit():
-                item_id = int(raw_id)
+                # item_id 范围防护(1~999999, 0 或负数回退 None 不过滤)
+                item_id = max(1, min(int(raw_id), 999999))
         entries = audit_log.read_log(limit=limit, action=action, item_id=item_id)
         return _json({
             "entries": entries,
