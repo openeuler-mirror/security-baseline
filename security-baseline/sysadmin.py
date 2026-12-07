@@ -486,7 +486,7 @@ def get_system_logs(source="journal", lines=100, unit=None, priority=None):
       priority  按优先级过滤(err/warning/notice/info/debug, journalctl -p)
     返回 {source, lines, logs: [...]}。
     """
-    lines = min(int(lines or 100), 1000)
+    lines = max(1, min(int(lines or 100), 1000))
     logs = []
     if source == "journal":
         cmd = "journalctl --no-pager -n %d" % lines
