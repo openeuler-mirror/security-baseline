@@ -392,7 +392,10 @@ def list_packages(name_filter=None, limit=200):
     packages = []
     # 优先 rpm(CTyunOS/CentOS/RHEL), 其次 dpkg(Debian/Ubuntu)
     if shutil.which("rpm"):
-        rc, out = _run("rpm -qa --queryformat '%{NAME}|%{VERSION}-%{RELEASE}|%{ARCH}\n' 2>/dev/null | sort | head -%d" % limit, timeout=30)
+        # 修复字符串格式化缺陷: rpm --queryformat 的 %{NAME} 与 Python % 格式化
+        # 冲突(% 后面的 { 被当成 format 占位符报 ValueError),
+        # 必须用 %% 转义 rpm 的 % 符号(%%{NAME} 格式化后输出 %{NAME})
+        rc, out = _run("rpm -qa --queryformat '%%{NAME}|%%{VERSION}-%%{RELEASE}|%%{ARCH}\n' 2>/dev/null | sort | head -%d" % limit, timeout=30)
         for line in out:
             parts = line.split("|")
             if len(parts) >= 2:
