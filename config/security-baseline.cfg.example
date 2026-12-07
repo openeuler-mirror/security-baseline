@@ -1,0 +1,75 @@
+# security-baseline 主配置文件示例
+# 复制为 security-baseline.cfg 并修改配置
+
+# 企业微信机器人 webhook key(多个用逗号分隔)
+# 获取方式: 企业微信群 -> 群机器人 -> 添加机器人 -> 复制 webhook 地址中的 key
+wecom_notifier = key1,key2
+
+# 告警历史文件路径(默认: /etc/security-baseline/alert_history.jsonl)
+# alert_history_file = /etc/security-baseline/alert_history.jsonl
+
+# 告警配置文件路径(默认: /etc/security-baseline/alert_config.json)
+# alert_config_file = /etc/security-baseline/alert_config.json
+
+# 文件完整性基线文件路径(默认: /etc/security-baseline/file_integrity_baseline.json)
+# integrity_baseline_file = /etc/security-baseline/file_integrity_baseline.json
+
+# 性能历史文件路径(默认: /etc/security-baseline/perf_history.jsonl)
+# perf_history_file = /etc/security-baseline/perf_history.jsonl
+
+# 快照目录路径(默认: /var/lib/security-baseline/snapshots)
+# snapshot_dir = /var/lib/security-baseline/snapshots
+
+# 日志目录路径(默认: /var/log/security-baseline)
+# log_dir = /var/log/security-baseline
+
+# 审计日志文件路径(默认: /var/log/security-baseline/audit.log)
+# audit_log_file = /var/log/security-baseline/audit.log
+
+# 守护进程日志文件路径(默认: /var/log/security-baseline/daemon.log)
+# daemon_log_file = /var/log/security-baseline/daemon.log
+
+# Web 面板端口(默认: 8080)
+# web_port = 8080
+
+# Web 面板主机(默认: 0.0.0.0, 监听所有接口)
+# web_host = 0.0.0.0
+
+# Web 面板认证(默认: 启用, 需要登录)
+# web_auth = true
+
+# Web 面板会话超时(默认: 8 小时, 单位: 秒)
+# web_session_timeout = 28800
+
+# Web 面板限流(默认: 每分钟 60 个请求, 0 表示不限流)
+# web_rate_limit = 60
+
+# 快照保留天数(默认: 30 天)
+# snapshot_retention_days = 30
+
+# 告警历史保留条数(默认: 500 条)
+# alert_history_retention = 500
+
+# 审计日志保留天数(默认: 90 天)
+# audit_log_retention_days = 90
+
+# 性能历史保留天数(默认: 7 天)
+# perf_history_retention_days = 7
+
+# 性能采样间隔(默认: 60 秒)
+# perf_sample_interval = 60
+
+# 告警检查间隔(默认: 3600 秒, 1 小时)
+# alert_check_interval = 3600
+
+# 文件完整性检查间隔(默认: 3600 秒, 1 小时)
+# integrity_check_interval = 3600
+
+# 证书到期检查间隔(默认: 86400 秒, 1 天)
+# cert_check_interval = 86400
+
+# 安全更新检查间隔(默认: 86400 秒, 1 天)
+# update_check_interval = 86400
+
+# 关键服务检查间隔(默认: 300 秒, 5 分钟)
+# service_check_interval = 300
