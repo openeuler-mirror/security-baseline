@@ -1615,6 +1615,16 @@ def api_system_service_action(request):
     action = (body.get("action") or "").strip()
     if not name or not action:
         return _error("缺少必填参数 name/action", 400)
+    # action 白名单校验(防无效 action 值传入 sysadmin 层, 快速失败)
+    if action not in ("start", "stop", "restart", "reload", "enable", "disable", "status"):
+        return _error("非法 action 值: %s(支持 start/stop/restart/reload/enable/disable/status)" % action, 400)
+    # 服务名格式校验(仅允许字母数字/下划线/点/横线/@, 防命令注入)
+    import re
+    if not re.match(r'^[a-zA-Z0-9_.@-]+$', name):
+        return _error("非法服务名: %s(仅允许字母数字/下划线/点/横线/@)" % name, 400)
+    # 服务名长度防护(防过长服务名导致缓冲区溢出)
+    if len(name) > 256:
+        return _error("服务名过长(最大 256 字符)", 400)
     try:
         import sysadmin
         success, msg = sysadmin.service_action(name, action)
