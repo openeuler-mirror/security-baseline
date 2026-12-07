@@ -2124,6 +2124,9 @@ def api_system_selinux_mode(request):
     mode = (body.get("mode") or "").strip().lower()
     if not mode:
         return _error("缺少必填参数 mode(enforcing/permissive)", 400)
+    # mode 白名单校验(防无效 mode 值传入 sysadmin 层, 快速失败)
+    if mode not in ("enforcing", "permissive"):
+        return _error("非法 mode 值: %s(支持 enforcing/permissive)" % mode, 400)
     try:
         import sysadmin
         success, msg = sysadmin.set_selinux_mode(mode)
