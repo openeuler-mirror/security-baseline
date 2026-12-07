@@ -1,0 +1,147 @@
+# Code Climate 代码质量配置(自动化代码质量检查)
+# 文档: https://docs.codeclimate.com/docs/configuring-code-climate
+
+# 版本
+version: "2"
+
+# 插件配置
+plugins:
+  # PEP 8 检查(代码风格)
+  pep8:
+    enabled: true
+    # Python 版本(3.6+)
+    python_version: 3
+    # 最大行长度(120 字符)
+    max_line_length: 120
+
+  # Pylint 检查(代码质量)
+  pylint:
+    enabled: true
+    # Python 版本(3.6+)
+    python_version: 3
+    # 配置文件(.pylintrc)
+    config: .pylintrc
+
+  # Radon 检查(代码复杂度)
+  radon:
+    enabled: true
+    # Python 版本(3.6+)
+    python_version: 3
+    # 复杂度阈值(15)
+    threshold: "C"
+
+  # Bandit 检查(安全漏洞)
+  bandit:
+    enabled: true
+    # Python 版本(3.6+)
+    python_version: 3
+
+  # Shellcheck 检查(Shell 脚本)
+  shellcheck:
+    enabled: true
+
+  # Markdownlint 检查(Markdown 文档)
+  markdownlint:
+    enabled: true
+    # 配置文件(.markdownlint.json)
+    config: .markdownlint.json
+
+# 排除模式(排除目录/文件)
+exclude_patterns:
+  - "__pycache__/"
+  - "tests/"
+  - "doc/"
+  - "examples/"
+  - ".github/"
+  - ".gitlab/"
+  - ".git/"
+  - ".pytest_cache/"
+  - ".coverage"
+  - ".cache/"
+  - "htmlcov/"
+  - ".tox/"
+  - ".nox/"
+  - "coverage.xml"
+  - ".hypothesis/"
+  - "venv/"
+  - "env/"
+  - "ENV/"
+  - ".venv/"
+  - ".idea/"
+  - ".vscode/"
+  - ".project"
+  - ".pydevproject"
+  - ".settings/"
+  - ".DS_Store"
+  - "Thumbs.db"
+  - "ehthumbs.db"
+  - ".Spotlight-V100"
+  - ".Trashes"
+  - "._*"
+  - "*.pyc"
+  - "*.pyo"
+  - "*.pyd"
+  - "*.so"
+  - "*.egg"
+  - "*.egg-info/"
+  - ".installed.cfg"
+  - "build/"
+  - "develop-eggs/"
+  - "dist/"
+  - "downloads/"
+  - "eggs/"
+  - ".eggs/"
+  - "lib/"
+  - "lib64/"
+  - "parts/"
+  - "sdist/"
+  - "var/"
+  - "wheels/"
+  - "*.rpm"
+  - "*.tar.gz"
+  - "*.zip"
+
+# 评分配置(代码质量评分)
+ratings:
+  # 路径评分(代码路径分类)
+  paths:
+    # 源代码(主要代码, 权重高)
+    - "security-baseline/**"
+    # 测试代码(测试用例, 权重中)
+    - "tests/**"
+    # 文档代码(文档/示例, 权重低)
+    - "doc/**"
+    - "examples/**"
+    - "README.md"
+    - "CHANGELOG.md"
+    - "CONTRIBUTING.md"
+    - "SECURITY.md"
+    - "CODE_OF_CONDUCT.md"
+    - "MAINTAINERS.md"
+    - "ROADMAP.md"
+    - "CONTRIBUTORS.md"
+    - "SUPPORT.md"
+    - "ACKNOWLEDGMENTS.md"
+    # 配置代码(配置文件, 权重低)
+    - "*.json"
+    - "*.yml"
+    - "*.yaml"
+    - "*.cfg"
+    - "*.conf"
+    - "*.ini"
+    - "*.spec"
+    - "*.service"
+    - "Makefile"
+    - "Dockerfile"
+    - "docker-compose.yml"
+    - ".gitignore"
+    - ".gitattributes"
+    - ".editorconfig"
+    - ".pylintrc"
+    - ".gitlab-ci.yml"
+    - ".lgtm.yml"
+    - ".mailmap"
+    - ".gitmessage"
+    - ".git-blame-ignore-revs"
+    - ".deepsource.toml"
+    - ".codeclimate.yml"
