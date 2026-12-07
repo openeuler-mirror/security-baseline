@@ -1343,7 +1343,8 @@ def api_daemon_log(request):
         if hasattr(request, "query_get"):
             raw = request.query_get("limit")
             if raw and str(raw).isdigit():
-                limit = min(int(raw), 1000)
+                # limit 范围防护(1~1000, 0 或负数回退默认 100)
+                limit = max(1, min(int(raw), 1000))
         entries = daemon_log.read_log(limit=limit)
         state = daemon_log.read_state()
         return _json({
