@@ -2409,3 +2409,203 @@ def get_sysctl_security_params():
         "compliant_count": compliant_count,
         "non_compliant_count": len(params) - compliant_count,
     }
+
+
+# ---------------- 性能监控历史 ----------------
+
+# 性能历史数据存储(JSON Lines 格式, 每行一个采样点)
+_PERF_HISTORY_FILE = "/var/log/security-baseline/perf_history.jsonl"
+# 历史保留条数(默认 288 条, 约 24 小时 @5 分钟间隔)
+_PERF_HISTORY_MAX = 288
+
+
+def collect_perf_sample():
+    """采集当前性能采样点(CPU/内存/负载/磁盘 IO 速率)并追加到历史。
+
+    返回 {ts, cpu_percent, mem_percent, load_1m, disk_read_mb_s, disk_write_mb_s,
+          mem_used_mb, mem_total_mb}:
+    供 daemon/cron 定期采集(如每 5 分钟一次), 形成趋势历史。
+    """
+    # CPU 使用率(/proc/stat 两次采样差值, 100ms 间隔)
+    cpu_percent = 0.0
+    try:
+        stat1 = _read_proc_stat()
+        time.sleep(0.1)
+        stat2 = _read_proc_stat()
+        if stat1 and stat2:
+            total_delta = sum(stat2) - sum(stat1)
+            idle_delta = stat2[3] - stat1[3]
+            if total_delta > 0:
+                cpu_percent = round(100.0 * (1 - idle_delta / total_delta), 1)
+    except Exception:
+        pass
+    # 内存信息
+    mem = _get_memory_info()
+    mem_percent = mem.get("usage_percent", 0.0)
+    mem_used_mb = mem.get("used_mb", 0)
+    mem_total_mb = mem.get("total_mb", 0)
+    # 负载(1 分钟)
+    load_1m = 0.0
+    try:
+        with open("/proc/loadavg", encoding="utf-8") as f:
+            parts = f.read().split()
+        if parts:
+            load_1m = float(parts[0])
+    except (IOError, OSError, ValueError, IndexError):
+        pass
+    # 磁盘 IO 速率(300ms 采样)
+    disk_read_mb_s = 0.0
+    disk_write_mb_s = 0.0
+    try:
+        io_rates = get_disk_io_rates(interval_ms=300)
+        if "error" not in io_rates:
+            disk_read_mb_s = io_rates.get("total_read_mb_s", 0.0)
+            disk_write_mb_s = io_rates.get("total_write_mb_s", 0.0)
+    except Exception:
+        pass
+    # 组装采样点
+    sample = {
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "ts_epoch": int(time.time()),
+        "cpu_percent": cpu_percent,
+        "mem_percent": mem_percent,
+        "mem_used_mb": mem_used_mb,
+        "mem_total_mb": mem_total_mb,
+        "load_1m": load_1m,
+        "disk_read_mb_s": disk_read_mb_s,
+        "disk_write_mb_s": disk_write_mb_s,
+    }
+    # 追加到历史文件(JSON Lines)
+    try:
+        os.makedirs(os.path.dirname(_PERF_HISTORY_FILE), exist_ok=True)
+        with open(_PERF_HISTORY_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(sample, ensure_ascii=False) + "\n")
+        # 轮转: 超过保留条数则裁剪(保留最近 N 条)
+        _rotate_perf_history()
+    except (IOError, OSError):
+        pass
+    return sample
+
+
+def _rotate_perf_history():
+    """轮转性能历史文件(保留最近 _PERF_HISTORY_MAX 条, 防无限增长)。"""
+    if not os.path.exists(_PERF_HISTORY_FILE):
+        return
+    try:
+        with open(_PERF_HISTORY_FILE, encoding="utf-8") as f:
+            lines = f.readlines()
+        if len(lines) <= _PERF_HISTORY_MAX:
+            return
+        # 保留最近 N 条(原子写回)
+        keep = lines[-_PERF_HISTORY_MAX:]
+        tmp = _PERF_HISTORY_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.writelines(keep)
+        os.replace(tmp, _PERF_HISTORY_FILE)
+    except (IOError, OSError):
+        pass
+
+
+def get_perf_history(hours=1, limit=200):
+    """获取性能监控历史(最近 N 小时的采样点, 供趋势图展示)。
+
+    参数:
+      hours  最近小时数(默认 1 小时, 上限 72 小时防响应过大)
+      limit  返回条数(默认 200, 上限 1000 防响应过大)
+    返回 {samples: [{ts, cpu_percent, mem_percent, load_1m,
+          disk_read_mb_s, disk_write_mb_s}], total, hours, oldest_ts, newest_ts}:
+    按时间升序(最老在前, 供趋势图从左到右绘制)。
+    """
+    hours = min(int(hours or 1), 72)
+    limit = min(int(limit or 200), 1000)
+    samples = []
+    if not os.path.exists(_PERF_HISTORY_FILE):
+        return {"samples": [], "total": 0, "hours": hours,
+                "message": "无性能历史数据, 先执行 collect_perf_sample 采集"}
+    cutoff_epoch = int(time.time()) - hours * 3600
+    try:
+        with open(_PERF_HISTORY_FILE, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    sample = json.loads(line)
+                    if sample.get("ts_epoch", 0) >= cutoff_epoch:
+                        samples.append(sample)
+                except (json.JSONDecodeError, ValueError):
+                    continue
+    except (IOError, OSError):
+        return {"samples": [], "total": 0, "hours": hours,
+                "error": "读取性能历史文件失败"}
+    # 按时间升序(最老在前) + 限制条数(取最近 limit 条)
+    samples.sort(key=lambda s: s.get("ts_epoch", 0))
+    if len(samples) > limit:
+        samples = samples[-limit:]
+    oldest_ts = samples[0]["ts"] if samples else ""
+    newest_ts = samples[-1]["ts"] if samples else ""
+    return {
+        "samples": samples,
+        "total": len(samples),
+        "hours": hours,
+        "oldest_ts": oldest_ts,
+        "newest_ts": newest_ts,
+    }
+
+
+def get_perf_summary(hours=1):
+    """获取性能历史统计摘要(最近 N 小时的平均/峰值, 运维趋势分析)。
+
+    返回 {hours, samples_count, cpu: {avg, max, min}, memory: {avg, max, min},
+          load: {avg, max}, disk_read: {avg, max}, disk_write: {avg, max}}:
+    供前端性能趋势卡片展示(平均/峰值对比)。
+    """
+    history = get_perf_history(hours=hours, limit=1000)
+    samples = history.get("samples", [])
+    if not samples:
+        return {"error": "无性能历史数据", "hours": hours, "samples_count": 0}
+    # 统计各指标(平均/最大/最小)
+    def _stats(values):
+        if not values:
+            return {"avg": 0, "max": 0, "min": 0}
+        return {
+            "avg": round(sum(values) / len(values), 1),
+            "max": round(max(values), 1),
+            "min": round(min(values), 1),
+        }
+    cpu_values = [s.get("cpu_percent", 0) for s in samples]
+    mem_values = [s.get("mem_percent", 0) for s in samples]
+    load_values = [s.get("load_1m", 0) for s in samples]
+    disk_read_values = [s.get("disk_read_mb_s", 0) for s in samples]
+    disk_write_values = [s.get("disk_write_mb_s", 0) for s in samples]
+    return {
+        "hours": hours,
+        "samples_count": len(samples),
+        "cpu": _stats(cpu_values),
+        "memory": _stats(mem_values),
+        "load": _stats(load_values),
+        "disk_read": _stats(disk_read_values),
+        "disk_write": _stats(disk_write_values),
+        "oldest_ts": history.get("oldest_ts", ""),
+        "newest_ts": history.get("newest_ts", ""),
+    }
+
+
+def clear_perf_history():
+    """清空性能监控历史(重置采集, 高危操作记录审计日志)。
+
+    返回 (success, message)。
+    """
+    try:
+        if os.path.exists(_PERF_HISTORY_FILE):
+            os.remove(_PERF_HISTORY_FILE)
+        # 记录审计日志(高危操作)
+        try:
+            import audit_log
+            audit_log.record("clear_perf_history", 0, "success",
+                             detail="性能历史已清空")
+        except Exception:
+            pass
+        return True, "性能监控历史已清空"
+    except (IOError, OSError) as e:
+        return False, "清空性能历史失败: %s" % e
