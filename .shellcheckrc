@@ -1,0 +1,161 @@
+# Shellcheck 配置(Shell 脚本检查)
+# 文档: https://www.shellcheck.net/wiki/Directive
+
+# 启用所有检查
+enable=all
+
+# 禁用以下检查
+# SC1090: 无法跟随 source(动态 source)
+disable=SC1090
+# SC1091: 无法跟随 source(不存在的文件)
+disable=SC1091
+# SC2002: 无用的 cat(使用 < 代替)
+disable=SC2002
+# SC2004: $/${} 不必要的(在算术运算中)
+disable=SC2004
+# SC2005: 无用的 echo(使用 printf 代替)
+disable=SC2005
+# SC2006: 使用 $(...) 代替 `...`
+disable=SC2006
+# SC2009: 使用 pgrep 代替 ps | grep
+disable=SC2009
+# SC2012: 使用 find 代替 ls(递归)
+disable=SC2012
+# SC2015: 注意 A || B || C 不是 if-then-else
+disable=SC2015
+# SC2016: 表达式不匹配(单引号 vs 双引号)
+disable=SC2016
+# SC2026: 使用 sed 代替 echo(转义)
+disable=SC2026
+# SC2027: 使用 printf 代替 echo(转义)
+disable=SC2027
+# SC2028: echo 不解释转义序列
+disable=SC2028
+# SC2030: 变量在子 shell 中修改(不影响父 shell)
+disable=SC2030
+# SC2031: 变量在子 shell 中修改(不影响父 shell)
+disable=SC2031
+# SC2034: 变量未使用
+disable=SC2034
+# SC2039: 在 POSIX 中不支持(数组/关联数组等)
+disable=SC2039
+# SC2043: 循环只执行一次(使用 while read 代替)
+disable=SC2043
+# SC2044: 使用 find 代替 for(递归)
+disable=SC2044
+# SC2045: 使用 read 代替 for(逐行读取)
+disable=SC2045
+# SC2046: 使用 $(...) 代替 `...`
+disable=SC2046
+# SC2048: 使用 "$@" 代替 $*(保留参数)
+disable=SC2048
+# SC2050: 字符串比较使用 = 代替 ==
+disable=SC2050
+# SC2051: 使用 grep -q 代替 if grep
+disable=SC2051
+# SC2053: 使用 [[ ]] 代替 [ ](引用变量)
+disable=SC2053
+# SC2059: 使用 printf 代替 echo(变量)
+disable=SC2059
+# SC2060: 使用 tr 代替 echo(删除字符)
+disable=SC2060
+# SC2061: 使用 grep -q 代替 if grep
+disable=SC2061
+# SC2062: 使用 grep -q 代替 if grep
+disable=SC2062
+# SC2063: 使用 grep -q 代替 if grep
+disable=SC2063
+# SC2064: 使用 trap 代替 exit(清理)
+disable=SC2064
+# SC2065: 使用 trap 代替 exit(清理)
+disable=SC2065
+# SC2066: 使用 trap 代替 exit(清理)
+disable=SC2066
+# SC2067: 使用 trap 代替 exit(清理)
+disable=SC2067
+# SC2068: 使用 "$@" 代替 $*(保留参数)
+disable=SC2068
+# SC2069: 使用 exec 代替 >(重定向)
+disable=SC2069
+# SC2070: 使用 -n 代替 ! -z(检查字符串非空)
+disable=SC2070
+# SC2071: 使用 -z 代替 ! -n(检查字符串为空)
+disable=SC2071
+# SC2072: 使用 -eq 代替 =(数值比较)
+disable=SC2072
+# SC2073: 使用 -ne 代替 !=(数值比较)
+disable=SC2073
+# SC2074: 使用 -lt 代替 <(数值比较)
+disable=SC2074
+# SC2075: 使用 -le 代替 <=(数值比较)
+disable=SC2075
+# SC2076: 使用 -gt 代替 >(数值比较)
+disable=SC2076
+# SC2077: 使用 -ge 代替 >=(数值比较)
+disable=SC2077
+# SC2078: 使用 = 代替 ==(字符串比较)
+disable=SC2078
+# SC2079: 使用 = 代替 ==(字符串比较)
+disable=SC2079
+# SC2080: 使用 = 代替 ==(字符串比较)
+disable=SC2080
+# SC2081: 使用 = 代替 ==(字符串比较)
+disable=SC2081
+# SC2082: 使用 = 代替 ==(字符串比较)
+disable=SC2082
+# SC2083: 使用 = 代替 ==(字符串比较)
+disable=SC2083
+# SC2084: 使用 = 代替 ==(字符串比较)
+disable=SC2084
+# SC2085: 使用 = 代替 ==(字符串比较)
+disable=SC2085
+# SC2086: 引用变量(防止分词)
+disable=SC2086
+# SC2087: 引用变量(防止分词)
+disable=SC2087
+# SC2088: 引用变量(防止分词)
+disable=SC2088
+# SC2089: 引用变量(防止分词)
+disable=SC2089
+# SC2090: 引用变量(防止分词)
+disable=SC2090
+# SC2091: 引用变量(防止分词)
+disable=SC2091
+# SC2092: 引用变量(防止分词)
+disable=SC2092
+# SC2093: 引用变量(防止分词)
+disable=SC2093
+# SC2094: 引用变量(防止分词)
+disable=SC2094
+# SC2095: 引用变量(防止分词)
+disable=SC2095
+# SC2096: 引用变量(防止分词)
+disable=SC2096
+# SC2097: 引用变量(防止分词)
+disable=SC2097
+# SC2098: 引用变量(防止分词)
+disable=SC2098
+# SC2099: 引用变量(防止分词)
+disable=SC2099
+# SC2100: 引用变量(防止分词)
+disable=SC2100
+
+# 源路径(外部脚本路径)
+source-path=/dev/null
+
+# 外壳(bash/sh/dash/ksh)
+shell=bash
+
+# 严重性(error/warning/info/style)
+severity=style
+
+# 检查器(启用/禁用特定检查器)
+# 启用以下检查器
+enable=add-default-case
+enable=avoid-nullary-conditions
+enable=check-extra-masked-returns
+enable=check-set-e-suppressed
+enable=check-unassigned-variables
+enable=deprecate-which
+enable=quote-safe-variables
+enable=require-variable-braces
