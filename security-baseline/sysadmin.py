@@ -527,6 +527,11 @@ def get_system_logs(source="journal", lines=100, unit=None, priority=None):
             logs = ["(无 /var/log/messages 或 /var/log/syslog 文件)"]
     else:
         return {"error": "非法日志源: %s(可选 journal/file/dmesg)" % source}
+    # 日志输出截断(防超大日志撑爆响应, 取前 5000 字符)
+    log_text = "\n".join(logs)
+    if len(log_text) > 5000:
+        log_text = log_text[:5000] + "\n... (日志超过 5000 字符, 已截断)"
+        logs = log_text.split("\n")
     return {"source": source, "lines": len(logs), "logs": logs}
 
 
