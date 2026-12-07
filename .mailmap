@@ -1,0 +1,20 @@
+# Git 作者信息映射(统一作者名称与邮箱)
+# 文档: https://git-scm.com/docs/git-shortlog#_mapping_authors
+# 格式: 规范名称 <规范邮箱> 别名名称 <别名邮箱>
+
+# wukaishun(项目创建者/核心维护者)
+wukaishun <wuksh@chinatelecom.cn> wukaishun <wuksh@chinatelecom.cn>
+wukaishun <wuksh@chinatelecom.cn> wukaishun <wuksh@ctyun.cn>
+wukaishun <wuksh@chinatelecom.cn> wukaishun <wuksh@security-baseline.cn>
+wukaishun <wuksh@chinatelecom.cn> wukaishun <wuksh@localhost>
+wukaishun <wuksh@chinatelecom.cn> wukaishun <wuksh@127.0.0.1>
+wukaishun <wuksh@chinatelecom.cn> wukaishun <wuksh@localhost.localdomain>
+
+# 天翼云安全团队(核心维护者)
+天翼云安全团队 <security-baseline@ctyun.cn> 天翼云安全团队 <security-baseline@ctyun.cn>
+天翼云安全团队 <security-baseline@ctyun.cn> 天翼云安全团队 <security@ctyun.cn>
+天翼云安全团队 <security-baseline@ctyun.cn> 天翼云安全团队 <security-baseline@chinatelecom.cn>
+天翼云安全团队 <security-baseline@ctyun.cn> 天翼云安全团队 <security-baseline@security-baseline.cn>
+天翼云安全团队 <security-baseline@ctyun.cn> 天翼云安全团队 <security-baseline@localhost>
+天翼云安全团队 <security-baseline@ctyun.cn> 天翼云安全团队 <security-baseline@127.0.0.1>
+天翼云安全团队 <security-baseline@ctyun.cn> 天翼云安全团队 <security-baseline@localhost.localdomain>
