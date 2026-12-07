@@ -84,8 +84,16 @@ def get_system_info():
         info["uptime"] = out[0].strip()
     # 负载
     rc, out = _run("cat /proc/loadavg 2>/dev/null")
-    if out:
-        info["load"] = out[0].strip()
+    if out and len(out) > 0:
+        # load 格式: '0.00 0.01 0.05 1/123 4567'(1min 5min 15min processes lastpid)
+        # 仅取前 3 个负载值(防异常格式导致解析错误)
+        load_parts = out[0].strip().split()
+        if len(load_parts) >= 3:
+            info["load"] = " ".join(load_parts[:3])
+        else:
+            info["load"] = out[0].strip()
+    else:
+        info["load"] = ""
     # CPU 信息(型号/核数/使用率)
     info["cpu"] = _get_cpu_info()
     # 内存信息(总/已用/可用/使用率)
