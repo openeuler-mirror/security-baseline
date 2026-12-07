@@ -654,6 +654,14 @@ def api_restore(request):
     """还原快照。"""
     body = request.json() or {}
     snap_id = body.get("snapshot_id") or request.query_get("snapshot_id") or "latest"
+    # 快照 ID 格式校验(仅允许 latest 或字母数字/横线/下划线, 防路径遍历或注入)
+    if snap_id != "latest":
+        import re
+        if not re.match(r'^[a-zA-Z0-9_-]+$', str(snap_id)):
+            return _error("非法快照 ID: %s(仅允许字母数字/横线/下划线或 latest)" % snap_id, 400)
+        # 快照 ID 长度防护(防过长 ID 导致缓冲区溢出)
+        if len(str(snap_id)) > 128:
+            return _error("快照 ID 过长(最大 128 字符)", 400)
     try:
         from snapshot import restore_snapshot
         restored, skipped, meta = restore_snapshot(snap_id)
