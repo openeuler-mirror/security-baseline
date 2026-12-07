@@ -1,0 +1,255 @@
+{
+  "dashboard": {
+    "id": null,
+    "uid": "security-baseline",
+    "title": "security-baseline 监控仪表盘",
+    "description": "security-baseline 系统安全基线加固工具监控仪表盘",
+    "tags": ["security-baseline", "security", "baseline", "hardening"],
+    "timezone": "Asia/Shanghai",
+    "editable": true,
+    "graphTooltip": 0,
+    "time": {
+      "from": "now-1h",
+      "to": "now"
+    },
+    "refresh": "30s",
+    "panels": [
+      {
+        "id": 1,
+        "title": "系统信息",
+        "type": "stat",
+        "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+        "targets": [
+          {
+            "expr": "up{job=\"security-baseline\"}",
+            "legendFormat": "在线状态"
+          }
+        ],
+        "options": {
+          "colorMode": "value",
+          "graphMode": "none",
+          "justifyMode": "auto",
+          "orientation": "auto",
+          "reduceOptions": {
+            "calcs": ["lastNotNull"],
+            "fields": "",
+            "values": false
+          },
+          "textMode": "auto"
+        },
+        "fieldConfig": {
+          "defaults": {
+            "mappings": [
+              {"options": {"0": {"text": "离线", "color": "red"}, "1": {"text": "在线", "color": "green"}}, "type": "value"}
+            ],
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {"color": "red", "value": null},
+                {"color": "green", "value": 1}
+              ]
+            },
+            "unit": "none"
+          },
+          "overrides": []
+        }
+      },
+      {
+        "id": 2,
+        "title": "CPU 使用率",
+        "type": "graph",
+        "gridPos": {"x": 6, "y": 0, "w": 9, "h": 8},
+        "targets": [
+          {
+            "expr": "security_baseline_cpu_percent",
+            "legendFormat": "CPU 使用率(%)"
+          }
+        ],
+        "options": {
+          "alertThreshold": true
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "min": 0,
+            "max": 100,
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {"color": "green", "value": null},
+                {"color": "yellow", "value": 70},
+                {"color": "red", "value": 90}
+              ]
+            }
+          },
+          "overrides": []
+        }
+      },
+      {
+        "id": 3,
+        "title": "内存使用率",
+        "type": "graph",
+        "gridPos": {"x": 15, "y": 0, "w": 9, "h": 8},
+        "targets": [
+          {
+            "expr": "security_baseline_mem_percent",
+            "legendFormat": "内存使用率(%)"
+          }
+        ],
+        "options": {
+          "alertThreshold": true
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "min": 0,
+            "max": 100,
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {"color": "green", "value": null},
+                {"color": "yellow", "value": 80},
+                {"color": "red", "value": 95}
+              ]
+            }
+          },
+          "overrides": []
+        }
+      },
+      {
+        "id": 4,
+        "title": "磁盘使用率",
+        "type": "graph",
+        "gridPos": {"x": 0, "y": 4, "w": 6, "h": 8},
+        "targets": [
+          {
+            "expr": "security_baseline_disk_usage_percent",
+            "legendFormat": "磁盘使用率(%)"
+          }
+        ],
+        "options": {
+          "alertThreshold": true
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "min": 0,
+            "max": 100,
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {"color": "green", "value": null},
+                {"color": "yellow", "value": 80},
+                {"color": "red", "value": 95}
+              ]
+            }
+          },
+          "overrides": []
+        }
+      },
+      {
+        "id": 5,
+        "title": "加固项状态",
+        "type": "piechart",
+        "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+        "targets": [
+          {
+            "expr": "security_baseline_items_total",
+            "legendFormat": "{{status}}"
+          }
+        ],
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "right",
+            "values": ["value", "percent"]
+          },
+          "pieType": "pie",
+          "reduceOptions": {
+            "calcs": ["lastNotNull"],
+            "fields": "",
+            "values": false
+          },
+          "tooltip": {
+            "mode": "single",
+            "sort": "none"
+          }
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "none",
+            "mappings": []
+          },
+          "overrides": []
+        }
+      },
+      {
+        "id": 6,
+        "title": "告警历史",
+        "type": "table",
+        "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+        "targets": [
+          {
+            "expr": "security_baseline_alerts_total",
+            "legendFormat": "{{level}}"
+          }
+        ],
+        "options": {
+          "showHeader": true,
+          "sortBy": [
+            {"displayName": "时间", "desc": true}
+          ]
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "none",
+            "mappings": []
+          },
+          "overrides": []
+        }
+      },
+      {
+        "id": 7,
+        "title": "性能历史",
+        "type": "graph",
+        "gridPos": {"x": 0, "y": 16, "w": 24, "h": 8},
+        "targets": [
+          {
+            "expr": "security_baseline_cpu_percent",
+            "legendFormat": "CPU 使用率(%)"
+          },
+          {
+            "expr": "security_baseline_mem_percent",
+            "legendFormat": "内存使用率(%)"
+          },
+          {
+            "expr": "security_baseline_disk_read_mb_s",
+            "legendFormat": "磁盘读取(MB/s)"
+          },
+          {
+            "expr": "security_baseline_disk_write_mb_s",
+            "legendFormat": "磁盘写入(MB/s)"
+          }
+        ],
+        "options": {
+          "alertThreshold": true
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "min": 0,
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {"color": "green", "value": null},
+                {"color": "yellow", "value": 70},
+                {"color": "red", "value": 90}
+              ]
+            }
+          },
+          "overrides": []
+        }
+      }
+    ]
+  }
+}
