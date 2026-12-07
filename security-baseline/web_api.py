@@ -2152,7 +2152,8 @@ def api_system_updates(request):
         if hasattr(request, "query_get"):
             raw = request.query_get("limit")
             if raw and str(raw).isdigit():
-                limit = min(int(raw), 500)
+                # limit 范围防护(1~500, 0 或负数回退默认 100)
+                limit = max(1, min(int(raw), 500))
             security_only = request.query_get("security_only", "").lower() in ("true", "1", "yes")
         result = sysadmin.list_updates(limit=limit, security_only=security_only)
         if "error" in result:
