@@ -1,0 +1,272 @@
+# DeepSource 代码质量配置(自动化代码质量检查)
+# 文档: https://deepsource.io/docs/config/deepsource-toml.html
+
+# 版本
+version = 1
+
+# 分析器配置
+[[analyzers]]
+# Python 分析器
+name = "python"
+enabled = true
+
+  # Python 分析器配置
+  [analyzers.meta]
+  # Python 版本(3.6+)
+  runtime_version = "3.x.x"
+  # 最大行长度(120 字符)
+  max_line_length = 120
+  # 跳过文档字符串检查(项目有自己的文档规范)
+  skip_doc_coverage = true
+  # 类型检查(严格模式)
+  type_checking = "strict"
+
+# 转换器配置
+[[transformers]]
+# Autopep8 转换器(自动格式化)
+name = "autopep8"
+enabled = true
+
+# 测试模式(测试文件匹配)
+test_patterns = [
+  "tests/**",
+  "test_*.py",
+  "*_test.py"
+]
+
+# 排除模式(排除目录/文件)
+exclude_patterns = [
+  "__pycache__/**",
+  "tests/**",
+  "doc/**",
+  "examples/**",
+  ".github/**",
+  ".gitlab/**",
+  ".git/**",
+  ".pytest_cache/**",
+  ".coverage",
+  ".cache/**",
+  "htmlcov/**",
+  ".tox/**",
+  ".nox/**",
+  "coverage.xml",
+  ".hypothesis/**",
+  "venv/**",
+  "env/**",
+  "ENV/**",
+  ".venv/**",
+  ".idea/**",
+  ".vscode/**",
+  ".project",
+  ".pydevproject",
+  ".settings/**",
+  ".DS_Store",
+  "Thumbs.db",
+  "ehthumbs.db",
+  ".Spotlight-V100",
+  ".Trashes",
+  "._*",
+  "*.pyc",
+  "*.pyo",
+  "*.pyd",
+  "*.so",
+  "*.egg",
+  "*.egg-info/**",
+  ".installed.cfg",
+  "build/**",
+  "develop-eggs/**",
+  "dist/**",
+  "downloads/**",
+  "eggs/**",
+  ".eggs/**",
+  "lib/**",
+  "lib64/**",
+  "parts/**",
+  "sdist/**",
+  "var/**",
+  "wheels/**",
+  "*.rpm",
+  "*.tar.gz",
+  "*.zip"
+]
+
+# 问题配置(禁用/启用特定问题)
+[[issues]]
+# 禁用文档字符串问题(项目有自己的文档规范)
+pattern = "missing-docstring"
+enabled = false
+
+[[issues]]
+# 禁用行长度问题(项目使用 120 字符)
+pattern = "line-too-long"
+enabled = false
+
+[[issues]]
+# 禁用函数参数数量问题(项目有大量参数)
+pattern = "too-many-arguments"
+enabled = false
+
+[[issues]]
+# 禁用函数局部变量数量问题(项目有大量局部变量)
+pattern = "too-many-locals"
+enabled = false
+
+[[issues]]
+# 禁用函数分支数量问题(项目有大量分支)
+pattern = "too-many-branches"
+enabled = false
+
+[[issues]]
+# 禁用函数返回数量问题(项目有大量返回)
+pattern = "too-many-return-statements"
+enabled = false
+
+[[issues]]
+# 禁用类属性数量问题(项目有大量类属性)
+pattern = "too-many-instance-attributes"
+enabled = false
+
+[[issues]]
+# 禁用类公共方法数量问题(项目有大量公共方法)
+pattern = "too-many-public-methods"
+enabled = false
+
+[[issues]]
+# 禁用模块行数问题(项目有大模块)
+pattern = "too-many-lines"
+enabled = false
+
+[[issues]]
+# 禁用导入位置问题(项目有条件导入)
+pattern = "import-outside-toplevel"
+enabled = false
+
+[[issues]]
+# 禁用裸 except 问题(项目有通用异常处理)
+pattern = "bare-except"
+enabled = false
+
+[[issues]]
+# 禁用宽泛 except 问题(项目有通用异常处理)
+pattern = "broad-except"
+enabled = false
+
+[[issues]]
+# 禁用未使用变量问题(项目有占位符变量)
+pattern = "unused-variable"
+enabled = false
+
+[[issues]]
+# 禁用未使用参数问题(项目有回调函数)
+pattern = "unused-argument"
+enabled = false
+
+[[issues]]
+# 禁用全局变量问题(项目有模块级配置)
+pattern = "global-statement"
+enabled = false
+
+[[issues]]
+# 禁用重新赋值问题(项目有配置覆盖)
+pattern = "redefined-outer-name"
+enabled = false
+
+[[issues]]
+# 禁用循环导入问题(项目有模块间导入)
+pattern = "cyclic-import"
+enabled = false
+
+[[issues]]
+# 禁用相对导入问题(项目有包内导入)
+pattern = "relative-beyond-top-level"
+enabled = false
+
+[[issues]]
+# 禁用导入错误问题(项目有条件导入)
+pattern = "import-error"
+enabled = false
+
+[[issues]]
+# 禁用未定义变量问题(项目有动态导入)
+pattern = "undefined-variable"
+enabled = false
+
+[[issues]]
+# 禁用属性不存在问题(项目有动态属性)
+pattern = "no-member"
+enabled = false
+
+[[issues]]
+# 禁用参数数量不匹配问题(项目有可变参数)
+pattern = "no-value-for-parameter"
+enabled = false
+
+[[issues]]
+# 禁用类型不匹配问题(项目有动态类型)
+pattern = "assignment-from-no-return"
+enabled = false
+
+[[issues]]
+# 禁用异常类型问题(项目有通用异常)
+pattern = "raising-bad-type"
+enabled = false
+
+[[issues]]
+# 禁用不推荐的函数问题(项目有兼容性考虑)
+pattern = "deprecated-method"
+enabled = false
+
+[[issues]]
+# 禁用不推荐的模块问题(项目有兼容性考虑)
+pattern = "deprecated-module"
+enabled = false
+
+[[issues]]
+# 禁用不推荐的类问题(项目有兼容性考虑)
+pattern = "deprecated-class"
+enabled = false
+
+[[issues]]
+# 禁用不推荐的函数参数问题(项目有兼容性考虑)
+pattern = "deprecated-argument"
+enabled = false
+
+[[issues]]
+# 禁用不推荐的函数返回值问题(项目有兼容性考虑)
+pattern = "deprecated-return"
+enabled = false
+
+[[issues]]
+# 禁用不推荐的函数调用问题(项目有兼容性考虑)
+pattern = "deprecated-call"
+enabled = false
+
+[[issues]]
+# 禁用不推荐的函数定义问题(项目有兼容性考虑)
+pattern = "deprecated-def"
+enabled = false
+
+[[issues]]
+# 禁用不推荐的函数装饰器问题(项目有兼容性考虑)
+pattern = "deprecated-decorator"
+enabled = false
+
+[[issues]]
+# 禁用不推荐的函数装饰器参数问题(项目有兼容性考虑)
+pattern = "deprecated-decorator-argument"
+enabled = false
+
+[[issues]]
+# 禁用不推荐的函数装饰器返回值问题(项目有兼容性考虑)
+pattern = "deprecated-decorator-return"
+enabled = false
+
+[[issues]]
+# 禁用不推荐的函数装饰器调用问题(项目有兼容性考虑)
+pattern = "deprecated-decorator-call"
+enabled = false
+
+[[issues]]
+# 禁用不推荐的函数装饰器定义问题(项目有兼容性考虑)
+pattern = "deprecated-decorator-def"
+enabled = false
