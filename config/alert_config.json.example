@@ -1,0 +1,49 @@
+{
+  "channels": {
+    "wecom": {
+      "enabled": true,
+      "webhook_keys": [
+        "key1",
+        "key2"
+      ]
+    },
+    "webhook": {
+      "enabled": false,
+      "webhook_url": "https://example.com/webhook"
+    },
+    "script": {
+      "enabled": false,
+      "script_path": "/usr/local/bin/alert.sh"
+    }
+  },
+  "rules": {
+    "fix_failed": {
+      "enabled": true,
+      "level": "high"
+    },
+    "check_failed_high": {
+      "enabled": true,
+      "level": "medium"
+    },
+    "integrity_change": {
+      "enabled": true,
+      "level": "critical"
+    },
+    "cert_expiring": {
+      "enabled": true,
+      "level": "high"
+    },
+    "security_update": {
+      "enabled": true,
+      "level": "medium"
+    },
+    "disk_full": {
+      "enabled": true,
+      "level": "critical"
+    },
+    "service_failed": {
+      "enabled": true,
+      "level": "critical"
+    }
+  }
+}
