@@ -1977,6 +1977,15 @@ def api_system_cron_add(request):
     comment = (body.get("comment") or "").strip()
     if not schedule or not command:
         return _error("缺少必填参数 schedule/command", 400)
+    # 参数长度防护(防过长 schedule/command 导致缓冲区溢出或命令注入)
+    if len(schedule) > 100:
+        return _error("schedule 过长(最大 100 字符)", 400)
+    if len(command) > 1000:
+        return _error("command 过长(最大 1000 字符)", 400)
+    if user and len(user) > 32:
+        return _error("user 过长(最大 32 字符)", 400)
+    if comment and len(comment) > 200:
+        return _error("comment 过长(最大 200 字符)", 400)
     try:
         import sysadmin
         success, msg = sysadmin.add_cron_job(schedule, command, user=user, comment=comment)
