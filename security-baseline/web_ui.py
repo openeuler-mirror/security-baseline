@@ -428,9 +428,11 @@ tr:hover { background: #f8f9fa; }
         <div class="actions" style="margin-bottom:10px">
           <button class="btn btn-primary" onclick="showTestAlertModal()">📤 发送测试告警</button>
           <button class="btn btn-warning" onclick="loadAlertHistory()">📜 告警历史</button>
+          <button class="btn btn-success" onclick="runAlertChecks()">🔍 一键巡检</button>
           <span id="alertChannelBadge" class="sec-badge" style="display:none"></span>
         </div>
         <div id="alertChannelsTable"><div class="loading">加载中...</div></div>
+        <div id="alertCheckResult" style="display:none;margin-top:14px"></div>
         <div id="alertRulesTable" style="margin-top:16px"><div class="loading">加载中...</div></div>
       </div>
       <div class="sysadmin-section">
@@ -2722,6 +2724,85 @@ function loadAlertHistory() {
     }
     showModal('告警历史', html);
   });
+}
+
+// 一键巡检(文件完整性/证书/安全更新/关键服务 全部告警检查)
+function runAlertChecks() {
+  const resultEl = document.getElementById('alertCheckResult');
+  resultEl.style.display = 'block';
+  resultEl.innerHTML = '<div class="loading">正在巡检(文件完整性/证书/安全更新/关键服务)...</div>';
+  showToast('正在执行一键巡检...', 'info');
+  api('/api/system/alerts/check', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({})}).then(d => {
+    if (d.error) { resultEl.innerHTML = '<div class="error">巡检失败: ' + d.error + '</div>'; return; }
+    renderAlertCheckResult(d);
+    // 巡检后刷新告警历史(新触发的告警会记录)
+    setTimeout(() => { if (document.getElementById('alertChannelsTable')) loadAlertConfig(); }, 500);
+  }).catch(e => {
+    if (e && e.need_login) return;
+    resultEl.innerHTML = '<div class="error">巡检请求失败</div>';
+  });
+}
+
+// 巡检结果展示(各告警检查结果卡片 + 汇总)
+function renderAlertCheckResult(d) {
+  const resultEl = document.getElementById('alertCheckResult');
+  const categories = [
+    ['integrity', '文件完整性', 'changes', '个变更'],
+    ['cert', '证书到期', 'expiring', '个即将到期'],
+    ['update', '安全更新', 'count', '个安全更新'],
+    ['service', '关键服务', 'failed', '个失败'],
+  ];
+  let html = '<div style="background:#f8f9fa;border-radius:8px;padding:14px;margin-bottom:10px">' +
+    '<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px">' +
+    '<b>一键巡检结果</b> <span style="color:#7f8c8d;font-size:12px">' + (d.ts || '') + '</span>' +
+    '<span style="margin-left:auto">' +
+    (d.total_alerts > 0
+      ? '<span class="badge fail">触发 ' + d.total_alerts + ' 个告警</span>'
+      : '<span class="badge ok">无告警触发</span>') +
+    (d.total_sent > 0 ? ' <span class="badge ok">发送 ' + d.total_sent + ' 条</span>' : '') +
+    '</span></div>';
+  // 各检查结果卡片(4 宫格)
+  html += '<div style="display:flex;gap:12px;flex-wrap:wrap">';
+  categories.forEach(([key, name, countKey, countLabel]) => {
+    const sub = d[key] || {};
+    const count = sub[countKey] || 0;
+    const alerted = sub.alerted;
+    const sent = sub.sent || 0;
+    const cardColor = alerted ? '#c0392b' : count > 0 ? '#e67e22' : '#27ae60';
+    const cardBg = alerted ? '#fdf6f5' : count > 0 ? '#fef9e7' : '#f0f9f0';
+    const statusText = alerted ? '已触发告警' : count > 0 ? '需关注' : '正常';
+    html += '<div style="flex:1;min-width:160px;background:' + cardBg + ';border-radius:8px;padding:12px;border-left:4px solid ' + cardColor + '">' +
+      '<div style="font-weight:600;font-size:14px;margin-bottom:6px">' + name + '</div>' +
+      '<div style="font-size:22px;font-weight:700;color:' + cardColor + '">' + count + '</div>' +
+      '<div style="font-size:12px;color:#7f8c8d">' + countLabel + '</div>' +
+      '<div style="margin-top:8px;font-size:12px">' +
+      '<span style="color:' + cardColor + ';font-weight:600">' + statusText + '</span>' +
+      (sent > 0 ? ' <span style="color:#27ae60">(已发送 ' + sent + ')</span>' : '') +
+      '</div>' +
+      (sub.message ? '<div style="font-size:11px;color:#95a5a6;margin-top:4px;word-break:break-all">' + sub.message.substring(0, 50) + '</div>' : '') +
+      '</div>';
+  });
+  html += '</div>';
+  // 详细结果(可折叠)
+  html += '<details style="margin-top:10px;font-size:12px"><summary style="color:#3498db;cursor:pointer">查看详细结果</summary>' +
+    '<pre style="background:#2c3e50;color:#ecf0f1;padding:10px;border-radius:4px;font-size:11px;max-height:240px;overflow:auto;margin-top:8px">' +
+    _escapeHtml(JSON.stringify(d, null, 2)) + '</pre></details>';
+  html += '</div>';
+  resultEl.innerHTML = html;
+  // 汇总提示
+  if (d.total_alerts > 0) {
+    showToast('巡检完成: 触发 ' + d.total_alerts + ' 个告警, 发送 ' + d.total_sent + ' 条通知', 'warning');
+  } else {
+    showToast('巡检完成: 无告警触发, 各检查项正常', 'success');
+  }
+}
+
+// HTML 转义(防 XSS, 详细结果展示用)
+function _escapeHtml(text) {
+  if (typeof text !== 'string') return String(text);
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 // 审计日志查看(操作记录/动作过滤/时间范围/详情)
