@@ -1,0 +1,211 @@
+# Pre-commit 配置(代码质量检查钩子)
+# 文档: https://pre-commit.com/
+# 安装: pip install pre-commit && pre-commit install
+
+# 仓库配置
+repos:
+  # Pre-commit 官方钩子(通用检查)
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.4.0
+    hooks:
+      # 检查 YAML 语法
+      - id: check-yaml
+        # 排除文件/目录
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查 JSON 语法
+      - id: check-json
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查添加的私有密钥
+      - id: detect-private-key
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查大文件(超过 1MB)
+      - id: check-added-large-files
+        args: ['--maxkb=1024']
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查合并冲突标记
+      - id: check-merge-conflict
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查 AST(语法错误)
+      - id: check-ast
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查字节顺序标记(BOM)
+      - id: check-byte-order-marker
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查执行位(可执行文件)
+      - id: check-executables-have-shebangs
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查 shebang(脚本第一行)
+      - id: check-shebang-scripts-are-executable
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查行尾空格
+      - id: trailing-whitespace
+        # Markdown 文件允许行尾空格(用于换行)
+        exclude: \.md$
+      # 检查文件末尾新行
+      - id: end-of-file-fixer
+        # Markdown 文件允许末尾无新行
+        exclude: \.md$
+      # 检查混合行尾(LF/CRLF)
+      - id: mixed-line-ending
+        args: ['--fix=lf']
+      # 检查大小写冲突(文件名)
+      - id: check-case-conflict
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查 symlink(符号链接)
+      - id: check-symlinks
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查 destroyed symlinks(损坏的符号链接)
+      - id: destroyed-symlinks
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查 vcs 永久链接(不应提交)
+      - id: check-vcs-permalinks
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查 XML 语法
+      - id: check-xml
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查 TOML 语法
+      - id: check-toml
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查非法 Windows 文件名
+      - id: check-illegal-windows-names
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 修复行尾空格
+      - id: trailing-whitespace-fixer
+        exclude: \.md$
+      # 修复要求文本文件
+      - id: requirements-txt-fixer
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 修复排序 requirements.txt
+      - id: sort-simple-yaml
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 修复文件名(规范化)
+      - id: file-contents-sorter
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+      # 检查 shebang(脚本第一行)
+      - id: check-shebang-scripts-are-executable
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+
+  # Autopep8 钩子(Python 代码格式化)
+  - repo: https://github.com/pre-commit/mirrors-autopep8
+    rev: v2.0.2
+    hooks:
+      - id: autopep8
+        # Autopep8 参数(最大行长度 120, 缩进 4 空格)
+        args: ['--max-line-length=120', '--indent-size=4', '--in-place']
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+
+  # Pylint 钩子(Python 代码质量检查)
+  - repo: https://github.com/pre-commit/mirrors-pylint
+    rev: v3.0.0a5
+    hooks:
+      - id: pylint
+        # Pylint 参数(配置文件 .pylintrc)
+        args: ['--rcfile=.pylintrc']
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+
+  # Bandit 钩子(Python 安全检查)
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.7.5
+    hooks:
+      - id: bandit
+        # Bandit 参数(递归, 排除测试)
+        args: ['-r', '-ll', '-x', 'tests/']
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+
+  # Shellcheck 钩子(Shell 脚本检查)
+  - repo: https://github.com/koalaman/shellcheck-precommit
+    rev: v0.9.0
+    hooks:
+      - id: shellcheck
+        # Shellcheck 参数(严重性 style)
+        args: ['--severity=style']
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+
+  # Yamllint 钩子(YAML 文档检查)
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.32.0
+    hooks:
+      - id: yamllint
+        # Yamllint 参数(配置文件 .yamllint.yml)
+        args: ['-c', '.yamllint.yml']
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+
+  # Markdownlint 钩子(Markdown 文档检查)
+  - repo: https://github.com/markdownlint/markdownlint
+    rev: v0.12.0
+    hooks:
+      - id: markdownlint
+        # Markdownlint 参数(配置文件 .markdownlint.json)
+        args: ['-c', '.markdownlint.json']
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+
+  # JSONLint 钩子(JSON 文档检查)
+  - repo: https://github.com/pre-commit/mirrors-eslint
+    rev: v8.44.0
+    hooks:
+      - id: eslint
+        # ESLint 参数(配置文件 .jsonlintrc)
+        args: ['--config', '.jsonlintrc']
+        files: \.json$
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+
+  # Dockerfile 检查
+  - repo: https://github.com/hadolint/hadolint
+    rev: v2.12.0
+    hooks:
+      - id: hadolint
+        # Hadolint 参数(配置文件 .hadolint.yaml)
+        args: ['--config', '.hadolint.yaml']
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+
+  # Docker Compose 检查
+  - repo: https://github.com/IamTheFij/docker-pre-commit
+    rev: v2.1.1
+    hooks:
+      - id: docker-compose-check
+        exclude: ^(doc/|examples/|\.github/|\.gitlab/|tests/)
+
+  # 自定义钩子(项目特定检查)
+  - repo: local
+    hooks:
+      # 运行单元测试
+      - id: run-tests
+        name: Run unit tests
+        entry: python3 tests/run_tests.py
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [commit]
+
+      # 检查提交信息格式
+      - id: check-commit-message
+        name: Check commit message format
+        entry: python3 -c "
+          import sys
+          msg = sys.argv[1]
+          if not msg or len(msg) > 50:
+              print('Commit message title too long (max 50 chars)')
+              sys.exit(1)
+          if not msg[0].isupper():
+              print('Commit message title must start with uppercase')
+              sys.exit(1)
+          sys.exit(0)
+          "
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [commit-msg]
+
+# 全局配置
+# 默认钩子阶段(commit)
+default_stages: [commit]
+
+# 默认语言版本(Python 3.6+)
+default_language_version:
+  python: python3
+
+# 失败时继续(不阻断提交)
+fail_fast: false
+
+# 最小 pre-commit 版本(2.0.0)
+minimum_pre_commit_version: 2.0.0
