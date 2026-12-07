@@ -391,6 +391,39 @@ tr:hover { background: #f8f9fa; }
         <div id="sysLogsView" class="log-view"><div class="loading">加载中...</div></div>
       </div>
       <div class="sysadmin-section">
+        <h3>📝 审计日志 <button class="btn btn-sm btn-warning" onclick="loadAuditLogs()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <select id="auditAction" onchange="loadAuditLogs()" style="padding:6px">
+            <option value="">全部动作</option>
+            <option value="fix">加固(fix)</option>
+            <option value="restore">还原(restore)</option>
+            <option value="recovery">回滚(recovery)</option>
+            <option value="service_start">启动服务</option>
+            <option value="service_stop">停止服务</option>
+            <option value="service_restart">重启服务</option>
+            <option value="kill_process">结束进程</option>
+            <option value="terminal">终端命令</option>
+            <option value="set_hostname">设置主机名</option>
+            <option value="set_selinux_mode">SELinux 模式</option>
+            <option value="add_cron_job">添加计划任务</option>
+            <option value="delete_cron_job">删除计划任务</option>
+            <option value="add_watch_file">添加监控文件</option>
+            <option value="remove_watch_file">移除监控文件</option>
+            <option value="clear_perf_history">清空性能历史</option>
+          </select>
+          <input id="auditItemId" placeholder="加固项 ID(可选)" style="width:120px">
+          <select id="auditLimit" onchange="loadAuditLogs()" style="padding:6px">
+            <option value="50">50 条</option>
+            <option value="100" selected>100 条</option>
+            <option value="200">200 条</option>
+            <option value="500">500 条</option>
+          </select>
+          <button class="btn btn-primary" onclick="loadAuditLogs()">🔍 查询</button>
+          <span id="auditLogSize" style="color:#7f8c8d;font-size:12px;margin-left:auto"></span>
+        </div>
+        <div id="auditLogsTable"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
         <h3>⏰ 计划任务(crontab) <button class="btn btn-sm btn-warning" onclick="loadCronJobs()" style="margin-left:10px">🔄</button></h3>
         <div class="actions" style="margin-bottom:10px">
           <button class="btn btn-primary" onclick="showAddCronModal()">➕ 添加任务</button>
@@ -2394,6 +2427,78 @@ function setSelinuxMode(mode) {
   });
 }
 
+// 审计日志查看(操作记录/动作过滤/时间范围/详情)
+function loadAuditLogs() {
+  const action = document.getElementById('auditAction').value;
+  const itemId = document.getElementById('auditItemId').value.trim();
+  const limit = document.getElementById('auditLimit').value;
+  let url = '/api/audit?limit=' + limit;
+  if (action) url += '&action=' + encodeURIComponent(action);
+  if (itemId) url += '&item_id=' + encodeURIComponent(itemId);
+  api(url).then(d => {
+    if (d.error) { document.getElementById('auditLogsTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    renderAuditLogs(d.entries || [], d.total, d.log_size);
+  }).catch(() => {
+    document.getElementById('auditLogsTable').innerHTML = '<div class="error">加载审计日志失败</div>';
+  });
+}
+
+function renderAuditLogs(entries, total, logSize) {
+  const sizeEl = document.getElementById('auditLogSize');
+  if (sizeEl && logSize) {
+    const sizeKB = (logSize / 1024).toFixed(1);
+    sizeEl.textContent = '日志大小: ' + sizeKB + ' KB | 共 ' + (total || 0) + ' 条';
+  }
+  let html = '<table><thead><tr><th>时间</th><th>动作</th><th>加固项</th><th>结果</th><th>详情</th><th>操作者</th></tr></thead><tbody>';
+  if (entries.length === 0) {
+    html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6;padding:2em">(无审计日志记录)</td></tr>';
+  }
+  entries.forEach(e => {
+    const actionBadge = _auditActionBadge(e.action);
+    const resultBadge = e.result === 'success' ? '<span class="badge ok">成功</span>'
+      : e.result === 'failed' ? '<span class="badge fail">失败</span>'
+      : '<span class="badge medium">' + (e.result || '-') + '</span>';
+    const rowClass = e.result === 'failed' ? 'row-fail' : '';
+    html += '<tr class="' + rowClass + '"><td style="font-size:12px">' + (e.ts || '-') + '</td>' +
+      '<td>' + actionBadge + '</td>' +
+      '<td>' + (e.item_id ? '<code>' + e.item_id + '</code>' : '-') + '</td>' +
+      '<td>' + resultBadge + '</td>' +
+      '<td style="font-size:12px;word-break:break-all;max-width:280px">' + (e.detail || '-').substring(0, 60) + '</td>' +
+      '<td style="font-size:12px">' + (e.operator || '-') + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  document.getElementById('auditLogsTable').innerHTML = html;
+}
+
+// 审计动作徽章(按动作类型着色)
+function _auditActionBadge(action) {
+  const actionMap = {
+    'fix': ['加固', '#3498db'],
+    'restore': ['还原', '#e67e22'],
+    'recovery': ['回滚', '#9b59b6'],
+    'service_start': ['启动服务', '#27ae60'],
+    'service_stop': ['停止服务', '#c0392b'],
+    'service_restart': ['重启服务', '#e67e22'],
+    'service_reload': ['重载服务', '#3498db'],
+    'service_enable': ['启用自启', '#27ae60'],
+    'service_disable': ['禁用自启', '#c0392b'],
+    'kill_process': ['结束进程', '#c0392b'],
+    'terminal': ['终端命令', '#3498db'],
+    'set_hostname': ['设置主机名', '#e67e22'],
+    'set_selinux_mode': ['SELinux 模式', '#9b59b6'],
+    'add_cron_job': ['添加计划任务', '#27ae60'],
+    'delete_cron_job': ['删除计划任务', '#c0392b'],
+    'add_watch_file': ['添加监控文件', '#3498db'],
+    'remove_watch_file': ['移除监控文件', '#c0392b'],
+    'clear_perf_history': ['清空性能历史', '#c0392b'],
+    'service_fix': ['服务加固', '#3498db'],
+    'interrupted': ['中断', '#e67e22'],
+    'acknowledged': ['已确认', '#95a5a6'],
+  };
+  const info = actionMap[action] || [action || '-', '#7f8c8d'];
+  return '<span style="background:' + info[1] + ';color:#fff;padding:2px 8px;border-radius:3px;font-size:12px">' + info[0] + '</span>';
+}
+
 function loadCronJobs() {
   const user = document.getElementById('cronUser').value.trim();
   let url = '/api/system/cron';
@@ -2949,6 +3054,7 @@ document.querySelectorAll('.tab').forEach(tab => {
       loadDiskIO();
       loadSysctl();
       loadPerfHistory();
+      loadAuditLogs();
     }
     if (tab.dataset.tab === 'users') loadUsers();
   });
