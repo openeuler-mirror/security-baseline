@@ -424,6 +424,16 @@ tr:hover { background: #f8f9fa; }
         <div id="auditLogsTable"><div class="loading">加载中...</div></div>
       </div>
       <div class="sysadmin-section">
+        <h3>🔔 告警通知 <button class="btn btn-sm btn-warning" onclick="loadAlertConfig()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <button class="btn btn-primary" onclick="showTestAlertModal()">📤 发送测试告警</button>
+          <button class="btn btn-warning" onclick="loadAlertHistory()">📜 告警历史</button>
+          <span id="alertChannelBadge" class="sec-badge" style="display:none"></span>
+        </div>
+        <div id="alertChannelsTable"><div class="loading">加载中...</div></div>
+        <div id="alertRulesTable" style="margin-top:16px"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
         <h3>⏰ 计划任务(crontab) <button class="btn btn-sm btn-warning" onclick="loadCronJobs()" style="margin-left:10px">🔄</button></h3>
         <div class="actions" style="margin-bottom:10px">
           <button class="btn btn-primary" onclick="showAddCronModal()">➕ 添加任务</button>
@@ -2427,6 +2437,293 @@ function setSelinuxMode(mode) {
   });
 }
 
+// 告警通知管理(通知渠道配置/告警规则/告警历史/测试发送)
+let alertConfigData = null;
+
+function loadAlertConfig() {
+  api('/api/system/alerts/config').then(d => {
+    if (d.error) { document.getElementById('alertChannelsTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    alertConfigData = d;
+    renderAlertChannels(d.channels || {});
+    renderAlertRules(d.rules || {});
+    // 渠道启用状态徽章
+    const badge = document.getElementById('alertChannelBadge');
+    const enabledChannels = Object.entries(d.channels || {}).filter(([k, v]) => v && v.enabled);
+    if (badge) {
+      if (enabledChannels.length > 0) {
+        badge.style.display = 'inline-block';
+        badge.textContent = '✓ ' + enabledChannels.length + ' 个渠道已启用';
+        badge.className = 'sec-badge sec-badge-ok';
+      } else {
+        badge.style.display = 'inline-block';
+        badge.textContent = '⚠️ 无启用渠道';
+        badge.className = 'sec-badge sec-badge-warning';
+      }
+    }
+  }).catch(() => {
+    document.getElementById('alertChannelsTable').innerHTML = '<div class="error">加载告警配置失败</div>';
+  });
+}
+
+// 通知渠道配置表(wecom/webhook/script 启用状态与配置)
+function renderAlertChannels(channels) {
+  const channelNames = {
+    wecom: '企业微信机器人',
+    webhook: '自定义 Webhook',
+    script: '自定义脚本',
+  };
+  let html = '<h4>通知渠道(' + Object.keys(channels).length + ' 个)</h4>';
+  html += '<table><thead><tr><th>渠道</th><th>类型</th><th>启用状态</th><th>配置</th><th>操作</th></tr></thead><tbody>';
+  for (const [key, cfg] of Object.entries(channels)) {
+    const enabledBadge = cfg && cfg.enabled ? '<span class="badge ok">已启用</span>' : '<span class="badge medium">未启用</span>';
+    let configText = '';
+    if (key === 'wecom') {
+      const keys = (cfg && cfg.webhook_keys) || [];
+      configText = keys.length > 0 ? keys.length + ' 个 webhook key' : '(未配置 key)';
+    } else if (key === 'webhook') {
+      configText = (cfg && cfg.url) ? cfg.url.substring(0, 40) : '(未配置 URL)';
+    } else if (key === 'script') {
+      configText = (cfg && cfg.path) ? cfg.path : '(未配置脚本)';
+    }
+    html += '<tr><td>' + (channelNames[key] || key) + '</td><td><code>' + key + '</code></td><td>' + enabledBadge + '</td>' +
+      '<td style="font-size:12px;color:#7f8c8d">' + configText + '</td>' +
+      '<td><button class="btn btn-primary btn-sm" onclick="showChannelConfigModal(\'' + key + '\')">配置</button></td></tr>';
+  }
+  html += '</tbody></table>';
+  document.getElementById('alertChannelsTable').innerHTML = html;
+}
+
+// 告警规则表(启用状态/级别/说明)
+function renderAlertRules(rules) {
+  let html = '<h4>告警规则(' + Object.keys(rules).length + ' 个)</h4>';
+  html += '<table><thead><tr><th>规则</th><th>说明</th><th>启用状态</th><th>级别</th><th>操作</th></tr></thead><tbody>';
+  for (const [key, rule] of Object.entries(rules)) {
+    const enabledBadge = rule && rule.enabled ? '<span class="badge ok">启用</span>' : '<span class="badge medium">禁用</span>';
+    const levelBadge = _alertLevelBadge(rule && rule.level);
+    html += '<tr><td><code style="font-size:12px">' + key + '</code></td>' +
+      '<td style="font-size:12px">' + (rule && rule.description || '-') + '</td>' +
+      '<td>' + enabledBadge + '</td><td>' + levelBadge + '</td>' +
+      '<td><button class="btn btn-' + (rule && rule.enabled ? 'warning' : 'success') + ' btn-sm" onclick="toggleAlertRule(\'' + key + '\',' + (rule && rule.enabled ? 'false' : 'true') + ')">' + (rule && rule.enabled ? '禁用' : '启用') + '</button> ' +
+      '<button class="btn btn-primary btn-sm" onclick="showRuleLevelModal(\'' + key + '\')">级别</button></td></tr>';
+  }
+  html += '</tbody></table>';
+  document.getElementById('alertRulesTable').innerHTML = html;
+}
+
+// 告警级别徽章(critical红/high橙/medium蓝/low灰)
+function _alertLevelBadge(level) {
+  const map = {
+    critical: ['严重', '#c0392b'],
+    high: ['高', '#e67e22'],
+    medium: ['中', '#3498db'],
+    low: ['低', '#95a5a6'],
+  };
+  const info = map[level] || [level || '-', '#7f8c8d'];
+  return '<span style="background:' + info[1] + ';color:#fff;padding:2px 8px;border-radius:3px;font-size:12px">' + info[0] + '</span>';
+}
+
+// 通知渠道配置弹窗(按渠道类型显示配置字段)
+function showChannelConfigModal(channel) {
+  const channelNames = {wecom: '企业微信机器人', webhook: '自定义 Webhook', script: '自定义脚本'};
+  const cfg = (alertConfigData && alertConfigData.channels && alertConfigData.channels[channel]) || {};
+  let fieldsHtml = '';
+  if (channel === 'wecom') {
+    const keys = (cfg.webhook_keys || []).join('\n');
+    fieldsHtml = '<div class="form-group"><label>Webhook Keys(每行一个, 企业微信机器人 key)</label>' +
+      '<textarea id="ccWebhookKeys" rows="3" style="width:100%;font-family:monospace;font-size:12px" placeholder="a30ddcea-b52a-4b2a-9103-659454c8ccbf">' + keys + '</textarea></div>';
+  } else if (channel === 'webhook') {
+    fieldsHtml = '<div class="form-group"><label>Webhook URL(POST JSON)</label>' +
+      '<input id="ccWebhookUrl" value="' + (cfg.url || '') + '" placeholder="https://example.com/webhook"></div>';
+  } else if (channel === 'script') {
+    fieldsHtml = '<div class="form-group"><label>通知脚本路径(接收 JSON 参数)</label>' +
+      '<input id="ccScriptPath" value="' + (cfg.path || '') + '" placeholder="/usr/local/bin/notify.sh"></div>';
+  }
+  const enabledChecked = cfg.enabled ? 'checked' : '';
+  let html = '<h3>配置通知渠道: ' + (channelNames[channel] || channel) + '</h3>' +
+    '<div class="form-group"><label><input type="checkbox" id="ccEnabled" ' + enabledChecked + '> 启用此渠道</label></div>' +
+    fieldsHtml +
+    '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+    '<button class="btn" onclick="hideModal()">取消</button>' +
+    '<button class="btn btn-warning" onclick="testChannelFromModal(\'' + channel + '\')">测试发送</button>' +
+    '<button class="btn btn-primary" onclick="saveChannelConfig(\'' + channel + '\')">保存</button></div>';
+  showModal('配置通知渠道', html);
+}
+
+// 保存通知渠道配置(按渠道类型收集字段)
+function saveChannelConfig(channel) {
+  const enabled = document.getElementById('ccEnabled').checked;
+  let settings = {enabled: enabled};
+  if (channel === 'wecom') {
+    const keysText = document.getElementById('ccWebhookKeys').value.trim();
+    settings.webhook_keys = keysText ? keysText.split('\n').map(k => k.trim()).filter(k => k) : [];
+  } else if (channel === 'webhook') {
+    settings.url = document.getElementById('ccWebhookUrl').value.trim();
+  } else if (channel === 'script') {
+    settings.path = document.getElementById('ccScriptPath').value.trim();
+  }
+  api('/api/system/alerts/channel', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({channel: channel, settings: settings})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) {
+      hideModal();
+      loadAlertConfig();
+    }
+  });
+}
+
+// 测试渠道发送(配置弹窗内测试按钮)
+function testChannelFromModal(channel) {
+  saveChannelConfigSilent(channel, () => {
+    api('/api/system/alerts/test', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({channel: channel, title: '测试告警', message: '这是一条来自 security-baseline 的测试告警消息, 验证通知渠道配置是否正常。'})}).then(d => {
+      const results = d.results || [];
+      if (d.success && results.length > 0 && results[0].success) {
+        showToast('测试告警发送成功(' + channel + ')', 'success');
+      } else {
+        const errMsg = results.length > 0 ? results[0].message : (d.error || '发送失败');
+        showToast('测试告警发送失败: ' + errMsg, 'error');
+      }
+    });
+  });
+}
+
+// 静默保存渠道配置(测试前先保存, 不弹 toast)
+function saveChannelConfigSilent(channel, callback) {
+  const enabled = document.getElementById('ccEnabled').checked;
+  let settings = {enabled: enabled};
+  if (channel === 'wecom') {
+    const keysText = document.getElementById('ccWebhookKeys').value.trim();
+    settings.webhook_keys = keysText ? keysText.split('\n').map(k => k.trim()).filter(k => k) : [];
+  } else if (channel === 'webhook') {
+    settings.url = document.getElementById('ccWebhookUrl').value.trim();
+  } else if (channel === 'script') {
+    settings.path = document.getElementById('ccScriptPath').value.trim();
+  }
+  api('/api/system/alerts/channel', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({channel: channel, settings: settings})}).then(() => {
+    if (callback) callback();
+  });
+}
+
+// 切换告警规则启用状态(启用/禁用)
+function toggleAlertRule(ruleName, enabled) {
+  api('/api/system/alerts/rule', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({rule: ruleName, settings: {enabled: enabled}})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    loadAlertConfig();
+  });
+}
+
+// 告警规则级别设置弹窗(critical/high/medium/low)
+function showRuleLevelModal(ruleName) {
+  const rule = (alertConfigData && alertConfigData.rules && alertConfigData.rules[ruleName]) || {};
+  const currentLevel = rule.level || 'medium';
+  const levels = [['critical', '严重(立即处理)'], ['high', '高(优先处理)'], ['medium', '中(常规关注)'], ['low', '低(信息提示)']];
+  let optionsHtml = '';
+  levels.forEach(([val, label]) => {
+    const selected = val === currentLevel ? 'selected' : '';
+    optionsHtml += '<option value="' + val + '" ' + selected + '>' + label + '</option>';
+  });
+  let html = '<h3>设置告警级别: ' + ruleName + '</h3>' +
+    '<p style="color:#7f8c8d;font-size:13px">' + (rule.description || '-') + '</p>' +
+    '<div class="form-group"><label>告警级别</label><select id="rlLevel">' + optionsHtml + '</select></div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+    '<button class="btn" onclick="hideModal()">取消</button>' +
+    '<button class="btn btn-primary" onclick="saveRuleLevel(\'' + ruleName + '\')">保存</button></div>';
+  showModal('设置告警级别', html);
+}
+
+function saveRuleLevel(ruleName) {
+  const level = document.getElementById('rlLevel').value;
+  api('/api/system/alerts/rule', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({rule: ruleName, settings: {level: level}})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) {
+      hideModal();
+      loadAlertConfig();
+    }
+  });
+}
+
+// 发送测试告警弹窗(选择渠道或全部启用渠道)
+function showTestAlertModal() {
+  const channels = (alertConfigData && alertConfigData.channels) || {};
+  const enabledChannels = Object.entries(channels).filter(([k, v]) => v && v.enabled);
+  let optionsHtml = '<option value="">全部启用渠道(' + enabledChannels.length + ' 个)</option>';
+  enabledChannels.forEach(([key, cfg]) => {
+    const names = {wecom: '企业微信机器人', webhook: '自定义 Webhook', script: '自定义脚本'};
+    optionsHtml += '<option value="' + key + '">' + (names[key] || key) + '</option>';
+  });
+  let html = '<h3>发送测试告警</h3>' +
+    '<div class="form-group"><label>目标渠道</label><select id="taChannel">' + optionsHtml + '</select></div>' +
+    '<div class="form-group"><label>告警标题</label><input id="taTitle" value="测试告警"></div>' +
+    '<div class="form-group"><label>告警内容</label><textarea id="taMessage" rows="3" style="width:100%">这是一条来自 security-baseline 的测试告警消息, 验证通知渠道配置是否正常。</textarea></div>' +
+    '<div id="taResult" style="min-height:40px;margin:10px 0"></div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+    '<button class="btn" onclick="hideModal()">关闭</button>' +
+    '<button class="btn btn-primary" onclick="sendTestAlert()">发送测试</button></div>';
+  showModal('发送测试告警', html);
+}
+
+function sendTestAlert() {
+  const channel = document.getElementById('taChannel').value;
+  const title = document.getElementById('taTitle').value.trim() || '测试告警';
+  const message = document.getElementById('taMessage').value.trim() || '测试消息';
+  const resultEl = document.getElementById('taResult');
+  resultEl.innerHTML = '<div class="loading">发送中...</div>';
+  api('/api/system/alerts/test', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({channel: channel || null, title: title, message: message})}).then(d => {
+    const results = d.results || [];
+    if (d.success && d.sent_count > 0) {
+      resultEl.innerHTML = '<div style="background:#d4edda;color:#155724;padding:12px;border-radius:6px;border-left:4px solid #27ae60">' +
+        '<b>✓ 发送成功</b>: ' + d.sent_count + '/' + (d.total_channels || results.length) + ' 个渠道成功</div>';
+    } else {
+      let errHtml = '<div style="background:#f8d7da;color:#721c24;padding:12px;border-radius:6px;border-left:4px solid #c0392b">' +
+        '<b>✗ 发送失败</b>: ' + (d.error || '所有渠道发送失败') + '<ul style="margin:8px 0 0 18px;font-size:12px">';
+      results.forEach(r => {
+        errHtml += '<li>' + r.channel + ': ' + (r.success ? '成功' : r.message) + '</li>';
+      });
+      errHtml += '</ul></div>';
+      resultEl.innerHTML = errHtml;
+    }
+  }).catch(e => {
+    if (e && e.need_login) return;
+    resultEl.innerHTML = '<div class="error">发送请求失败</div>';
+  });
+}
+
+// 告警历史弹窗(最近 N 条, 按级别过滤)
+function loadAlertHistory() {
+  api('/api/system/alerts/history?limit=100').then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const history = d.history || [];
+    const levelCount = d.level_count || {};
+    let html = '<h3>告警历史(' + (d.total || 0) + ' 条)</h3>' +
+      '<p style="font-size:13px;color:#7f8c8d">级别统计: ' +
+      '<span style="color:#c0392b">严重 ' + (levelCount.critical || 0) + '</span> / ' +
+      '<span style="color:#e67e22">高 ' + (levelCount.high || 0) + '</span> / ' +
+      '<span style="color:#3498db">中 ' + (levelCount.medium || 0) + '</span> / ' +
+      '<span style="color:#95a5a6">低 ' + (levelCount.low || 0) + '</span></p>';
+    if (history.length === 0) {
+      html += '<p style="color:#95a5a6;padding:2em;text-align:center">(无告警历史记录)</p>';
+    } else {
+      html += '<table><thead><tr><th>时间</th><th>级别</th><th>标题</th><th>内容</th><th>来源</th><th>发送状态</th></tr></thead><tbody>';
+      history.forEach(h => {
+        const levelBadge = _alertLevelBadge(h.level);
+        const sentBadge = h.sent ? '<span class="badge ok">已发送</span>' : '<span class="badge medium">未发送</span>';
+        html += '<tr><td style="font-size:12px">' + (h.ts || '-') + '</td>' +
+          '<td>' + levelBadge + '</td>' +
+          '<td style="font-size:12px">' + (h.title || '-').substring(0, 30) + '</td>' +
+          '<td style="font-size:12px;word-break:break-all;max-width:240px">' + (h.message || '-').substring(0, 50) + '</td>' +
+          '<td style="font-size:12px">' + (h.source || '-') + '</td>' +
+          '<td>' + sentBadge + '</td></tr>';
+      });
+      html += '</tbody></table>';
+    }
+    showModal('告警历史', html);
+  });
+}
+
 // 审计日志查看(操作记录/动作过滤/时间范围/详情)
 function loadAuditLogs() {
   const action = document.getElementById('auditAction').value;
@@ -3055,6 +3352,7 @@ document.querySelectorAll('.tab').forEach(tab => {
       loadSysctl();
       loadPerfHistory();
       loadAuditLogs();
+      loadAlertConfig();
     }
     if (tab.dataset.tab === 'users') loadUsers();
   });
