@@ -2339,9 +2339,13 @@ def get_sysctl_params(filter_prefix=None, limit=100):
             if "=" in line:
                 parts = line.split("=", 1)
                 if len(parts) == 2:
+                    # 参数值长度截断(防超长参数值撑爆响应, 取前 256 字符)
+                    value = parts[1].strip()
+                    if len(value) > 256:
+                        value = value[:256] + "... (参数值超过 256 字符, 已截断)"
                     params.append({
                         "name": parts[0].strip(),
-                        "value": parts[1].strip(),
+                        "value": value,
                     })
     else:
         # 降级: /proc/sys 直接读取(遍历目录)
