@@ -1716,15 +1716,25 @@ def api_system_logs(request):
     try:
         import sysadmin
         source = request.query_get("source", "journal") if hasattr(request, "query_get") else "journal"
+        # source 白名单校验(防无效 source 导致命令注入或意外行为)
+        if source not in ("journal", "file", "dmesg"):
+            return _error("非法 source 值: %s(支持 journal/file/dmesg)" % source, 400)
         lines = 100
         unit = None
         priority = None
         if hasattr(request, "query_get"):
             raw = request.query_get("lines")
             if raw and str(raw).isdigit():
-                lines = min(int(raw), 1000)
+                # lines 范围防护(1~1000, 0 或负数回退默认 100)
+                lines = max(1, min(int(raw), 1000))
             unit = request.query_get("unit")
             priority = request.query_get("priority")
+            # priority 白名单校验(防无效 priority 导致过滤失败)
+            if priority and priority not in ("err", "warning", "info", "debug", "crit", "alert", "emerg"):
+                return _error("非法 priority 值: %s(支持 err/warning/info/debug/crit/alert/emerg)" % priority, 400)
+            # unit 长度防护(防过长 unit 名导致命令注入)
+            if unit and len(str(unit)) > 256:
+                return _error("unit 名过长(最大 256 字符)", 400)
         result = sysadmin.get_system_logs(source=source, lines=lines, unit=unit, priority=priority)
         if "error" in result:
             return _error(result["error"], 400)
