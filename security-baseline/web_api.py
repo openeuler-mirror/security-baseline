@@ -1693,8 +1693,17 @@ def api_system_packages(request):
         if hasattr(request, "query_get"):
             raw = request.query_get("limit")
             if raw and str(raw).isdigit():
-                limit = min(int(raw), 1000)
+                # limit 范围防护(1~1000, 0 或负数回退默认 200)
+                limit = max(1, min(int(raw), 1000))
             name_filter = request.query_get("filter")
+            # name_filter 长度防护(防过长过滤条件导致缓冲区溢出)
+            if name_filter and len(str(name_filter)) > 128:
+                return _error("filter 过长(最大 128 字符)", 400)
+            # name_filter 格式校验(仅允许字母数字/横线/下划线/点/加号, 防注入)
+            if name_filter:
+                import re
+                if not re.match(r'^[a-zA-Z0-9._+-]+$', str(name_filter)):
+                    return _error("非法 filter 值: %s(仅允许字母数字/横线/下划线/点/加号)" % name_filter, 400)
         packages = sysadmin.list_packages(name_filter=name_filter, limit=limit)
         # 包管理器类型(rpm/dpkg)
         import shutil
@@ -1713,6 +1722,13 @@ def api_system_package_detail(request):
     name = request.path.rstrip("/").split("/")[-1]
     if not name:
         return _error("缺少包名参数", 400)
+    # 包名格式校验(仅允许字母数字/横线/下划线/点/加号, 防注入或路径遍历)
+    import re
+    if not re.match(r'^[a-zA-Z0-9._+-]+$', name):
+        return _error("非法包名: %s(仅允许字母数字/横线/下划线/点/加号)" % name, 400)
+    # 包名长度防护(防过长包名导致缓冲区溢出)
+    if len(name) > 256:
+        return _error("包名过长(最大 256 字符)", 400)
     try:
         import sysadmin
         result = sysadmin.query_package(name)
