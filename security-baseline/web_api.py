@@ -2630,6 +2630,106 @@ def api_system_alerts_test(request):
         return _error("发送测试告警失败: %s" % e, 500)
 
 
+@route("POST", "/api/system/alerts/check")
+def api_system_alerts_check(request):
+    """一键巡检全部告警检查(文件完整性/证书/安全更新/关键服务)。
+
+    返回 {integrity: {...}, cert: {...}, update: {...}, service: {...},
+    total_alerts, total_sent, ts}: 各告警触发结果汇总;
+    供前端一键巡检按钮与 daemon 定期巡检调用。
+    """
+    try:
+        import sysadmin
+        result = sysadmin.run_all_alert_checks()
+        return _json(result)
+    except Exception as e:
+        return _error("一键巡检告警失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/alerts/check/integrity")
+def api_system_alerts_check_integrity(request):
+    """文件完整性告警检查(检测变更并按规则触发告警)。
+
+    返回 {changes, alerted, sent, channels, message}:
+    changes 为检测到的变更数, alerted=True 表示已触发告警(critical 变更时)。
+    """
+    try:
+        import sysadmin
+        result = sysadmin.check_and_alert_integrity()
+        return _json(result)
+    except Exception as e:
+        return _error("文件完整性告警检查失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/alerts/check/cert")
+def api_system_alerts_check_cert(request):
+    """证书到期告警检查(检测即将到期/已过期证书并按规则触发告警)。
+
+    请求体 {"warn_days": 30}(可选, 默认 30 天内到期提醒):
+    返回 {expiring, expired, alerted, sent, channels, message}。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        body = {}
+    warn_days = 30
+    if isinstance(body, dict):
+        raw = body.get("warn_days")
+        if raw and isinstance(raw, int) and raw > 0:
+            warn_days = raw
+    try:
+        import sysadmin
+        result = sysadmin.check_and_alert_cert_expiry(warn_days=warn_days)
+        return _json(result)
+    except Exception as e:
+        return _error("证书到期告警检查失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/alerts/check/update")
+def api_system_alerts_check_update(request):
+    """安全更新告警检查(检测安全更新并按规则触发告警)。
+
+    返回 {count, alerted, sent, channels, message}:
+    count 为安全更新数, alerted=True 表示已触发告警(有安全更新时)。
+    """
+    try:
+        import sysadmin
+        result = sysadmin.check_and_alert_security_update()
+        return _json(result)
+    except Exception as e:
+        return _error("安全更新告警检查失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/alerts/check/service")
+def api_system_alerts_check_service(request):
+    """关键服务失败告警检查(检测关键服务失败并按规则触发告警)。
+
+    请求体 {"services": ["sshd.service", "rsyslog.service"]}(可选,
+    缺省 sshd/rsyslog/crond/auditd/firewalld):
+    返回 {failed, alerted, sent, channels, message}。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        body = {}
+    critical_services = None
+    if isinstance(body, dict):
+        services = body.get("services")
+        if isinstance(services, list) and services:
+            # 服务名白名单校验(防注入)
+            import re
+            critical_services = [re.sub(r"[^a-zA-Z0-9_.@-]", "", str(s)) for s in services if s]
+            critical_services = [s for s in critical_services if s]
+            if not critical_services:
+                critical_services = None
+    try:
+        import sysadmin
+        result = sysadmin.check_and_alert_service_failed(critical_services=critical_services)
+        return _json(result)
+    except Exception as e:
+        return _error("关键服务失败告警检查失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/status-summary")
 def api_system_status_summary(request):
     """系统状态摘要(系统信息 + 关键服务状态 + 网络摘要, 一页看板)。
