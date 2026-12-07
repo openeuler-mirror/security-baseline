@@ -2433,6 +2433,89 @@ def api_system_sysctl_security(request):
         return _error("获取安全内核参数失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/perf/history")
+def api_system_perf_history(request):
+    """性能监控历史(最近 N 小时的采样点, 供趋势图展示)。
+
+    查询参数 ?hours=N(缺省 1 小时, 最大 72) & ?limit=N(缺省 200 最大 1000):
+    返回 {samples: [{ts, cpu_percent, mem_percent, mem_used_mb, mem_total_mb,
+    load_1m, disk_read_mb_s, disk_write_mb_s}], total, hours, oldest_ts,
+    newest_ts}: 按时间升序(最老在前, 供趋势图从左到右绘制)。
+    """
+    try:
+        import sysadmin
+        hours = 1
+        limit = 200
+        if hasattr(request, "query_get"):
+            raw_hours = request.query_get("hours")
+            if raw_hours and str(raw_hours).isdigit():
+                hours = min(int(raw_hours), 72)
+            raw_limit = request.query_get("limit")
+            if raw_limit and str(raw_limit).isdigit():
+                limit = min(int(raw_limit), 1000)
+        result = sysadmin.get_perf_history(hours=hours, limit=limit)
+        return _json(result)
+    except Exception as e:
+        return _error("获取性能历史失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/perf/summary")
+def api_system_perf_summary(request):
+    """性能历史统计摘要(最近 N 小时的平均/峰值, 运维趋势分析)。
+
+    查询参数 ?hours=N(缺省 1 小时):
+    返回 {hours, samples_count, cpu: {avg, max, min}, memory: {avg, max, min},
+    load: {avg, max}, disk_read: {avg, max}, disk_write: {avg, max},
+    oldest_ts, newest_ts}: 供前端性能趋势卡片展示(平均/峰值对比)。
+    """
+    try:
+        import sysadmin
+        hours = 1
+        if hasattr(request, "query_get"):
+            raw = request.query_get("hours")
+            if raw and str(raw).isdigit():
+                hours = min(int(raw), 72)
+        result = sysadmin.get_perf_summary(hours=hours)
+        if "error" in result:
+            return _json(result)  # 无历史数据时返回提示而非错误(前端可正常展示空态)
+        return _json(result)
+    except Exception as e:
+        return _error("获取性能统计摘要失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/perf/collect")
+def api_system_perf_collect(request):
+    """采集当前性能采样点(CPU/内存/负载/磁盘 IO 速率)并追加到历史。
+
+    供 daemon/cron 定期采集(如每 5 分钟一次)形成趋势历史;
+    也可手动触采集(运维即时记录性能基线)。
+    返回采样点 {ts, cpu_percent, mem_percent, load_1m, disk_read_mb_s,
+    disk_write_mb_s, mem_used_mb, mem_total_mb}。
+    """
+    try:
+        import sysadmin
+        sample = sysadmin.collect_perf_sample()
+        return _json({"success": True, "sample": sample})
+    except Exception as e:
+        return _error("采集性能采样点失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/perf/clear")
+def api_system_perf_clear(request):
+    """清空性能监控历史(重置采集, 高危操作记录审计日志)。
+
+    返回 (success, message)。
+    """
+    try:
+        import sysadmin
+        success, msg = sysadmin.clear_perf_history()
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 500)
+    except Exception as e:
+        return _error("清空性能历史失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/status-summary")
 def api_system_status_summary(request):
     """系统状态摘要(系统信息 + 关键服务状态 + 网络摘要, 一页看板)。
