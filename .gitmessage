@@ -1,0 +1,54 @@
+# <类型>: <标题>(不超过 50 字符)
+#
+# <详细描述>(可选, 每行不超过 72 字符)
+# - 变更点 1
+# - 变更点 2
+# - 变更点 3
+#
+# <关联 Issue>(可选)
+# Closes #
+# Related to #
+#
+# <测试>(可选)
+# - 测试点 1
+# - 测试点 2
+#
+# <文档>(可选)
+# - 更新文档 1
+# - 更新文档 2
+#
+# <其他>(可选)
+# - 其他信息 1
+# - 其他信息 2
+#
+# 类型说明:
+#   feat     新功能
+#   fix      Bug 修复
+#   refactor 重构
+#   docs     文档
+#   test     测试
+#   chore    构建/工具
+#
+# 示例:
+#   feat: Add alert trigger integration to system administration core module
+#
+#   - trigger_alert(rule_name, title, message, source): rule-based alert
+#     trigger checking rule enabled status and level
+#   - check_and_alert_integrity: detect file integrity changes and trigger
+#     integrity_change rule alert
+#   - check_and_alert_cert_expiry(warn_days): detect expiring/expired
+#     certificates and trigger cert_expiring rule alert
+#   - check_and_alert_security_update: detect security updates and trigger
+#     security_update rule alert
+#   - check_and_alert_service_failed(critical_services): detect failed
+#     critical services and trigger service_failed rule alert
+#   - run_all_alert_checks: one-shot comprehensive alert check with
+#     per-check results and total_alerts/total_sent/ts summary
+#
+#   Closes #123
+#
+#   - 全部测试通过(python3 tests/run_tests.py)
+#   - 新增测试用例覆盖新功能
+#
+#   - 更新 API 参考文档
+#   - 更新用户手册
