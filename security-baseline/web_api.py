@@ -2658,6 +2658,9 @@ def api_system_alerts_channel(request):
     # 否则更新渠道时无任何字段被修改, 属无效请求应 400 提示)
     if not channel or not isinstance(settings, dict) or not settings:
         return _error("缺少必填参数 channel(渠道名)与 settings(配置 dict, 至少一个字段)", 400)
+    # channel 白名单校验(防无效 channel 值传入 sysadmin 层, 快速失败)
+    if channel not in ("wecom", "webhook", "script"):
+        return _error("非法 channel 值: %s(支持 wecom/webhook/script)" % channel, 400)
     try:
         import sysadmin
         success, msg = sysadmin.update_alert_channel(channel, settings)
@@ -2684,6 +2687,11 @@ def api_system_alerts_rule(request):
     # 参数校验: settings 必须是 dict 且至少有一个字段(空 dict 视为缺少参数)
     if not rule_name or not isinstance(settings, dict) or not settings:
         return _error("缺少必填参数 rule(规则名)与 settings(配置 dict, 至少一个字段)", 400)
+    # rule 白名单校验(防无效规则名传入 sysadmin 层, 快速失败)
+    VALID_RULES = ("fix_failed", "check_failed_high", "integrity_change",
+                   "cert_expiring", "security_update", "disk_full", "service_failed")
+    if rule_name not in VALID_RULES:
+        return _error("非法 rule 值: %s(支持 %s)" % (rule_name, "/".join(VALID_RULES)), 400)
     try:
         import sysadmin
         success, msg = sysadmin.update_alert_rule(rule_name, settings)
