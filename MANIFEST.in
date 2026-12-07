@@ -1,0 +1,237 @@
+# MANIFEST.in 配置(Python 源码分发包含文件)
+# 文档: https://packaging.python.org/en/latest/guides/using-manifest-in/
+
+# 包含 README.md(项目说明)
+include README.md
+
+# 包含 CHANGELOG.md(变更日志)
+include CHANGELOG.md
+
+# 包含 CONTRIBUTING.md(贡献指南)
+include CONTRIBUTING.md
+
+# 包含 SECURITY.md(安全政策)
+include SECURITY.md
+
+# 包含 CODE_OF_CONDUCT.md(行为准则)
+include CODE_OF_CONDUCT.md
+
+# 包含 MAINTAINERS.md(维护者文档)
+include MAINTAINERS.md
+
+# 包含 ROADMAP.md(路线图)
+include ROADMAP.md
+
+# 包含 CONTRIBUTORS.md(贡献者文档)
+include CONTRIBUTORS.md
+
+# 包含 SUPPORT.md(支持文档)
+include SUPPORT.md
+
+# 包含 ACKNOWLEDGMENTS.md(致谢文档)
+include ACKNOWLEDGMENTS.md
+
+# 包含 LICENSE(许可证)
+include LICENSE
+
+# 包含 requirements.txt(生产依赖)
+include requirements.txt
+
+# 包含 requirements-dev.txt(开发依赖)
+include requirements-dev.txt
+
+# 包含 setup.py(安装配置)
+include setup.py
+
+# 包含 Makefile(构建配置)
+include Makefile
+
+# 包含 security-baseline.spec(RPM 打包配置)
+include security-baseline.spec
+
+# 包含 Dockerfile(Docker 镜像配置)
+include Dockerfile
+
+# 包含 docker-compose.yml(Docker Compose 配置)
+include docker-compose.yml
+
+# 包含 .dockerignore(Docker 忽略配置)
+include .dockerignore
+
+# 包含 .gitignore(Git 忽略配置)
+include .gitignore
+
+# 包含 .gitattributes(Git 属性配置)
+include .gitattributes
+
+# 包含 .editorconfig(编辑器配置)
+include .editorconfig
+
+# 包含 .pylintrc(Pylint 配置)
+include .pylintrc
+
+# 包含 .gitlab-ci.yml(GitLab CI 配置)
+include .gitlab-ci.yml
+
+# 包含 .lgtm.yml(LGTM 配置)
+include .lgtm.yml
+
+# 包含 .deepsource.toml(DeepSource 配置)
+include .deepsource.toml
+
+# 包含 .codeclimate.yml(Code Climate 配置)
+include .codeclimate.yml
+
+# 包含 .markdownlint.json(Markdownlint 配置)
+include .markdownlint.json
+
+# 包含 .yamllint.yml(Yamllint 配置)
+include .yamllint.yml
+
+# 包含 .jsonlintrc(JSONLint 配置)
+include .jsonlintrc
+
+# 包含 .shellcheckrc(Shellcheck 配置)
+include .shellcheckrc
+
+# 包含 .hadolint.yaml(Hadolint 配置)
+include .hadolint.yaml
+
+# 包含 .bumpversion.cfg(Bumpversion 配置)
+include .bumpversion.cfg
+
+# 包含 .pre-commit-config.yaml(Pre-commit 配置)
+include .pre-commit-config.yaml
+
+# 包含 .mailmap(Git 作者信息映射)
+include .mailmap
+
+# 包含 .gitmessage(Git 提交信息模板)
+include .gitmessage
+
+# 包含 .git-blame-ignore-revs(Git blame 忽略提交)
+include .git-blame-ignore-revs
+
+# 包含 .gitkeep(Git 保留空目录)
+include .gitkeep
+
+# 递归包含 security-baseline/ 目录(主代码)
+recursive-include security-baseline/ *.py
+
+# 递归包含 tests/ 目录(测试代码)
+recursive-include tests/ *.py
+
+# 递归包含 doc/ 目录(文档)
+recursive-include doc/ *.md *.png *.jpg *.jpeg *.gif *.ico *.pdf
+
+# 递归包含 examples/ 目录(示例)
+recursive-include examples/ *
+
+# 递归包含 config/ 目录(配置示例)
+recursive-include config/ *.example *.cfg *.json
+
+# 递归包含 logs/ 目录(日志目录)
+recursive-include logs/ .gitkeep
+
+# 递归包含 data/ 目录(数据目录)
+recursive-include data/ .gitkeep
+
+# 递归包含 nginx/ 目录(Nginx 配置)
+recursive-include nginx/ *.conf
+
+# 递归包含 prometheus/ 目录(Prometheus 配置)
+recursive-include prometheus/ *.yml
+
+# 递归包含 grafana/ 目录(Grafana 配置)
+recursive-include grafana/ *.yml *.json
+
+# 递归包含 .github/ 目录(GitHub 配置)
+recursive-include .github/ *.md
+
+# 递归包含 .gitlab/ 目录(GitLab 配置)
+recursive-include .gitlab/ *.md
+
+# 排除版本控制目录
+exclude .git/
+exclude .gitignore
+exclude .gitattributes
+exclude .gitmodules
+exclude .gitkeep
+exclude .git-blame-ignore-revs
+exclude .gitmessage
+exclude .mailmap
+
+# 排除 CI/CD 目录
+exclude .github/
+exclude .gitlab/
+exclude .gitlab-ci.yml
+exclude .lgtm.yml
+exclude .deepsource.toml
+exclude .codeclimate.yml
+
+# 排除编辑器目录
+exclude .idea/
+exclude .vscode/
+exclude .editorconfig
+
+# 排除操作系统文件
+exclude .DS_Store
+exclude .DS_Store?
+exclude ._*
+exclude .Spotlight-V100
+exclude .Trashes
+exclude ehthumbs.db
+exclude Thumbs.db
+
+# 排除 Python 编译文件
+recursive-exclude * __pycache__
+recursive-exclude * *.py[co]
+
+# 排除测试与覆盖率文件
+exclude .pytest_cache/
+exclude .coverage
+exclude .coverage.*
+exclude .cache/
+exclude htmlcov/
+exclude .tox/
+exclude .nox/
+exclude coverage.xml
+exclude *.cover
+exclude .hypothesis/
+
+# 排除虚拟环境目录
+exclude venv/
+exclude env/
+exclude ENV/
+exclude .venv/
+
+# 排除日志与临时文件
+exclude *.log
+exclude *.tmp
+exclude *.bak
+exclude *.orig
+exclude *.rej
+
+# 排除构建产物
+exclude *.rpm
+exclude *.tar.gz
+exclude *.zip
+exclude build/
+exclude dist/
+exclude *.egg-info/
+exclude .installed.cfg
+exclude *.egg
+
+# 排除 Docker 相关
+exclude Dockerfile
+exclude docker-compose.yml
+exclude .dockerignore
+
+# 排除 Nginx 配置(可选)
+# exclude nginx/
+
+# 排除 Prometheus 配置(可选)
+# exclude prometheus/
+
+# 排除 Grafana 配置(可选)
+# exclude grafana/
