@@ -891,6 +891,8 @@ def get_top_processes(n=10, sort_by="cpu"):
     返回 [{pid, user, cpu_percent, mem_percent, rss_mb, command(截断)}]:
     sort_by=cpu(CPU 降序) / mem(内存降序)。
     """
+    # n 范围防护(1~100, 0 或负数回退默认 10, 超 100 截断防响应过大)
+    n = max(1, min(int(n or 10), 100))
     processes = list_processes(sort_by=sort_by, limit=n * 2)
     top = processes[:n]
     for p in top:
