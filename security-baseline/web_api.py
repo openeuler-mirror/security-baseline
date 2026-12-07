@@ -2903,6 +2903,16 @@ def api_policy_set(request):
     key = body.get("key")
     if not key or "." not in str(key):
         return _error("缺少必填参数 key(点路径, 如 password.min_length)")
+    # key 格式校验(仅允许字母数字/点/下划线/横线, 防注入或非法路径)
+    import re
+    if not re.match(r'^[a-zA-Z0-9._-]+$', str(key)):
+        return _error("非法 key 值: %s(仅允许字母数字/点/下划线/横线)" % key, 400)
+    # key 长度防护(防过长 key 导致缓冲区溢出或存储问题)
+    if len(str(key)) > 128:
+        return _error("key 过长(最大 128 字符)", 400)
+    # key 点路径深度防护(防过深路径导致解析问题, 最多 5 层)
+    if str(key).count(".") > 4:
+        return _error("key 点路径过深(最多 5 层, 如 a.b.c.d.e)", 400)
     if "value" not in body:
         return _error("缺少必填参数 value")
     try:
