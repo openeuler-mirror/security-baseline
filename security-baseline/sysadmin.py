@@ -276,7 +276,14 @@ def get_service_status(name):
                 result["description"] = val.strip()
     # 最近日志(最近 10 行)
     rc, out = _run("journalctl -u %s -n 10 --no-pager 2>/dev/null" % name, timeout=15)
-    result["logs"] = out
+    # logs 输出截断(防超大日志撑爆响应, 取前 2000 字符)
+    if out:
+        log_text = "\n".join(out)
+        if len(log_text) > 2000:
+            log_text = log_text[:2000] + "\n... (日志超过 2000 字符, 已截断)"
+        result["logs"] = log_text.split("\n")
+    else:
+        result["logs"] = []
     return result
 
 
