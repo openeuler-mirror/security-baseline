@@ -773,6 +773,9 @@ def get_process_detail(pid):
     try:
         with open("/proc/%d/cmdline" % pid, "rb") as f:
             cmdline = f.read().decode("utf-8", errors="replace").replace("\x00", " ").strip()
+        # cmdline 长度截断(防超长命令行撑爆响应, 取前 500 字符)
+        if len(cmdline) > 500:
+            cmdline = cmdline[:500] + "... (命令行超过 500 字符, 已截断)"
         result["cmdline"] = cmdline
     except (IOError, OSError):
         pass
