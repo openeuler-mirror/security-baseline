@@ -2449,10 +2449,12 @@ def api_system_perf_history(request):
         if hasattr(request, "query_get"):
             raw_hours = request.query_get("hours")
             if raw_hours and str(raw_hours).isdigit():
-                hours = min(int(raw_hours), 72)
+                # hours 范围防护(1~72, 0 或负数回退默认 1)
+                hours = max(1, min(int(raw_hours), 72))
             raw_limit = request.query_get("limit")
             if raw_limit and str(raw_limit).isdigit():
-                limit = min(int(raw_limit), 1000)
+                # limit 范围防护(1~1000, 0 或负数回退默认 200)
+                limit = max(1, min(int(raw_limit), 1000))
         result = sysadmin.get_perf_history(hours=hours, limit=limit)
         return _json(result)
     except Exception as e:
