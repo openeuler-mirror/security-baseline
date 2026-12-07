@@ -443,6 +443,20 @@ tr:hover { background: #f8f9fa; }
         <div class="hint" style="color:#7f8c8d;font-size:12px;margin-top:6px">仅允许只读系统管理命令(ls/cat/df/free/ps/ss/ip/journalctl 等), 危险命令(rm/mkfs/dd/shutdown)被禁止</div>
       </div>
       <div class="sysadmin-section">
+        <h3>📈 性能趋势 <button class="btn btn-sm btn-warning" onclick="loadPerfHistory()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <select id="perfHours" onchange="loadPerfHistory()" style="padding:6px">
+            <option value="1">最近 1 小时</option>
+            <option value="6">最近 6 小时</option>
+            <option value="24" selected>最近 24 小时</option>
+          </select>
+          <button class="btn btn-primary" onclick="collectPerfSample()">📸 采集采样点</button>
+          <button class="btn btn-danger" onclick="clearPerfHistory()">🗑️ 清空历史</button>
+        </div>
+        <div id="perfSummaryCards"><div class="loading">加载中...</div></div>
+        <div id="perfChart" style="margin-top:14px"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
         <h3>💾 磁盘 IO <button class="btn btn-sm btn-warning" onclick="loadDiskIO()" style="margin-left:10px">🔄</button></h3>
         <div class="actions" style="margin-bottom:10px">
           <label style="font-size:13px;color:#7f8c8d">实时速率(自动刷新):</label>
@@ -1700,6 +1714,141 @@ function viewPackageDetail(name) {
 // 计划任务管理(crontab 列表/添加/删除/下次执行时间预览)
 let cronJobsData = null;
 
+// 性能监控历史(趋势卡片/趋势图 SVG/采集/清空)
+function loadPerfHistory() {
+  const hours = document.getElementById('perfHours').value;
+  Promise.all([
+    api('/api/system/perf/summary?hours=' + hours),
+    api('/api/system/perf/history?hours=' + hours + '&limit=200'),
+  ]).then(([summary, history]) => {
+    renderPerfSummary(summary);
+    renderPerfChart(history);
+  }).catch(() => {
+    document.getElementById('perfSummaryCards').innerHTML = '<div class="error">加载性能趋势失败</div>';
+    document.getElementById('perfChart').innerHTML = '';
+  });
+}
+
+// 性能趋势统计卡片(平均/峰值对比)
+function renderPerfSummary(summary) {
+  if (summary.error || !summary.samples_count) {
+    document.getElementById('perfSummaryCards').innerHTML =
+      '<div class="error" style="padding:2em;text-align:center">' +
+      (summary.error || '无性能历史数据') +
+      '<br><button class="btn btn-primary" onclick="collectPerfSample()" style="margin-top:10px">📸 立即采集采样点</button></div>';
+    return;
+  }
+  const cpu = summary.cpu || {};
+  const mem = summary.memory || {};
+  const load = summary.load || {};
+  const diskR = summary.disk_read || {};
+  const diskW = summary.disk_write || {};
+  let html = '<div style="display:flex;gap:14px;flex-wrap:wrap">' +
+    '<div class="sys-card" style="min-width:130px;flex:0 1 auto"><div class="sys-card-label">CPU 使用率</div><div class="sys-card-value" style="color:#3498db">' + (cpu.avg || 0) + '%</div><div class="sys-card-sub">峰值 ' + (cpu.max || 0) + '% / 最低 ' + (cpu.min || 0) + '%</div></div>' +
+    '<div class="sys-card" style="min-width:130px;flex:0 1 auto"><div class="sys-card-label">内存使用率</div><div class="sys-card-value" style="color:#e67e22">' + (mem.avg || 0) + '%</div><div class="sys-card-sub">峰值 ' + (mem.max || 0) + '% / 最低 ' + (mem.min || 0) + '%</div></div>' +
+    '<div class="sys-card" style="min-width:130px;flex:0 1 auto"><div class="sys-card-label">负载(1分钟)</div><div class="sys-card-value">' + (load.avg || 0) + '</div><div class="sys-card-sub">峰值 ' + (load.max || 0) + '</div></div>' +
+    '<div class="sys-card" style="min-width:130px;flex:0 1 auto"><div class="sys-card-label">磁盘读</div><div class="sys-card-value" style="color:#27ae60">' + (diskR.avg || 0) + '</div><div class="sys-card-sub">MB/s 峰值 ' + (diskR.max || 0) + '</div></div>' +
+    '<div class="sys-card" style="min-width:130px;flex:0 1 auto"><div class="sys-card-label">磁盘写</div><div class="sys-card-value" style="color:#c0392b">' + (diskW.avg || 0) + '</div><div class="sys-card-sub">MB/s 峰值 ' + (diskW.max || 0) + '</div></div>' +
+    '</div>' +
+    '<p style="font-size:12px;color:#7f8c8d;margin-top:8px">' + (summary.samples_count || 0) + ' 个采样点' +
+    (summary.oldest_ts ? ', 时间: ' + summary.oldest_ts + ' ~ ' + summary.newest_ts : '') + '</p>';
+  document.getElementById('perfSummaryCards').innerHTML = html;
+}
+
+// 性能趋势图(零依赖 SVG 折线图, CPU/内存/负载三条线)
+function renderPerfChart(history) {
+  const samples = history.samples || [];
+  if (samples.length === 0) {
+    document.getElementById('perfChart').innerHTML = '';
+    return;
+  }
+  const width = 800;
+  const height = 200;
+  const padding = {top: 20, right: 60, bottom: 30, left: 50};
+  const chartW = width - padding.left - padding.right;
+  const chartH = height - padding.top - padding.bottom;
+  // 数据范围(Y 轴 0~100%, X 轴按时间均匀分布)
+  const maxY = 100;
+  const n = samples.length;
+  const xStep = n > 1 ? chartW / (n - 1) : chartW;
+  function toX(i) { return padding.left + i * xStep; }
+  function toY(v) { return padding.top + chartH - (Math.min(v, maxY) / maxY) * chartH; }
+  // 生成折线路径(CPU 蓝/内存橙/负载绿)
+  function makePath(values) {
+    if (values.length === 0) return '';
+    let d = 'M ' + toX(0) + ' ' + toY(values[0]);
+    for (let i = 1; i < values.length; i++) {
+      d += ' L ' + toX(i) + ' ' + toY(values[i]);
+    }
+    return d;
+  }
+  const cpuValues = samples.map(s => s.cpu_percent || 0);
+  const memValues = samples.map(s => s.mem_percent || 0);
+  const loadValues = samples.map(s => Math.min((s.load_1m || 0) * 10, 100));  // 负载放大 10 倍便于同图展示
+  // Y 轴刻度线(0/25/50/75/100%)
+  let yAxis = '';
+  for (let v = 0; v <= 100; v += 25) {
+    const y = toY(v);
+    yAxis += '<line x1="' + padding.left + '" y1="' + y + '" x2="' + (width - padding.right) + '" y2="' + y + '" stroke="#ecf0f1" stroke-width="1"/>' +
+      '<text x="' + (padding.left - 8) + '" y="' + (y + 4) + '" font-size="11" fill="#95a5a6" text-anchor="end">' + v + '%</text>';
+  }
+  // X 轴时间标签(首/中/尾 3 个)
+  let xAxis = '';
+  const labelIdx = [0, Math.floor(n / 2), n - 1];
+  labelIdx.forEach(i => {
+    if (i < n && samples[i]) {
+      const ts = (samples[i].ts || '').split(' ')[1] || samples[i].ts || '';
+      xAxis += '<text x="' + toX(i) + '" y="' + (height - 8) + '" font-size="10" fill="#95a5a6" text-anchor="middle">' + ts.substring(0, 5) + '</text>';
+    }
+  });
+  // 面积填充(CPU 与内存的渐变底色, 增强可读性)
+  function makeArea(values, color) {
+    if (values.length === 0) return '';
+    let d = 'M ' + toX(0) + ' ' + toY(0);
+    for (let i = 0; i < values.length; i++) {
+      d += ' L ' + toX(i) + ' ' + toY(values[i]);
+    }
+    d += ' L ' + toX(values.length - 1) + ' ' + toY(0) + ' Z';
+    return '<path d="' + d + '" fill="' + color + '" fill-opacity="0.1" stroke="none"/>';
+  }
+  const svg = '<svg width="100%" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" style="max-width:100%;background:#fafbfc;border-radius:6px">' +
+    yAxis + xAxis +
+    makeArea(cpuValues, '#3498db') + makeArea(memValues, '#e67e22') +
+    '<path d="' + makePath(cpuValues) + '" fill="none" stroke="#3498db" stroke-width="2" stroke-linejoin="round"/>' +
+    '<path d="' + makePath(memValues) + '" fill="none" stroke="#e67e22" stroke-width="2" stroke-linejoin="round"/>' +
+    '<path d="' + makePath(loadValues) + '" fill="none" stroke="#27ae60" stroke-width="2" stroke-linejoin="round" stroke-dasharray="4,2"/>' +
+    '</svg>';
+  // 图例
+  const legend = '<div style="display:flex;gap:16px;font-size:12px;margin-top:8px;flex-wrap:wrap">' +
+    '<span><span style="display:inline-block;width:14px;height:3px;background:#3498db;vertical-align:middle"></span> CPU 使用率</span>' +
+    '<span><span style="display:inline-block;width:14px;height:3px;background:#e67e22;vertical-align:middle"></span> 内存使用率</span>' +
+    '<span><span style="display:inline-block;width:14px;height:3px;background:#27ae60;vertical-align:middle;border-top:1px dashed #27ae60"></span> 负载(x10)</span>' +
+    '<span style="color:#95a5a6;margin-left:auto">' + samples.length + ' 个采样点, ' + (history.hours || 1) + ' 小时</span></div>';
+  document.getElementById('perfChart').innerHTML = svg + legend;
+}
+
+// 采集性能采样点(手动触发, 运维即时记录性能基线)
+function collectPerfSample() {
+  showToast('正在采集性能采样点...', 'info');
+  api('/api/system/perf/collect', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const s = d.sample || {};
+    showToast('采样点已记录: CPU ' + (s.cpu_percent || 0) + '%, 内存 ' + (s.mem_percent || 0) + '%, 负载 ' + (s.load_1m || 0), 'success');
+    loadPerfHistory();
+  });
+}
+
+// 清空性能历史(重置采集, 高危操作确认)
+function clearPerfHistory() {
+  if (!confirm('确定清空性能监控历史吗? 将删除所有已采集的采样点(不可恢复), 操作记录审计日志。')) return;
+  api('/api/system/perf/clear', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) loadPerfHistory();
+  });
+}
+
 // 磁盘 IO 监控(实时速率自动刷新/累计统计)
 let diskIORefreshTimer = null;
 
@@ -2799,6 +2948,7 @@ document.querySelectorAll('.tab').forEach(tab => {
       loadIntegrity();
       loadDiskIO();
       loadSysctl();
+      loadPerfHistory();
     }
     if (tab.dataset.tab === 'users') loadUsers();
   });
