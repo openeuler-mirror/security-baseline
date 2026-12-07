@@ -2330,6 +2330,109 @@ def api_system_integrity_remove_watch(request):
         return _error("移除监控文件失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/disk-io")
+def api_system_disk_io(request):
+    """磁盘 IO 统计(/proc/diskstats 累计值, 读写 MB/IO 次数/延迟)。
+
+    返回 {disks: [{name, reads, writes, read_mb, write_mb, read_ms, write_ms,
+    io_in_progress, io_ms}], total_reads, total_writes, total_read_mb,
+    total_write_mb, ts}: 供前端磁盘 IO 统计展示(累计读写量/IO 次数)。
+    """
+    try:
+        import sysadmin
+        result = sysadmin.get_disk_io_stats()
+        if "error" in result:
+            return _error(result["error"], 500)
+        return _json(result)
+    except Exception as e:
+        return _error("获取磁盘 IO 统计失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/disk-io/rates")
+def api_system_disk_io_rates(request):
+    """磁盘 IO 实时速率(两次采样差值, 读写 MB/s 与 IO/s)。
+
+    查询参数 ?interval=N(采样间隔毫秒, 缺省 500, 范围 100~5000):
+    返回 {disks: [{name, read_mb_s, write_mb_s, read_iops, write_iops}],
+    total_read_mb_s, total_write_mb_s, total_read_iops, total_write_iops,
+    interval_ms, ts}: 供前端磁盘 IO 速率展示(实时读写速率/IO 瓶颈)。
+    """
+    try:
+        import sysadmin
+        interval_ms = 500
+        if hasattr(request, "query_get"):
+            raw = request.query_get("interval")
+            if raw and str(raw).isdigit():
+                interval_ms = max(100, min(int(raw), 5000))
+        result = sysadmin.get_disk_io_rates(interval_ms=interval_ms)
+        if "error" in result:
+            return _error(result["error"], 500)
+        return _json(result)
+    except Exception as e:
+        return _error("获取磁盘 IO 速率失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/sysctl")
+def api_system_sysctl_params(request):
+    """内核参数列表(sysctl -a 全部参数, 支持前缀过滤)。
+
+    查询参数 ?prefix=net.ipv4|kernel|vm|fs(前缀过滤) & ?limit=N(缺省 100 最大 500):
+    返回 {params: [{name, value}], total, filtered_by, source}:
+    供前端内核参数查看(全部参数/按前缀过滤)。
+    """
+    try:
+        import sysadmin
+        filter_prefix = request.query_get("prefix") if hasattr(request, "query_get") else None
+        limit = 100
+        if hasattr(request, "query_get"):
+            raw = request.query_get("limit")
+            if raw and str(raw).isdigit():
+                limit = min(int(raw), 500)
+        result = sysadmin.get_sysctl_params(filter_prefix=filter_prefix, limit=limit)
+        if "error" in result:
+            return _error(result["error"], 500)
+        return _json(result)
+    except Exception as e:
+        return _error("获取内核参数失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/sysctl/param")
+def api_system_sysctl_param(request):
+    """单个内核参数值(sysctl -n 或 /proc/sys 读取)。
+
+    查询参数 ?name=<参数名>(必填, 如 net.ipv4.ip_forward):
+    返回 {name, value, exists}: 参数不存在时 exists=False。
+    """
+    name = request.query_get("name") if hasattr(request, "query_get") else None
+    if not name:
+        return _error("缺少必填参数 name(内核参数名)", 400)
+    try:
+        import sysadmin
+        result = sysadmin.get_sysctl_param(name)
+        if "error" in result:
+            return _error(result["error"], 400)
+        return _json(result)
+    except Exception as e:
+        return _error("获取内核参数失败: %s" % e, 500)
+
+
+@route("GET", "/api/system/sysctl/security")
+def api_system_sysctl_security(request):
+    """安全相关内核参数摘要(等保2.0/安全基线对照, 合规标记)。
+
+    返回 {params: [{name, value, expected, compliant, description}],
+    total, compliant_count, non_compliant_count}:
+    对照等保2.0/安全基线预期值, 标记合规/不合规;
+    供前端安全内核参数合规检查展示。
+    """
+    try:
+        import sysadmin
+        result = sysadmin.get_sysctl_security_params()
+        return _json(result)
+    except Exception as e:
+        return _error("获取安全内核参数失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/status-summary")
 def api_system_status_summary(request):
     """系统状态摘要(系统信息 + 关键服务状态 + 网络摘要, 一页看板)。
