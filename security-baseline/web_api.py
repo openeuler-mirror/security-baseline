@@ -1760,6 +1760,18 @@ def api_system_terminal(request):
     cwd = (body.get("cwd") or "/root").strip()
     if not cmd:
         return _error("缺少必填参数 cmd(命令)", 400)
+    # 参数长度防护(防过长 cmd 导致命令注入或缓冲区溢出)
+    if len(cmd) > 500:
+        return _error("cmd 过长(最大 500 字符)", 400)
+    if len(cwd) > 256:
+        return _error("cwd 过长(最大 256 字符)", 400)
+    # cwd 路径合法性校验(必须是绝对路径, 防路径遍历攻击)
+    if not cwd.startswith("/"):
+        return _error("cwd 必须是绝对路径(以 / 开头)", 400)
+    # cwd 路径规范化(防 ../ 路径遍历)
+    cwd = os.path.normpath(cwd)
+    if ".." in cwd.split(os.sep):
+        return _error("cwd 不允许包含 ..(路径遍历攻击)", 400)
     try:
         import sysadmin
         result = sysadmin.exec_terminal(cmd, cwd=cwd)
