@@ -1637,6 +1637,8 @@ def list_certificates(paths=None, warn_days=30):
           days_left, status, fingerprint}], total, expiring_soon, expired}:
     status: valid(有效) / expiring(即将到期) / expired(已过期) / invalid(无效)。
     """
+    # warn_days 范围防护(1~3650 天, 防负数/0 值导致所有证书标警告/超大值性能问题)
+    warn_days = max(1, min(int(warn_days or 30), 3650))
     if paths is None:
         paths = [
             "/etc/pki/tls/certs",
