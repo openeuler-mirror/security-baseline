@@ -2820,12 +2820,43 @@ DEFAULT_ALERT_CONFIG = {
 
 
 def _load_alert_config():
-    """加载告警配置(通知渠道与告警规则)。返回配置 dict(缺省用默认值)。"""
-    if not os.path.exists(_ALERT_CONFIG_FILE):
+    """加载告警配置(通知渠道与告警规则)。返回配置 dict(缺省用默认值)。
+
+    软依赖增强(PyYAML): 支持 YAML 配置文件(便于人读/注释), 优先级
+    alert_config.yaml > alert_config.yml > alert_config.json;
+    未装 PyYAML 或无 YAML 文件时回退 JSON(向后兼容现有配置)。
+    """
+    # 按优先级探测配置文件(YAML 优先, JSON 兜底)
+    candidates = (
+        _ALERT_CONFIG_FILE.replace(".json", ".yaml"),
+        _ALERT_CONFIG_FILE.replace(".json", ".yml"),
+        _ALERT_CONFIG_FILE,
+    )
+    config_file = None
+    for path in candidates:
+        if os.path.exists(path):
+            config_file = path
+            break
+    if not config_file:
         return json.loads(json.dumps(DEFAULT_ALERT_CONFIG))  # 深拷贝默认值
     try:
-        with open(_ALERT_CONFIG_FILE, encoding="utf-8") as f:
-            data = json.load(f)
+        data = None
+        # YAML 文件需 PyYAML; JSON 文件直接 json.load
+        if config_file.endswith((".yaml", ".yml")):
+            from compat_layer import get_yaml
+            yaml = get_yaml()
+            if yaml is not None:
+                with open(config_file, encoding="utf-8") as f:
+                    data = yaml.safe_load(f)
+            else:
+                # YAML 文件存在但 PyYAML 未装: 降级尝试 JSON(YAML 是 JSON 超集)
+                with open(config_file, encoding="utf-8") as f:
+                    data = json.load(f)
+        else:
+            with open(config_file, encoding="utf-8") as f:
+                data = json.load(f)
+        if not isinstance(data, dict):
+            return json.loads(json.dumps(DEFAULT_ALERT_CONFIG))
         # 深合并默认值(新增字段用默认)
         config = json.loads(json.dumps(DEFAULT_ALERT_CONFIG))
         for section in ("channels", "rules"):
@@ -2839,7 +2870,7 @@ def _load_alert_config():
                     else:
                         config[section][key] = val
         return config
-    except (json.JSONDecodeError, IOError, OSError):
+    except (json.JSONDecodeError, IOError, OSError, ValueError):
         return json.loads(json.dumps(DEFAULT_ALERT_CONFIG))
 
 
