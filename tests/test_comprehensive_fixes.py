@@ -14,7 +14,16 @@ import shutil
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "security-baseline"))
+# 包结构拆分后模块分布在子包目录; sys.path 加全部子目录
+_SRC = os.path.join(os.path.dirname(__file__), "..", "security-baseline")
+for _sub in ("", "sb_base", "sb_extra", "sb_improve", "sb_site"):
+    _p = os.path.join(_SRC, _sub) if _sub else _SRC
+    if os.path.isdir(_p):
+        sys.path.insert(0, _p)
+
+# web 模块位于 sb_site 子包
+_WEB_SERVER_SRC = os.path.join(_SRC, "sb_site", "web_server.py")
+_WEB_API_SRC = os.path.join(_SRC, "sb_site", "web_api.py")
 
 
 def _mk_tmpdir():
@@ -82,7 +91,7 @@ def test_csrf_auth_exempt_includes_login_and_version():
     修复前: CSRF 校验无差别拦截所有 POST, /api/login 本身就被拦,
     用户永远登不上(登录死锁)。
     """
-    src = open(os.path.join(os.path.dirname(__file__), "..", "security-baseline", "web_server.py"), encoding="utf-8").read()
+    src = open(_WEB_SERVER_SRC, encoding="utf-8").read()
     # 豁免逻辑存在: CSRF 校验前应判断 _is_auth_exempt
     assert "_is_auth_exempt(path)" in src, "CSRF 白名单豁免逻辑缺失"
     assert "not _is_auth_exempt(path)" in src, "CSRF 校验应有白名单豁免分支"
@@ -90,13 +99,13 @@ def test_csrf_auth_exempt_includes_login_and_version():
 
 def test_auth_exempt_includes_version():
     """_AUTH_EXEMPT 应含 /api/version(登录页显示版本需要)。"""
-    src = open(os.path.join(os.path.dirname(__file__), "..", "security-baseline", "web_server.py"), encoding="utf-8").read()
+    src = open(_WEB_SERVER_SRC, encoding="utf-8").read()
     assert '"/api/version"' in src, "/api/version 应在认证白名单"
 
 
 def test_csrf_check_after_auth_whitelist():
     """CSRF 校验应在登录守卫之后、路由执行之前, 且豁免白名单。"""
-    src = open(os.path.join(os.path.dirname(__file__), "..", "security-baseline", "web_server.py"), encoding="utf-8").read()
+    src = open(_WEB_SERVER_SRC, encoding="utf-8").read()
     csrf_pos = src.find("X-Requested-With")
     auth_pos = src.find("_check_auth")
     handler_pos = src.find("result = handler(request)")
@@ -175,7 +184,7 @@ def test_policy_set_returns_400_for_type_mismatch():
     修复前: set_policy 的类型校验失败("需要整数")一律返回 500,
     REST 语义错误(类型不匹配是客户端输入错误, 不是服务器内部错误)。
     """
-    src = open(os.path.join(os.path.dirname(__file__), "..", "security-baseline", "web_api.py"), encoding="utf-8").read()
+    src = open(_WEB_API_SRC, encoding="utf-8").read()
     # 400 语义存在: 类型/输入校验失败应 400
     assert 'return _error(msg, 400)' in src, "类型校验失败应返回 400"
     # 500 只给保存失败(IO)

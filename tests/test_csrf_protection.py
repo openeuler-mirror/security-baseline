@@ -14,10 +14,15 @@
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "security-baseline"))
+# 包结构拆分后 web 模块位于 sb_site 子包; sys.path 加全部子目录
+_SRC = os.path.join(os.path.dirname(__file__), "..", "security-baseline")
+for _sub in ("", "sb_base", "sb_extra", "sb_improve", "sb_site"):
+    _p = os.path.join(_SRC, _sub) if _sub else _SRC
+    if os.path.isdir(_p):
+        sys.path.insert(0, _p)
 
-_WEB_SERVER_PATH = os.path.join(os.path.dirname(__file__), "..", "security-baseline", "web_server.py")
-_WEB_UI_PATH = os.path.join(os.path.dirname(__file__), "..", "security-baseline", "web_ui.py")
+_WEB_SERVER_PATH = os.path.join(_SRC, "sb_site", "web_server.py")
+_WEB_UI_PATH = os.path.join(_SRC, "sb_site", "web_ui.py")
 
 
 def _load(path):
