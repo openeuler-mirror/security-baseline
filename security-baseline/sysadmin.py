@@ -1965,7 +1965,17 @@ def build_integrity_baseline(watch_files=None, custom_name=None):
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     created_files = []
     updated = 0
+    skipped_invalid = 0
     for path in watch_files:
+        # 路径卫生(与 add_watch_file 同款): 仅绝对路径, 规范化, 拒绝 .. 穿越段;
+        # 非法元素跳过不计入基线(防 API 传入的畸形路径成为基线 key)
+        if not isinstance(path, str) or not path.startswith("/"):
+            skipped_invalid += 1
+            continue
+        path = os.path.normpath(path)
+        if ".." in path.split(os.sep) or not path.startswith("/"):
+            skipped_invalid += 1
+            continue
         state = _get_file_state(path)
         if not state["exists"]:
             # 文件不存在也记录(供后续检测"被创建"变更)
@@ -1997,6 +2007,7 @@ def build_integrity_baseline(watch_files=None, custom_name=None):
         "created": ok,
         "total": len(created_files),
         "updated": updated,
+        "skipped_invalid": skipped_invalid,
         "baseline_file": _BASELINE_FILE,
         "ts": now,
         "files": created_files,
