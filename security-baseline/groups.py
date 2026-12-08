@@ -367,6 +367,22 @@ def _save_custom_file(data):
     os.replace(tmp, CUSTOM_GROUP_FILE)
 
 
+def _sanitize_item_ids(items):
+    """清洗加固项 ID 列表: 只保留正整数(去重排序), 其他类型静默丢弃。
+
+    修复数据卫生缺陷: 字符串/None/负数/布尔等元素会原样持久化到
+    分组 JSON, 下游 group_items() 返回后与 items 字典(int 键)匹配
+    永远不中(加进去却查不到), 且垃圾数据随文件累积无法清理。
+    bool 需显式排除(Python 中 bool 是 int 子类, True==1 会误通过)。
+    """
+    result = set()
+    for iid in items or []:
+        if isinstance(iid, bool) or not isinstance(iid, int) or iid <= 0:
+            continue
+        result.add(iid)
+    return sorted(result)
+
+
 def create_group(name, description="", items=None, parent=None):
     """创建自定义分组。
 
@@ -380,11 +396,11 @@ def create_group(name, description="", items=None, parent=None):
             return False, "分组 '%s' 已存在" % name
         data[name] = {
             "description": description or "自定义分组",
-            "items": list(items or []),
+            "items": _sanitize_item_ids(items),
             "parent": parent,
         }
         _save_custom_file(data)
-    return True, "分组 '%s' 已创建(共 %d 项)" % (name, len(items or []))
+    return True, "分组 '%s' 已创建(共 %d 项)" % (name, len(data[name]["items"]))
 
 
 def update_group(name, description=None, items=None, parent=None):
@@ -398,7 +414,7 @@ def update_group(name, description=None, items=None, parent=None):
         if description is not None:
             data[name]["description"] = description
         if items is not None:
-            data[name]["items"] = list(items)
+            data[name]["items"] = _sanitize_item_ids(items)
         if parent is not None:
             data[name]["parent"] = parent
         _save_custom_file(data)
@@ -426,13 +442,14 @@ def add_items_to_group(name, item_ids):
         data = _load_custom_file()
         if name not in data:
             return False, "分组 '%s' 不存在" % name
-        existing = set(data[name]["items"])
+        # 先清洗存量(防历史脏数据)与新增(同 _sanitize_item_ids 口径)
+        existing = set(_sanitize_item_ids(data[name]["items"]))
         added = 0
-        for iid in item_ids:
+        for iid in _sanitize_item_ids(item_ids):
             if iid not in existing:
-                data[name]["items"].append(iid)
+                existing.add(iid)
                 added += 1
-        data[name]["items"].sort()
+        data[name]["items"] = sorted(existing)
         _save_custom_file(data)
     return True, "已向分组 '%s' 添加 %d 个加固项" % (name, added)
 
