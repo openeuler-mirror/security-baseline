@@ -39,9 +39,13 @@ def get_logger(name="security-baseline"):
     logger.addHandler(console)
 
     # 文件 handler: DEBUG 级(目录不可写时静默降级, 不影响主流程)
+    # RotatingFileHandler 轮转(修复裸 FileHandler 无限增长): daemon 每轮
+    # 巡检都写 DEBUG 日志, 不轮转长期运行膨胀至数 GB; 5MB×3 备份(共 20MB 上限)
     try:
         os.makedirs(LOG_DIR, exist_ok=True)
-        fh = logging.FileHandler(LOG_FILE, encoding="utf-8")
+        from logging.handlers import RotatingFileHandler
+        fh = RotatingFileHandler(LOG_FILE, maxBytes=5 * 1024 * 1024,
+                                 backupCount=3, encoding="utf-8")
         fh.setLevel(logging.DEBUG)
         fh.setFormatter(logging.Formatter(
             "%(asctime)s [%(levelname)s] %(name)s:%(lineno)d %(message)s"
