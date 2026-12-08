@@ -1411,9 +1411,9 @@ def get_selinux_status():
                     result["mode"] = val.strip().lower()
                 elif key == "Loaded policy name" or key == "Policy from config file":
                     result["policy"] = val.strip()
-    # 关键布尔值摘要(getsebool 前 20 个, 运维关注的安全策略)
+    # 关键布尔值摘要(getsebool 前 20 个, 运维关注的安全策略, 超时 12s 减少阻塞)
     if shutil.which("getsebool"):
-        rc, out = _run("getsebool -a 2>/dev/null | head -20", timeout=15)
+        rc, out = _run("getsebool -a 2>/dev/null | head -20", timeout=12)
         for line in out:
             if "-->" in line:
                 parts = line.split("-->")
