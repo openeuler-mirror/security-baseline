@@ -54,8 +54,10 @@ def _sysctl_record_initial(key):
             state = {}
     if key not in state:
         state[key] = {"runtime": _sysctl_runtime_get(key)}
-        with open(state_file, "w", encoding="utf-8") as f:
-            json.dump(state, f, ensure_ascii=False, indent=2)
+        # 原子写: 防止记录 sysctl 初始值中断产生损坏状态,
+        # 丢失原始值会导致 recovery 无法还原运行时参数
+        from file_utils import atomic_json_dump
+        atomic_json_dump(state, state_file)
 
 
 def _sysctl_set(key, value):
