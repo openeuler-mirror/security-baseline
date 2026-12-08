@@ -269,7 +269,20 @@ def import_items_from_dir(src_dir):
         if os.path.exists(dest_file):
             skipped += 1
             continue
-        _shutil.copy2(tpl["path"], dest_file)
+        # 原子复制(与 extension_manager._atomic_copy 同款): 模板文件复制中断
+        # 会留半个损坏模板(下次加载 json.load 失败), 先复制临时文件再替换
+        import tempfile
+        fd, tmp_path = tempfile.mkstemp(prefix=".import-", dir=dest_dir)
+        try:
+            os.close(fd)
+            _shutil.copy2(tpl["path"], tmp_path)
+            os.replace(tmp_path, dest_file)
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
         imported += 1
     return imported, skipped, errors, dest_dir
 
