@@ -1,124 +1,221 @@
-Summary:        CtyunOS security-baseline
+Summary:        CtyunOS security-baseline (core hardening tools)
 Name:           security-baseline
 # 发布新版时 Version/Release 必须与两处保持同步:
-#   1. security-baseline/main.py 的 VERSION 常量("Version-Release" 拼接形式)
+#   1. security-baseline/sb_base/main.py 的 VERSION 常量("Version-Release" 拼接形式)
 #   2. 本文件 %changelog 最新条目的版本号
 # 三方一致才能打出语义正确的 RPM 包。
 Version:        0.1.1
-Release:        9
+Release:        10
 License:        MulanPSL v2
 URL:            https://gitlab.ctyun.cn/org-ctyunos/security-baseline
 
-Provides:       security-baseline
-BuildRequires:	 python3
+# 子包结构(0.1.1-10 起, 从 pyinstaller 单文件改为 Python 目录安装):
+#   security-baseline         基础功能包(核心 CLI + 内置 ~22 加固项), 其他包都依赖它
+#   security-baseline-extra   等保 2.0 与扩展加固项(ID 200+/340+), 依赖 base
+#   security-baseline-improve 增强功能(快照/定时/告警/审计/系统管理), 依赖 base
+#   security-baseline-site    Web 面板组件(API/UI/认证), 依赖 base+extra+improve
+# 按需安装: 仅装 base 即可跑基础加固; 需要扩展项装 extra; 需要快照/告警装
+# improve; 需要 Web 面板装 site(自动带上其他三包)。
+#
+# 零第三方依赖设计: 仅用 Python 标准库, 无需 pip/pyinstaller。
+BuildRequires:  python3
 # %systemd_post/%systemd_preun/%systemd_postun_with_restart 宏由该包提供
 BuildRequires:  systemd-rpm-macros
-Requires:       wget git util-linux bash
-Requires:       coreutils python3 python3-pip
-# daemon 模式由 systemd 托管, 运行时需要 systemd
-Requires:       systemd
+BuildArch:      noarch
 Source1:        %{name}-%{version}.tar.gz
 
+# ============================================================
+# 子包 1: security-baseline (base, 基础功能包)
+# ============================================================
 %description
-This package provides security-baseline (CTyunOS 安全基线加固工具).
+security-baseline 基础功能包(CTyunOS 安全基线加固工具核心)。
 
-Provides:       %{name} = %{version}-%{release}
+包含核心 CLI(检测/加固/还原/备份)与内置 ~22 个加固项(account_fixed +
+service_fixed), 以及声明式模板/扩展项加载/报告导出等基础框架。
+是其他所有子包的依赖; 单独安装即可完成基础安全加固。
 
-%prep
-tar -xvf %{_sourcedir}/%{name}-%{version}.tar.gz
-
-
-%build
-cd %{name}
-
-%install
-cd %{_builddir}/%{name}
-
-#install -d -m 755 $RPM_BUILD_ROOT/usr/share/security-baseline/scripts
-install -d -m 755 $RPM_BUILD_ROOT/usr/share/security-baseline/bin
-install -d -m 755 $RPM_BUILD_ROOT/usr/bin/
-install -d -m 755 $RPM_BUILD_ROOT%{_unitdir}
-ls  %{_sourcedir}
-# pyinstaller 优先用系统已装的(离线构建环境装不上会中断);
-# 仅在未安装时才尝试 pip 安装, 且给出清晰错误指引。
-if ! command -v pyinstaller >/dev/null 2>&1; then
-    pip3 install pyinstaller || \
-    pip3 install --no-index pyinstaller || \
-    { echo "ERROR: pyinstaller 不可用且离线环境无法安装, 请预装 python3-pyinstaller 或配置本地源"; exit 1; }
-fi
-# prettytable 已摘除(自实现中文对齐表格), 不再安装
-# --hidden-import: mapping.py 用 try import 动态加载扩展模块,
-# pyinstaller 静态分析能捕获 module-level import, 但显式声明双保险,
-# 防止打包后 _EXT_MODULES=() 静默丢 80+ 等保/扩展加固项。
-pyinstaller  -F \
-  --hidden-import=account_fixed_ext \
-  --hidden-import=network_fixed_ext \
-  --hidden-import=service_fixed_ext \
-  --hidden-import=filesystem_fixed_ext \
-  --hidden-import=kernel_fixed_ext \
-  --hidden-import=audit_fixed_ext \
-  --hidden-import=access_fixed_ext \
-  --hidden-import=service_security_ext \
-  --hidden-import=dengbao_identity_ext \
-  --hidden-import=dengbao_audit_ext \
-  --hidden-import=dengbao_integrity_ext \
-  --hidden-import=policy_config \
-  %{_builddir}/%{name}/main.py
-mv dist/main security-baseline
-rm  -rf dist
-rm -rf build
-ls
-#install -m 755 %{_builddir}/%{name}/* $RPM_BUILD_ROOT/usr/share/security-baseline/scripts/
-install -m 755 %{_builddir}/%{name}/security-baseline $RPM_BUILD_ROOT/usr/bin/security-baseline
-install -m 644 %{_builddir}/%{name}/security-baseline.service $RPM_BUILD_ROOT%{_unitdir}/security-baseline.service
-install -m 644 %{_builddir}/%{name}/security-baseline-check.service $RPM_BUILD_ROOT%{_unitdir}/security-baseline-check.service
-install -m 644 %{_builddir}/%{name}/security-baseline-check.timer $RPM_BUILD_ROOT%{_unitdir}/security-baseline-check.timer
-install -m 644 %{_builddir}/%{name}/security-baseline-schedule.service $RPM_BUILD_ROOT%{_unitdir}/security-baseline-schedule.service
-install -m 644 %{_builddir}/%{name}/security-baseline-schedule.timer $RPM_BUILD_ROOT%{_unitdir}/security-baseline-schedule.timer
-# 声明式模板目录(用户放置自定义加固项)与示例模板
-install -d -m 755 $RPM_BUILD_ROOT/etc/security-baseline/items.d
-install -d -m 755 $RPM_BUILD_ROOT/usr/share/security-baseline/examples
-install -m 644 %{_builddir}/%{name}/doc/examples/items.d/*.json $RPM_BUILD_ROOT/usr/share/security-baseline/examples/
-# 文档
-install -d -m 755 $RPM_BUILD_ROOT/usr/share/doc/security-baseline
-install -m 644 %{_builddir}/%{name}/doc/declarative-template.md $RPM_BUILD_ROOT/usr/share/doc/security-baseline/
-install -m 644 %{_builddir}/%{name}/README.md $RPM_BUILD_ROOT/usr/share/doc/security-baseline/
+# base 基础运行依赖(零第三方 Python 包, 仅标准库 + 系统工具)
+Requires:       coreutils util-linux bash python3
+# daemon 模式由 systemd 托管, 运行时需要 systemd
+Requires:       systemd
 
 %files
-#/usr/share/security-baseline/*
+# 基础功能包: launcher + sb_base 子包 + 内置示例模板 + 核心 unit
 /usr/bin/security-baseline
-%{_unitdir}/security-baseline.service
-%{_unitdir}/security-baseline-check.service
-%{_unitdir}/security-baseline-check.timer
-%{_unitdir}/security-baseline-schedule.service
-%{_unitdir}/security-baseline-schedule.timer
+%dir /usr/share/security-baseline
+/usr/share/security-baseline/sb_base/
 %dir /etc/security-baseline/items.d
 /usr/share/security-baseline/examples/
 /usr/share/doc/security-baseline/
-
+%{_unitdir}/security-baseline.service
+%{_unitdir}/security-baseline-check.service
+%{_unitdir}/security-baseline-check.timer
 
 %post
 # 安装/升级后让 systemd 识别 unit 文件
 %systemd_post security-baseline.service
 %systemd_post security-baseline-check.timer
-%systemd_post security-baseline-schedule.timer
 
 %preun
 # 卸载前停止并禁用服务
 %systemd_preun security-baseline.service
 %systemd_preun security-baseline-check.timer
-%systemd_preun security-baseline-schedule.timer
 
 %postun
-if [ $1 == 0 ]; then             
+if [ $1 == 0 ]; then
         rm -f /usr/bin/security-baseline
-        rm -rf /usr/share/security-baseline/
+        rm -rf /usr/share/security-baseline/sb_base
 fi
 %systemd_postun_with_restart security-baseline.service
 %systemd_postun security-baseline-check.timer
+
+# ============================================================
+# 子包 2: security-baseline-extra (等保 2.0 与扩展加固项)
+# ============================================================
+%package extra
+Summary:        security-baseline extension hardening items (DJB2.0 / ID 200+)
+Requires:       %{name} = %{version}-%{release}
+
+%description extra
+等保 2.0(GB/T 22239-2019)与扩展加固项包。
+
+包含 8 个 _fixed_ext 扩展模块(ID 200+, 网络/内核/文件系统/审计/访问控制等)
+与 4 个 dengbao_*_ext 等保模块(ID 340+, 身份鉴别/安全审计/数据完整性等)。
+安装后 catch_items 自动加载全部扩展项; 未安装时 mapping.py 优雅降级为内置项。
+依赖 security-baseline 基础包。
+
+%files extra
+/usr/share/security-baseline/sb_extra/
+
+# ============================================================
+# 子包 3: security-baseline-improve (增强功能)
+# ============================================================
+%package improve
+Summary:        security-baseline enhancements (snapshot/schedule/alert/audit)
+Requires:       %{name} = %{version}-%{release}
+
+%description improve
+增强功能包(运维强化)。
+
+包含快照(备份/还原/CAS 去重)、定时任务(cancel/restore)、告警通知
+(企业微信/Webhook/脚本 + 规则/历史/巡检)、审计日志、系统管理
+(服务/进程/网络/sysctl)、分组管理、报告防篡改签名等。
+依赖 security-baseline 基础包。
+
+%files improve
+/usr/share/security-baseline/sb_improve/
+%{_unitdir}/security-baseline-schedule.service
+%{_unitdir}/security-baseline-schedule.timer
+
+%post improve
+%systemd_post security-baseline-schedule.timer
+
+%preun improve
+%systemd_preun security-baseline-schedule.timer
+
+%postun improve
+if [ $1 == 0 ]; then
+        rm -rf /usr/share/security-baseline/sb_improve
+fi
 %systemd_postun security-baseline-schedule.timer
 
+# ============================================================
+# 子包 4: security-baseline-site (Web 面板组件)
+# ============================================================
+%package site
+Summary:        security-baseline web console (REST API + dashboard)
+# site 依赖其他所有包(用户要求: site 依赖其它所有包, 装 site 即得完整功能)
+Requires:       %{name} = %{version}-%{release}
+Requires:       %{name}-extra = %{version}-%{release}
+Requires:       %{name}-improve = %{version}-%{release}
+
+%description site
+Web 面板组件包。
+
+包含内嵌 HTTP 服务器(ThreadingHTTPServer)、118 个 REST API 端点、
+单页监控面板(加固项/快照/定时/日志/系统管理/用户管理)、登录认证
+(token + CSRF 防护)、隔离沙箱等。
+依赖 base + extra + improve, 安装本包即得完整功能。
+
+%files site
+/usr/share/security-baseline/sb_site/
+
+%postun site
+if [ $1 == 0 ]; then
+        rm -rf /usr/share/security-baseline/sb_site
+fi
+
+# ============================================================
+# 构建与安装(Python 目录安装, 不再用 pyinstaller 单文件)
+# ============================================================
+%prep
+tar -xvf %{_sourcedir}/%{name}-%{version}.tar.gz
+
+%build
+# 纯 Python 项目零编译: 仅做语法编译校验(提前暴露语法错误, 而非运行时才发现)
+cd %{name}
+python3 -m compileall -q security-baseline/sb_base \
+  security-baseline/sb_extra security-baseline/sb_improve \
+  security-baseline/sb_site
+
+%install
+cd %{_builddir}/%{name}
+install -d -m 755 $RPM_BUILD_ROOT/usr/bin/
+install -d -m 755 $RPM_BUILD_ROOT%{_unitdir}
+install -d -m 755 $RPM_BUILD_ROOT/usr/share/security-baseline
+
+# launcher 入口脚本(/usr/bin/security-baseline, 设 sys.path 后运行 main.py)
+install -m 755 %{_builddir}/%{name}/security-baseline/security-baseline-launcher \
+  $RPM_BUILD_ROOT/usr/bin/security-baseline
+
+# 4 个子包目录整体安装(含 __init__.py, 保持平铺 import 可用)
+cp -a %{_builddir}/%{name}/security-baseline/sb_base \
+  $RPM_BUILD_ROOT/usr/share/security-baseline/
+cp -a %{_builddir}/%{name}/security-baseline/sb_extra \
+  $RPM_BUILD_ROOT/usr/share/security-baseline/
+cp -a %{_builddir}/%{name}/security-baseline/sb_improve \
+  $RPM_BUILD_ROOT/usr/share/security-baseline/
+cp -a %{_builddir}/%{name}/security-baseline/sb_site \
+  $RPM_BUILD_ROOT/usr/share/security-baseline/
+# 清理编译缓存(不打进 RPM)
+find $RPM_BUILD_ROOT/usr/share/security-baseline -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
+find $RPM_BUILD_ROOT/usr/share/security-baseline -name '*.pyc' -delete 2>/dev/null || true
+
+# systemd unit 文件(base 装核心 3 个, improve 装调度 2 个)
+install -m 644 %{_builddir}/%{name}/security-baseline.service \
+  $RPM_BUILD_ROOT%{_unitdir}/security-baseline.service
+install -m 644 %{_builddir}/%{name}/security-baseline-check.service \
+  $RPM_BUILD_ROOT%{_unitdir}/security-baseline-check.service
+install -m 644 %{_builddir}/%{name}/security-baseline-check.timer \
+  $RPM_BUILD_ROOT%{_unitdir}/security-baseline-check.timer
+install -m 644 %{_builddir}/%{name}/security-baseline-schedule.service \
+  $RPM_BUILD_ROOT%{_unitdir}/security-baseline-schedule.service
+install -m 644 %{_builddir}/%{name}/security-baseline-schedule.timer \
+  $RPM_BUILD_ROOT%{_unitdir}/security-baseline-schedule.timer
+
+# 声明式模板目录(用户放置自定义加固项)与示例模板
+install -d -m 755 $RPM_BUILD_ROOT/etc/security-baseline/items.d
+install -d -m 755 $RPM_BUILD_ROOT/usr/share/security-baseline/examples
+install -m 644 %{_builddir}/%{name}/doc/examples/items.d/*.json \
+  $RPM_BUILD_ROOT/usr/share/security-baseline/examples/
+# 文档
+install -d -m 755 $RPM_BUILD_ROOT/usr/share/doc/security-baseline
+install -m 644 %{_builddir}/%{name}/doc/declarative-template.md \
+  $RPM_BUILD_ROOT/usr/share/doc/security-baseline/
+install -m 644 %{_builddir}/%{name}/README.md \
+  $RPM_BUILD_ROOT/usr/share/doc/security-baseline/
+
 %changelog
+* Sun Dec 06 2025 wuksh <wuksh@chinatelecom.com> - 0.1.1-10
+- split monolithic package into 4 sub-packages: base(core CLI + ~22 builtin
+  items), extra(DJB2.0/extension items), improve(snapshot/schedule/alert/
+  audit), site(web console); base is the common dependency, site requires all
+- switch from pyinstaller single-file to Python directory install (noarch);
+  drop pyinstaller/pip build-time deps, zero third-party runtime deps
+- add security-baseline-launcher entrypoint (sys.path bootstrap for subpackage
+  dirs); mapping.py try-import degrades to builtin items when sb_extra absent
+- modular install: install only what you need, site pulls in the full stack
+
 * Thu Dec 04 2025 wuksh <wuksh@chinatelecom.com> - 0.1.1-9
 - add 80 DJB2.0(GB/T 22239-2019) hardening items (ID 340-422)
 - full recovery coverage for all 186 items (backup/restore based rollback)
@@ -130,5 +227,3 @@ fi
 
 * Mon Mar 20 2023 wuksh <wuksh@chinatelecom.com> - 0.1.1-8
 - update 0.1 version
-
-
