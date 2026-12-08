@@ -1031,7 +1031,13 @@ def run(items, config):
                 try:
                     # --item-timeout 单项执行超时保护: 超时抛 TimeoutError,
                     # 防止某个加固项卡死导致整个 fix 流程挂起
+                    # item_timeout 范围防护(0~3600 秒, 0=不限制):
+                    # 负数会被 run_with_timeout 的 timeout_seconds <= 0 判断
+                    # 当成不限制(与默认 0 语义混淆), 超大值让超时保护名存实亡
                     item_timeout = getattr(config, "item_timeout", 0)
+                    if isinstance(item_timeout, bool) or not isinstance(item_timeout, (int, float)):
+                        item_timeout = 0
+                    item_timeout = max(0, min(int(item_timeout), 3600))
                     if item_timeout > 0:
                         items[key][0].run_with_timeout(item_timeout, items[key][0].run)
                     else:
