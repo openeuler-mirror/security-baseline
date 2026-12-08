@@ -1135,7 +1135,7 @@ def add_cron_job(schedule, command, user=None, comment=""):
         cmd = "(crontab -l -u %s 2>/dev/null; echo '%s') | crontab -u %s -" % (safe_user, safe_line, safe_user)
     else:
         cmd = "(crontab -l 2>/dev/null; echo '%s') | crontab -" % safe_line
-    rc, out = _run(cmd, timeout=15)
+    rc, out = _run(cmd, timeout=12)
     success = rc == 0
     msg = "计划任务已添加: %s %s" % (schedule, command[:50]) if success else \
         "添加计划任务失败: %s" % "; ".join(out[:2])
