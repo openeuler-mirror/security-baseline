@@ -740,20 +740,40 @@ def print_progress(current, total, prefix="进度"):
     print("%s: [%s] %d/%d (%d%%)" % (prefix, bar, current, total, percent))
 
 
+def safe_print(*args, **kwargs):
+    """管道安全的 print(P2-5 优化): check() 诊断输出被 Web/守护进程批量调用时,
+    stdout 可能重定向到已关闭管道(BrokenPipeError)或无 TTY 环境, 直接 print 会崩;
+    此函数保留 CLI 可见输出, 但捕获 BrokenPipeError/OSError 静默降级(Web 调用
+    时输出本就去向空设备, 崩溃毫无意义)。CLI 用户体验完全不变。
+    """
+    try:
+        print(*args, **kwargs)
+    except (BrokenPipeError, OSError):
+        # stdout 已关闭/重定向失效: 静默丢弃(不影响 check 返回值, 不向上抛)
+        try:
+            # 重定向 stdout 到 devnull, 避免后续 print 连锁报错(常见 CPython 习惯用法)
+            import sys
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
 def cprint(string, color):
     """彩色输出; 设置 NO_COLOR 环境变量(任意值)时退化为纯文本,
-    便于重定向到文件/CI 日志不包含 ANSI 转义码。"""
+    便于重定向到文件/CI 日志不包含 ANSI 转义码。
+    P2-5: 内部 print 改 safe_print(Web 批量调 check 时防 BrokenPipe 崩溃)。"""
     if os.environ.get("NO_COLOR") is not None:
-        print(string)
+        safe_print(string)
         return
     if color == "red":
-        print("\033[31;1m" + string + "\033[0m")
+        safe_print("\033[31;1m" + string + "\033[0m")
     if color == "yellow":
-        print("\033[33;1m" + string + "\033[0m")
+        safe_print("\033[33;1m" + string + "\033[0m")
     if color == "blue":
-        print("\033[34;1m" + string + "\033[0m")
+        safe_print("\033[34;1m" + string + "\033[0m")
     if color == "green":
-        print("\033[36;1m" + string + "\033[0m")
+        safe_print("\033[36;1m" + string + "\033[0m")
 
 
 def _atomic_rewrite_lines(f, transform):

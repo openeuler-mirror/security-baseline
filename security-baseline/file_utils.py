@@ -82,3 +82,32 @@ def atomic_json_dump(data, path, ensure_ascii=False, indent=2):
         except OSError:
             pass
         raise
+
+
+# P1-4 优化: 文件读取大小防护(默认 50MB 上限, 防日志/历史文件未轮转达 GB 级时
+# read()/readlines() 全量加载导致 OOM; 超限抛 ValueError 由调用方降级处理)
+MAX_READ_SIZE = 50 * 1024 * 1024  # 50MB
+
+
+def check_file_size(path, max_size=None):
+    """校验文件大小是否超限, 返回实际大小(字节)。
+    文件不存在返回 0; 超限抛 ValueError(调用方应捕获并降级)。"""
+    if max_size is None:
+        max_size = MAX_READ_SIZE
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return 0
+    if size > max_size:
+        raise ValueError(
+            "文件 %s 大小 %d 字节超过读取上限 %d 字节, 拒绝全量加载(防 OOM)" % (
+                path, size, max_size))
+    return size
+
+
+def safe_read_lines(path, max_size=None, encoding="utf-8", errors="replace"):
+    """带大小上限的 readlines(): 先校验文件大小再全量读取。
+    超限抛 ValueError(调用方应捕获并降级, 如只读尾部 N 行)。"""
+    check_file_size(path, max_size)
+    with open(path, encoding=encoding, errors=errors) as f:
+        return f.readlines()

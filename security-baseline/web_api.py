@@ -81,7 +81,10 @@ def _safe_check(item, timeout=3):
     try:
         future = pool.submit(item.check)
         return bool(future.result(timeout=timeout))
-    except (_TE, Exception):
+    except _TE:
+        _track_leaked_worker()  # P1-3: 超时 worker 泄漏计数
+        return False
+    except Exception:
         return False
     finally:
         pool.shutdown(wait=False)
@@ -91,6 +94,42 @@ def _safe_check(item, timeout=3):
 # 103 项每项 3s 最坏串行 309s, 并行 8 workers 最坏 ~40s)
 CHECK_TIMEOUT = 3
 CHECK_MAX_WORKERS = 8
+
+# P1-3 优化: 超时 worker 泄漏监控(shutdown(wait=False) 后卡住的 worker
+# 持有文件句柄/子进程, 长期累积可能耗尽 fd; 加全局计数器, 超阈值记日志告警)
+_LEAKED_WORKER_COUNT = {"value": 0}
+_LEAKED_WORKER_LOCK = None
+_LEAKED_WORKER_WARN_THRESHOLD = 50  # 累积泄漏超 50 个记告警(每次 check 最多 192 项)
+
+
+def _get_leaked_worker_lock():
+    global _LEAKED_WORKER_LOCK
+    if _LEAKED_WORKER_LOCK is None:
+        import threading
+        _LEAKED_WORKER_LOCK = threading.Lock()
+    return _LEAKED_WORKER_LOCK
+
+
+def _track_leaked_worker():
+    """记录一个超时泄漏的 worker(shutdown(wait=False) 后未正常结束)。
+    累积超阈值时记日志告警(供运维排查 check 卡死的加固项)。"""
+    with _get_leaked_worker_lock():
+        _LEAKED_WORKER_COUNT["value"] += 1
+        count = _LEAKED_WORKER_COUNT["value"]
+    if count % _LEAKED_WORKER_WARN_THRESHOLD == 1 and count > 1:
+        try:
+            from log_setup import get_logger
+            get_logger().warning(
+                "check 超时泄漏 worker 累积 %d 个(阈值 %d), 可能有加固项 check 卡死, "
+                "建议排查具体项或重启服务释放", count, _LEAKED_WORKER_WARN_THRESHOLD)
+        except Exception:
+            pass
+
+
+def get_leaked_worker_count():
+    """获取当前累积泄漏的 worker 数(供监控/诊断端点查询)。"""
+    with _get_leaked_worker_lock():
+        return _LEAKED_WORKER_COUNT["value"]
 
 
 def _safe_check_batch(items, timeout=None, max_workers=None):
@@ -126,6 +165,7 @@ def _safe_check_batch(items, timeout=None, max_workers=None):
             try:
                 results[fid] = future.result(timeout=timeout)[1]
             except _TE:
+                _track_leaked_worker()  # P1-3: 超时 worker 泄漏计数
                 results[fid] = False
             except Exception:
                 results[fid] = False
@@ -199,7 +239,10 @@ def _safe_current_config(item):
 
 @route("POST", "/api/check")
 def api_check(request):
-    """执行检测, 返回每项状态与统计。"""
+    """执行检测, 返回每项状态与统计。
+
+    检测后自动失效 /api/status TTL 缓存(数据已变, 下次刷新应拿到最新状态)。
+    """
     items = _get_items()
     ids = _parse_ids(request, items)
     targets = {fid: items[fid] for fid in ids if fid in items}
@@ -225,6 +268,8 @@ def api_check(request):
             "severity": getattr(item, "severity", "medium"),
             "satisfied": satisfied,
         })
+    # P0-1: 检测执行后失效 status 缓存(前端 runCheck 后 loadStatus 应拿最新数据)
+    _invalidate_status_cache()
     return _json({
         "results": results,
         "total": len(results),
@@ -234,12 +279,52 @@ def api_check(request):
     })
 
 
+def _invalidate_status_cache():
+    """失效 /api/status TTL 缓存(数据变更后调用, 下次请求强制重新检测)。"""
+    with _get_status_cache_lock():
+        _STATUS_CACHE["ts_epoch"] = 0
+        _STATUS_CACHE["payload"] = None
+
+
+# /api/status check 结果 TTL 缓存(P0-1 优化): 面板每 30s 自动刷新会触发
+# 全量并行 check(192 项最坏 ~40s), 挂着不动也持续占用 CPU/IO 且任务堆积。
+# 加 60s TTL 缓存: 刷新间隔内直接返回上次结果, 手动"检测全部"可 ?force=1 绕过。
+_STATUS_CACHE = {"ts_epoch": 0, "payload": None}
+_STATUS_CACHE_TTL = 60  # 秒
+_STATUS_CACHE_LOCK = None  # 延迟初始化 threading.Lock(模块加载时线程环境未就绪)
+
+
+def _get_status_cache_lock():
+    global _STATUS_CACHE_LOCK
+    if _STATUS_CACHE_LOCK is None:
+        import threading
+        _STATUS_CACHE_LOCK = threading.Lock()
+    return _STATUS_CACHE_LOCK
+
+
 @route("GET", "/api/status")
 def api_status(request):
     """整体状态统计(满足/未通过/危害分布)。
 
     并行 check 提速: 103 项每项 3s 超时, 并行(8 workers)整体 ~40s 而非 309s。
+    TTL 缓存(60s): 自动刷新读缓存, ?force=1 强制重新检测(手动触发用)。
     """
+    force = request.query_get("force", "") in ("1", "true", "yes")
+    now = time.time()
+    lock = _get_status_cache_lock()
+
+    # 命中缓存且未过期且非强制刷新: 直接返回缓存副本
+    with lock:
+        cached = _STATUS_CACHE["payload"]
+        cache_age = now - _STATUS_CACHE["ts_epoch"]
+        if cached is not None and cache_age < _STATUS_CACHE_TTL and not force:
+            import copy
+            payload = copy.deepcopy(cached)
+            payload["cache_hit"] = True
+            payload["cache_age"] = int(cache_age)
+            return _json(payload)
+
+    # 缓存未命中/过期/强制: 执行全量 check
     items = _get_items()
     from collections import Counter
     check_results = _safe_check_batch(items)
@@ -256,7 +341,7 @@ def api_status(request):
         else:
             failed += 1
             sev_failed[sev] += 1
-    return _json({
+    payload = {
         "total": len(items),
         "passed": passed,
         "failed": failed,
@@ -267,7 +352,15 @@ def api_status(request):
         },
         "lean_mode": _is_lean(),
         "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
-    })
+        "cache_hit": False,
+        "cache_age": 0,
+    }
+    # 更新缓存(深拷贝防调用方后续修改污染缓存)
+    with lock:
+        import copy
+        _STATUS_CACHE["payload"] = copy.deepcopy(payload)
+        _STATUS_CACHE["ts_epoch"] = now
+    return _json(payload)
 
 
 def _is_lean():

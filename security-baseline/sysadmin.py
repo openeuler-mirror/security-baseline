@@ -2629,12 +2629,22 @@ def collect_perf_sample():
 
 
 def _rotate_perf_history():
-    """轮转性能历史文件(保留最近 _PERF_HISTORY_MAX 条, 防无限增长)。"""
+    """轮转性能历史文件(保留最近 _PERF_HISTORY_MAX 条, 防无限增长)。
+    P1-4 优化: readlines() 前加大小防护(文件未轮转达 GB 级时全量加载 OOM),
+    超限时用流式 deque 只读尾部 N 行(保持轮转语义但避免全量加载)。"""
     if not os.path.exists(_PERF_HISTORY_FILE):
         return
     try:
-        with open(_PERF_HISTORY_FILE, encoding="utf-8") as f:
-            lines = f.readlines()
+        from file_utils import check_file_size
+        try:
+            check_file_size(_PERF_HISTORY_FILE, max_size=50 * 1024 * 1024)  # 50MB
+            with open(_PERF_HISTORY_FILE, encoding="utf-8") as f:
+                lines = f.readlines()
+        except ValueError:
+            # 超限: 流式读尾部 N 行(deque 内存恒定)
+            from collections import deque
+            with open(_PERF_HISTORY_FILE, encoding="utf-8") as f:
+                lines = list(deque(f, maxlen=_PERF_HISTORY_MAX))
         if len(lines) <= _PERF_HISTORY_MAX:
             return
         # 保留最近 N 条(原子写回)
@@ -2930,12 +2940,22 @@ def _record_alert_history(level, title, message, source="", sent=False, channels
 
 
 def _rotate_alert_history():
-    """轮转告警历史文件(保留最近 _ALERT_HISTORY_MAX 条, 防无限增长)。"""
+    """轮转告警历史文件(保留最近 _ALERT_HISTORY_MAX 条, 防无限增长)。
+    P1-4 优化: readlines() 前加大小防护(文件未轮转达 GB 级时全量加载 OOM),
+    超限时用流式 deque 只读尾部 N 行(保持轮转语义但避免全量加载)。"""
     if not os.path.exists(_ALERT_HISTORY_FILE):
         return
     try:
-        with open(_ALERT_HISTORY_FILE, encoding="utf-8") as f:
-            lines = f.readlines()
+        from file_utils import check_file_size
+        try:
+            check_file_size(_ALERT_HISTORY_FILE, max_size=50 * 1024 * 1024)  # 50MB
+            with open(_ALERT_HISTORY_FILE, encoding="utf-8") as f:
+                lines = f.readlines()
+        except ValueError:
+            # 超限: 流式读尾部 N 行(deque 内存恒定)
+            from collections import deque
+            with open(_ALERT_HISTORY_FILE, encoding="utf-8") as f:
+                lines = list(deque(f, maxlen=_ALERT_HISTORY_MAX))
         if len(lines) <= _ALERT_HISTORY_MAX:
             return
         keep = lines[-_ALERT_HISTORY_MAX:]

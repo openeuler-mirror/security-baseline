@@ -11,6 +11,22 @@ import secrets
 import string
 
 
+def safe_print(*args, **kwargs):
+    """管道安全的 print(P2-5): config 是底层模块(被 base_function 导入),
+    不能反向导入 base_function.safe_print(循环导入), 就地定义同款防护。
+    捕获 BrokenPipeError/OSError(Web/守护进程调用时 stdout 已关闭不崩溃)。
+    """
+    try:
+        print(*args, **kwargs)
+    except (BrokenPipeError, OSError):
+        try:
+            import sys
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
 def _gen_password(length=16):
     """生成符合常见复杂度要求的随机密码: 大小写字母+数字+特殊字符。"""
     alphabet = string.ascii_letters + string.digits + "@#%&*+-_=:"
@@ -41,7 +57,7 @@ class fixed_config():
             self.UserPass = _gen_password()
             # 只在真正随机生成时提示一次, 避免每次 import 都打印
             if not getattr(fixed_config, "_pass_hint_printed", False):
-                print(
+                safe_print(
                     "[security-baseline] 未设置 SECURITY_BASELINE_USERPASS, "
                     "已为安全账户生成随机密码(仅本次运行有效): " + self.UserPass
                 )
