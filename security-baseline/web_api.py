@@ -882,6 +882,136 @@ def api_logs(request):
         return _error("查询日志失败: %s" % e, 500)
 
 
+@route("GET", "/api/timeline")
+def api_timeline(request):
+    """统一操作时间线: 合并 audit/daemon/alert 三源, 按时间倒序统一展示。
+
+    可用性增强 #3: 用户此前要在加固日志(daemon)/审计日志(audit)/告警历史
+    (alert) 三个入口来回切换才能看清"最近发生了什么"; 此端点合并三源,
+    统一 {ts, ts_epoch, type, source, title, detail, level, result, item_id}
+    结构, 按 ts_epoch 倒序, 支持 type/source 过滤。
+
+    查询参数:
+      limit   返回条数(默认 100, 上限 300 防响应过大)
+      type    按类型过滤(auto_fix/fix/run/alert/... 可选)
+      source  按来源过滤(audit/daemon/alert, 可选)
+    """
+    try:
+        limit = max(1, min(int(request.query_get("limit", "100") or 100), 300))
+    except ValueError:
+        limit = 100
+    type_filter = request.query_get("type") or None
+    source_filter = request.query_get("source") or None
+
+    import audit_log
+    import daemon_log
+    import sysadmin
+    from base_function import get_current_time
+
+    entries = []
+
+    # 源 1: 审计日志(手动操作: 登录/检测/加固/快照/策略 等)
+    if not source_filter or source_filter == "audit":
+        try:
+            for e in audit_log.read_log(limit=limit):
+                action = e.get("action", "")
+                entries.append({
+                    "ts": e.get("ts", ""),
+                    "ts_epoch": e.get("ts_epoch", 0),
+                    "type": action,
+                    "source": "audit",
+                    "title": _timeline_audit_title(action, e),
+                    "detail": e.get("detail", ""),
+                    "level": "info",
+                    "result": e.get("result", ""),
+                    "item_id": e.get("item_id"),
+                    "operator": e.get("operator", ""),
+                    "snapshot": e.get("snapshot", ""),
+                })
+        except Exception:
+            pass  # 单源失败不阻塞其他源(与时间线降级语义一致)
+
+    # 源 2: 守护进程日志(自动加固/轮次汇总)
+    if not source_filter or source_filter == "daemon":
+        try:
+            for e in daemon_log.read_log(limit=limit):
+                etype = e.get("type", "")
+                if etype == "round_summary":
+                    title = "定时巡检: 检测 %d 项, 自动加固 %d 项, 失败 %d 项" % (
+                        e.get("checked", 0), e.get("fixed", 0), e.get("failed", 0))
+                else:
+                    title = e.get("description", "") or "自动加固项 %s" % e.get("item_id", "?")
+                entries.append({
+                    "ts": e.get("ts", ""),
+                    "ts_epoch": e.get("ts_epoch", 0),
+                    "type": etype,
+                    "source": "daemon",
+                    "title": title,
+                    "detail": e.get("detail", ""),
+                    "level": "info" if e.get("result") == "success" else "warning",
+                    "result": e.get("result", ""),
+                    "item_id": e.get("item_id"),
+                })
+        except Exception:
+            pass
+
+    # 源 3: 告警历史(文件完整性/证书/安全更新 等触发的告警)
+    if not source_filter or source_filter == "alert":
+        try:
+            for e in sysadmin.get_alert_history(limit=limit).get("history", []):
+                entries.append({
+                    "ts": e.get("ts", ""),
+                    "ts_epoch": e.get("ts_epoch", 0),
+                    "type": "alert",
+                    "source": "alert",
+                    "title": e.get("title", ""),
+                    "detail": e.get("message", ""),
+                    "level": e.get("level", "info"),
+                    "result": "sent" if e.get("sent") else "pending",
+                    "channels": e.get("channels", []),
+                })
+        except Exception:
+            pass
+
+    # 统一按 ts_epoch 倒序(最新在前); ts_epoch 缺失的补 0 排最后
+    entries.sort(key=lambda x: x.get("ts_epoch", 0), reverse=True)
+
+    # type 过滤(在合并后过滤, 保证 limit 语义作用于过滤后结果)
+    if type_filter:
+        entries = [e for e in entries if e.get("type") == type_filter]
+
+    entries = entries[:limit]
+    return _json({
+        "entries": entries,
+        "total": len(entries),
+        "sources": {"audit": "审计日志", "daemon": "自动加固", "alert": "告警历史"},
+    })
+
+
+def _timeline_audit_title(action, entry):
+    """审计日志动作类型 → 人类可读标题(时间线展示用)。"""
+    titles = {
+        "login": "登录系统",
+        "logout": "登出系统",
+        "login_failed": "登录失败",
+        "run_check": "检测加固项",
+        "run_fix": "加固项 %s" % entry.get("item_id", "?"),
+        "snapshot_create": "创建快照 %s" % entry.get("snapshot", ""),
+        "snapshot_restore": "还原快照 %s" % entry.get("snapshot", ""),
+        "snapshot_delete": "删除快照 %s" % entry.get("snapshot", ""),
+        "policy_change": "修改策略配置",
+        "report_download": "下载报告",
+        "alert_check": "一键巡检",
+        "service_control": "服务管理",
+        "process_kill": "终止进程",
+        "user_create": "创建用户",
+        "user_delete": "删除用户",
+        "schedule_add": "添加定时任务",
+        "schedule_delete": "删除定时任务",
+    }
+    return titles.get(action, action or "未知操作")
+
+
 @route("GET", "/api/sandbox")
 def api_sandbox_list(request):
     """列出活跃隔离环境。"""
