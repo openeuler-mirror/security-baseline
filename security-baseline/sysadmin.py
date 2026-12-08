@@ -351,8 +351,8 @@ def get_network_info():
     返回 {interfaces: [{name, state, mac, ips}], routes: [...], dns: [...]}。
     """
     result = {"interfaces": [], "routes": [], "dns": []}
-    # 接口信息(ip -j addr 或 ip addr 解析)
-    rc, out = _run("ip -o addr show 2>/dev/null", timeout=10)
+    # 接口信息(ip -j addr 或 ip addr 解析, 超时 8s 减少阻塞)
+    rc, out = _run("ip -o addr show 2>/dev/null", timeout=8)
     ifaces = {}
     for line in out:
         parts = line.split()
@@ -362,8 +362,8 @@ def get_network_info():
                 ifaces[name] = {"name": name, "state": "", "mac": "", "ips": []}
             if parts[2] == "inet" or parts[2] == "inet6":
                 ifaces[name]["ips"].append(parts[3])
-    # 接口状态与 MAC(ip -o link)
-    rc, out = _run("ip -o link show 2>/dev/null", timeout=10)
+    # 接口状态与 MAC(ip -o link, 超时 8s 减少阻塞)
+    rc, out = _run("ip -o link show 2>/dev/null", timeout=8)
     for line in out:
         parts = line.split()
         if len(parts) >= 2:
