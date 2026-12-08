@@ -219,6 +219,7 @@ tr:hover { background: #f8f9fa; }
       <div class="actions">
         <button class="btn btn-primary" onclick="runCheck()">🔍 检测全部</button>
         <button class="btn btn-success" onclick="runFixSelected()">🛠️ 加固选中</button>
+        <button class="btn btn-success" onclick="runFixAllFailed()" title="一键加固当前过滤出的全部未通过项(自动跳过危险项 22/23)">⚡ 加固全部未通过</button>
         <label style="margin-left:10px;font-size:13px"><input type="checkbox" id="parallelFix"> 并行执行</label>
         <button class="btn btn-warning" onclick="loadItems()">🔄 刷新</button>
         <span style="margin-left:auto;display:flex;gap:8px;align-items:center">
@@ -235,6 +236,12 @@ tr:hover { background: #f8f9fa; }
           <option value="high">高危</option>
           <option value="medium">中危</option>
           <option value="low">低危</option>
+        </select>
+        <select id="itemStatus" onchange="onItemFilterChange()">
+          <option value="">全部状态</option>
+          <option value="failed">未通过</option>
+          <option value="satisfied">已满足</option>
+          <option value="unknown">未检测</option>
         </select>
         <label style="font-size:13px;color:#555"><input type="checkbox" id="itemOnlyFail" onchange="onItemFilterChange()"> 只看未通过</label>
         <span id="itemCount" class="item-count"></span>
@@ -683,7 +690,7 @@ function escJs(s) {
 }
 
 let allItems = [];
-let itemState = { page: 1, pageSize: 50, search: '', severity: '', onlyFail: false };
+let itemState = { page: 1, pageSize: 50, search: '', severity: '', status: '', onlyFail: false };
 let _searchTimer = null;
 
 function onItemFilterChange() {
@@ -692,6 +699,7 @@ function onItemFilterChange() {
   _searchTimer = setTimeout(() => {
     itemState.search = document.getElementById('itemSearch').value.toLowerCase();
     itemState.severity = document.getElementById('itemSeverity').value;
+    itemState.status = document.getElementById('itemStatus') ? document.getElementById('itemStatus').value : '';
     itemState.onlyFail = document.getElementById('itemOnlyFail').checked;
     itemState.page = 1;
     renderItems(allItems);
@@ -715,12 +723,28 @@ function filteredItems() {
   return allItems.filter(it => {
     if (itemState.severity && it.severity !== itemState.severity) return false;
     if (itemState.onlyFail && it.satisfied === true) return false;
+    // 状态过滤(#2 可用性增强): failed(未通过)/satisfied(已满足)/unknown(未检测)
+    if (itemState.status === 'failed' && it.satisfied !== false) return false;
+    if (itemState.status === 'satisfied' && it.satisfied !== true) return false;
+    if (itemState.status === 'unknown' && it.satisfied !== undefined && it.satisfied !== null) return false;
     if (itemState.search) {
       const hay = (it.id + ' ' + (it.description || '')).toLowerCase();
       if (hay.indexOf(itemState.search) < 0) return false;
     }
     return true;
   });
+}
+
+// #1 可用性增强: 一键加固当前过滤出的全部未通过项(自动跳过危险项 22/23,
+// 与 runFixSelected 共用 doFix 统一流程(含 409 风险确认))
+function runFixAllFailed() {
+  const failed = filteredItems().filter(it => it.satisfied === false).map(it => it.id);
+  if (failed.length === 0) {
+    showToast('当前过滤结果无未通过项(先点"检测全部"获取最新状态)', 'error');
+    return;
+  }
+  if (!confirm('确定一键加固当前过滤出的 ' + failed.length + ' 个未通过项吗?\n(自动跳过危险项 22/23, 将自动创建快照)')) return;
+  doFix({ids: failed, parallel: document.getElementById('parallelFix')?.checked || false});
 }
 
 
@@ -2732,8 +2756,8 @@ function loadAlertHistory() {
     if (history.length === 0) {
       html += '<p style="color:#95a5a6;padding:2em;text-align:center">(无告警历史记录)</p>';
     } else {
-      html += '<table><thead><tr><th>时间</th><th>级别</th><th>标题</th><th>内容</th><th>来源</th><th>发送状态</th></tr></thead><tbody>';
-      history.forEach(h => {
+      html += '<table><thead><tr><th>时间</th><th>级别</th><th>标题</th><th>内容</th><th>来源</th><th>发送状态</th><th>操作</th></tr></thead><tbody>';
+      history.forEach((h, idx) => {
         const levelBadge = _alertLevelBadge(h.level);
         const sentBadge = h.sent ? '<span class="badge ok">已发送</span>' : '<span class="badge medium">未发送</span>';
         html += '<tr><td style="font-size:12px">' + (h.ts || '-') + '</td>' +
@@ -2741,12 +2765,56 @@ function loadAlertHistory() {
           '<td style="font-size:12px">' + (h.title || '-').substring(0, 30) + '</td>' +
           '<td style="font-size:12px;word-break:break-all;max-width:240px">' + (h.message || '-').substring(0, 50) + '</td>' +
           '<td style="font-size:12px">' + (h.source || '-') + '</td>' +
-          '<td>' + sentBadge + '</td></tr>';
+          '<td>' + sentBadge + '</td>' +
+          '<td><button class="btn btn-primary btn-sm" onclick="copyAlertDetail(' + idx + ')" title="复制完整告警详情(含时间/级别/标题/内容/来源)">📋 复制</button></td></tr>';
       });
       html += '</tbody></table>';
     }
+    // 缓存当前告警历史供复制按钮使用(#5 可用性增强)
+    window._alertHistoryCache = history;
     showModal('告警历史', html);
   });
+}
+
+// #5 可用性增强: 一键复制告警详情(完整信息含时间/级别/标题/内容/来源)
+function copyAlertDetail(idx) {
+  const h = (window._alertHistoryCache || [])[idx];
+  if (!h) { showToast('告警记录不存在', 'error'); return; }
+  const levelNames = {critical: '严重', high: '高', medium: '中', low: '低'};
+  const text = '【安全告警】' + (levelNames[h.level] || h.level || '?') + '\n' +
+    '时间: ' + (h.ts || '-') + '\n' +
+    '标题: ' + (h.title || '-') + '\n' +
+    '内容: ' + (h.message || '-') + '\n' +
+    '来源: ' + (h.source || '-') + '\n' +
+    '发送状态: ' + (h.sent ? '已发送' : '未发送') + '\n' +
+    '渠道: ' + ((h.channels || []).join(', ') || '-');
+  // navigator.clipboard 复制(HTTPS/localhost 可用; 降级 textarea 兼容旧浏览器)
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => {
+      showToast('告警详情已复制到剪贴板', 'success');
+    }).catch(() => {
+      _fallbackCopyText(text);
+    });
+  } else {
+    _fallbackCopyText(text);
+  }
+}
+
+// 复制降级(旧浏览器无 navigator.clipboard): textarea + execCommand
+function _fallbackCopyText(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    document.execCommand('copy');
+    showToast('告警详情已复制到剪贴板', 'success');
+  } catch (e) {
+    showToast('复制失败, 请手动复制', 'error');
+  }
+  document.body.removeChild(ta);
 }
 
 // 一键巡检(文件完整性/证书/安全更新/关键服务 全部告警检查)
