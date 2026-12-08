@@ -218,7 +218,7 @@ def list_services(unit_type="service", limit=200):
     services = []
     rc, out = _run(
         "systemctl list-units --type=%s --all --no-pager --no-legend 2>/dev/null | head -%d"
-        % (unit_type, limit), timeout=20)
+        % (unit_type, limit), timeout=15)
     for line in out:
         parts = line.split(None, 4)
         if len(parts) >= 4:
