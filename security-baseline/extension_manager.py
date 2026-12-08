@@ -43,6 +43,27 @@ def detect_type(path):
     return ext if ext in EXTENSION_TYPES else None
 
 
+def _atomic_copy(src, dest):
+    """原子复制文件: 先复制到同目录临时文件(保留元数据)再 os.replace。
+
+    防安装/修改扩展时中断(磁盘满/进程被杀)留下半个损坏扩展文件;
+    os.replace 同文件系统下原子, 异常时清理临时文件。
+    """
+    import tempfile
+    dir_name = os.path.dirname(os.path.abspath(dest))
+    fd, tmp_path = tempfile.mkstemp(prefix=".ext-", dir=dir_name)
+    try:
+        os.close(fd)
+        shutil.copy2(src, tmp_path)
+        os.replace(tmp_path, dest)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
 def installed_extensions(install_dir=None):
     """列出已安装的扩展文件。
 
@@ -95,14 +116,20 @@ def install_extension(src_path, install_dir=None, name=None):
     d = install_dir or INSTALL_DIR
     os.makedirs(d, exist_ok=True)
     dest_name = name or os.path.basename(src_path)
+    # 路径卫生: 安装名只能是文件名, 不允许路径段(防 ../ 逃逸到安装目录外)
+    if os.sep in dest_name or "/" in dest_name or dest_name in (".", ".."):
+        raise ExtensionError("非法安装名(不允许路径): %s" % dest_name)
     # 目标文件名必须保留原扩展名(类型识别依赖)
     if detect_type(dest_name) != ext:
         dest_name = os.path.splitext(dest_name)[0] + ext
     dest = os.path.join(d, dest_name)
+    # 规范化后二次确认目标仍在安装目录内(防御纵深)
+    if not os.path.abspath(dest).startswith(os.path.abspath(d) + os.sep):
+        raise ExtensionError("目标路径逃逸安装目录: %s" % dest_name)
     if os.path.exists(dest):
         raise ExtensionError(
             "目标已存在: %s (先用 --mode item-uninstall 卸载, 或用 item-modify 修改)" % dest)
-    shutil.copy2(src_path, dest)
+    _atomic_copy(src_path, dest)
     # shell 脚本需要可执行权限
     if ext == ".sh":
         os.chmod(dest, 0o755)
@@ -159,7 +186,7 @@ def modify_extension(name, src_path, install_dir=None):
     if dest is None:
         raise ExtensionError(
             "未找到已安装的扩展: %s (用 --mode item-install 安装)" % name)
-    shutil.copy2(src_path, dest)
+    _atomic_copy(src_path, dest)
     if ext == ".sh":
         os.chmod(dest, 0o755)
     return dest
