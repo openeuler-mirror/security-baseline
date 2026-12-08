@@ -244,8 +244,16 @@ def _make_handler():
                     response = Response(200, _json_dumps(result),
                                         "application/json; charset=utf-8")
             except Exception as e:
+                # 信息泄露防护: 异常消息含服务器绝对路径/内部结构/配置细节,
+                # 直接回显会辅助攻击者侦察; 客户端只给异常类型名,
+                # 详细堆栈记服务端日志供运维排查
+                try:
+                    from log_setup import get_logger
+                    get_logger().error("API handler 异常: %s: %s", type(e).__name__, e, exc_info=True)
+                except Exception:
+                    pass
                 response = Response(500, _json_dumps({
-                    "error": "%s: %s" % (type(e).__name__, e)}),
+                    "error": "内部错误(%s), 详见服务端日志" % type(e).__name__}),
                     "application/json; charset=utf-8")
             self._send(response)
 
