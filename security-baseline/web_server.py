@@ -33,6 +33,7 @@ _AUTH_EXEMPT = {
     "/api/logout",
     "/api/health",      # 健康探活(负载均衡/监控, 不含敏感信息)
     "/api/capabilities", # 能力清单(登录页需要展示功能入口)
+    "/api/version",     # 版本信息(登录页需要展示版本, 不含敏感信息)
     "/login",
     "/static/",
     "/favicon.ico",
@@ -246,12 +247,15 @@ def _make_handler():
             # CSRF 防护(写操作校验自定义头): 跨站 form/fetch 不带凭证时
             # 无法附加自定义请求头(浏览器同源策略限制), 面板 api() 统一带
             # X-Requested-With: XMLHttpRequest; GET/HEAD 读操作不校验
+            # 豁免认证白名单路径(修复登录死锁): /api/login 等登录接口本身
+            # 就需要在未登录状态可访问, CSRF 校验把它们拦了等于把门焊死
             if method in ("POST", "PUT", "DELETE", "PATCH"):
-                if (self.headers.get("X-Requested-With") or "") != "XMLHttpRequest":
-                    self._send(Response(403, _json_dumps({
-                        "error": "CSRF 校验失败: 写操作必须带 X-Requested-With 头"}),
-                        "application/json; charset=utf-8"))
-                    return
+                if not _is_auth_exempt(path):
+                    if (self.headers.get("X-Requested-With") or "") != "XMLHttpRequest":
+                        self._send(Response(403, _json_dumps({
+                            "error": "CSRF 校验失败: 写操作必须带 X-Requested-With 头"}),
+                            "application/json; charset=utf-8"))
+                        return
             try:
                 result = handler(request)
                 if isinstance(result, Response):

@@ -3017,6 +3017,11 @@ def api_policy_set(request):
         ok, msg = pc.set_policy(key, body["value"])
         if ok:
             return _json({"success": True, "key": key, "value": body["value"], "message": msg})
+        # REST 语义修复: set_policy 的类型/输入校验失败("需要 X 类型"/"非法")
+        # 是客户端输入错误应 400, 不是服务器内部错误 500;
+        # 仅 "保存失败"(IO/权限) 才是服务器错误
+        if msg.startswith(("策略 ", "非法")) or "需要" in msg:
+            return _error(msg, 400)
         return _error(msg, 500)
     except Exception as e:
         return _error("设置策略失败: %s" % e, 500)
