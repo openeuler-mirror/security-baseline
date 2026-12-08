@@ -250,3 +250,49 @@ def test_gc_aborts_on_corrupt_meta():
         assert os.path.exists(sf)
     finally:
         shutil.rmtree(tmp)
+
+
+def test_snapshot_dir_rejects_path_traversal():
+    """snapshot_id 含路径穿越时抛 ValueError(防 delete rmtree 任意目录删除)。"""
+    tmp = _setup()
+    try:
+        bad_ids = ["../etc", "../../etc/cron.d", "..", ".", "/etc/passwd",
+                   "a/b", "a\\b", "....//etc"]
+        for bad in bad_ids:
+            raised = False
+            try:
+                ss._snapshot_dir(bad)
+            except ValueError:
+                raised = True
+            assert raised, "非法 snapshot_id 应抛 ValueError: %r" % bad
+    finally:
+        shutil.rmtree(tmp)
+
+
+def test_snapshot_dir_accepts_valid_ids():
+    """合法快照 ID(时间戳格式/内部名)正常通过。"""
+    tmp = _setup()
+    try:
+        for good in ("20261205-143000", "s1", "latest-backup", "_shared", "snap_001"):
+            d = ss._snapshot_dir(good)
+            assert d.endswith(good), "合法 ID 应正常拼接: %s" % good
+    finally:
+        shutil.rmtree(tmp)
+
+
+def test_delete_snapshot_rejects_traversal_id():
+    """delete_snapshot 传入穿越 ID 抛 ValueError(不执行 rmtree)。"""
+    tmp = _setup()
+    try:
+        # 在快照根外建一个"受害者"目录, 若防护失效会被删
+        victim = os.path.join(tmp, "victim_dir")
+        os.makedirs(victim)
+        raised = False
+        try:
+            ss.delete_snapshot("../victim_dir")
+        except ValueError:
+            raised = True
+        assert raised, "delete_snapshot 应拒绝穿越 ID"
+        assert os.path.exists(victim), "受害者目录不应被删除"
+    finally:
+        shutil.rmtree(tmp)
