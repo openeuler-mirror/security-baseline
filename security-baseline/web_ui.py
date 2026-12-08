@@ -661,6 +661,27 @@ tr:hover { background: #f8f9fa; }
 </div>
 
 <script>
+// HTML 转义(存储型 XSS 防护): 后端可控数据(服务名/进程命令行/日志/
+// cron 命令/分组名/快照 ID/告警内容)拼入 innerHTML 前必须转义;
+// 系统对象名可被本地用户构造(如名为 <img onerror=...> 的服务/进程),
+// 不转义则管理员打开面板即以其会话执行脚本
+function esc(s) {
+  if (s === null || s === undefined) return '';
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+// JS 字符串字面量转义(嵌入 onclick 等事件属性的字符串参数):
+// 防服务名含引号时断出字符串上下文执行注入代码
+function escJs(s) {
+  if (s === null || s === undefined) return '';
+  return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"')
+    .replace(/</g, '\\x3c').replace(/>/g, '\\x3e');
+}
+
 let allItems = [];
 let itemState = { page: 1, pageSize: 50, search: '', severity: '', onlyFail: false };
 let _searchTimer = null;
@@ -797,7 +818,7 @@ let currentUser = null;
 function updateUserBadge() {
   const badge = document.getElementById('userBadge');
   if (badge && currentUser) {
-    badge.innerHTML = '👤 ' + currentUser + ' <a href="javascript:void(0)" onclick="doLogout()" style="color:#3498db;margin-left:8px">登出</a>';
+    badge.innerHTML = '👤 ' + esc(currentUser) + ' <a href="javascript:void(0)" onclick="doLogout()" style="color:#3498db;margin-left:8px">登出</a>';
     badge.style.display = 'inline-block';
   }
 }
@@ -886,8 +907,8 @@ function renderItems(items) {
     html += '<tr>' +
       '<td><input type="checkbox" class="item-check" data-id="' + it.id + '"></td>' +
       '<td>' + it.id + '</td>' +
-      '<td>' + it.description + '</td>' +
-      '<td><span class="badge ' + it.severity + '">' + it.severity + '</span></td>' +
+      '<td>' + esc(it.description) + '</td>' +
+      '<td><span class="badge ' + esc(it.severity) + '">' + esc(it.severity) + '</span></td>' +
       '<td>' + (it.type === 'declarative' ? '声明式' : '内置') + '</td>' +
       '<td>' + statusBadge + '</td>' +
       '<td>' +
@@ -970,7 +991,7 @@ function verifyReport() {
   resultEl.innerHTML = '<div class="loading">验证中...</div>';
   api('/api/report/verify', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({content: content, fmt: fmt})}).then(d => {
-    if (d.error) { resultEl.innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { resultEl.innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     if (d.valid) {
       resultEl.innerHTML = '<div style="background:#d4edda;color:#155724;padding:12px;border-radius:6px;border-left:4px solid #27ae60">' +
         '<b>✓ 签名验证通过</b><br>' + d.message +
@@ -1052,7 +1073,7 @@ function showRiskConfirm(data, body) {
     '<div style="max-height:320px;overflow:auto;margin:12px 0">';
   data.risky_items.forEach(rec => {
     const color = levelColors[rec.level] || '#e67e22';
-    html += '<div style="border-left:3px solid ' + color + ';padding:8px 12px;margin-bottom:8px;background:#fdf6f5;border-radius:4px">' +
+    html += '<div style="border-left:3px solid ' + esc(color) + ';padding:8px 12px;margin-bottom:8px;background:#fdf6f5;border-radius:4px">' +
       '<div style="font-weight:600">[' + rec.id + '] ' + rec.description +
       ' <span style="background:' + color + ';color:#fff;padding:2px 8px;border-radius:3px;font-size:12px;margin-left:6px">' +
       (levelNames[rec.level] || rec.level) + '</span></div>' +
@@ -1091,7 +1112,7 @@ function viewItemPlan(id) {
       '<h4>将修改的配置(' + d.change_plan.length + ' 项):</h4><ul>';
     if (d.change_plan.length === 0) html += '<li style="color:#95a5a6">(无配置文件修改, 仅命令操作)</li>';
     d.change_plan.forEach(p => {
-      html += '<li><code>' + p.file + '</code> <span class="badge medium">' + p.action + '</span><br>' +
+      html += '<li><code>' + esc(p.file) + '</code> <span class="badge medium">' + esc(p.action) + '</span><br>' +
         '<small style="color:#7f8c8d">' + p.detail + '</small></li>';
     });
     html += '</ul>';
@@ -1103,13 +1124,13 @@ function viewItemPlan(id) {
 function confirmFixItem(id) {
   api('/api/items/' + id).then(d => {
     if (d.error) { showToast(d.error, 'error'); return; }
-    let html = '<h3>确认加固 [' + d.id + '] ' + d.description + '?</h3>' +
-      '<p><b>危害等级:</b> <span class="badge ' + d.severity + '">' + d.severity + '</span></p>' +
+    let html = '<h3>确认加固 [' + d.id + '] ' + esc(d.description) + '?</h3>' +
+      '<p><b>危害等级:</b> <span class="badge ' + esc(d.severity) + '">' + esc(d.severity) + '</span></p>' +
       '<h4>将修改的配置(' + d.change_plan.length + ' 项):</h4><ul style="max-height:300px;overflow:auto">';
     if (d.change_plan.length === 0) html += '<li style="color:#95a5a6">(无配置文件修改, 仅命令操作)</li>';
     d.change_plan.forEach(p => {
-      html += '<li><code>' + p.file + '</code> <span class="badge medium">' + p.action + '</span><br>' +
-        '<small style="color:#7f8c8d">' + p.detail + '</small></li>';
+      html += '<li><code>' + esc(p.file) + '</code> <span class="badge medium">' + esc(p.action) + '</span><br>' +
+        '<small style="color:#7f8c8d">' + esc(p.detail) + '</small></li>';
     });
     html += '</ul>' +
       '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:15px">' +
@@ -1157,9 +1178,9 @@ function restoreFixItem(id) {
 }
 function showRestoreCommand(snapshotId, itemId) {
   let html = '<h3>加固完成, 还原命令</h3>' +
-    '<p>本次加固已创建快照 <b>' + snapshotId + '</b>, 可用以下命令还原到加固前状态:</p>' +
+    '<p>本次加固已创建快照 <b>' + esc(snapshotId) + '</b>, 可用以下命令还原到加固前状态:</p>' +
     '<div style="background:#2c3e50;color:#ecf0f1;padding:15px;border-radius:5px;font-family:monospace;margin:10px 0">' +
-    'security-baseline --mode restore --snapshot ' + snapshotId + '</div>' +
+    'security-baseline --mode restore --snapshot ' + esc(snapshotId) + '</div>' +
     '<p style="color:#7f8c8d;font-size:13px">或仅还原本项:</p>' +
     '<div style="background:#2c3e50;color:#ecf0f1;padding:15px;border-radius:5px;font-family:monospace;margin:10px 0">' +
     'security-baseline --mode restore-fix --opt ' + itemId + '</div>' +
@@ -1210,7 +1231,7 @@ function loadSnapshots() {
     html += '<table><thead><tr><th>快照ID</th><th>创建时间</th><th>加固项</th><th>文件数</th><th>标签</th><th>操作</th></tr></thead><tbody>';
     if (d.snapshots.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6">暂无快照</td></tr>';
     d.snapshots.forEach(s => {
-      html += '<tr><td>' + s.snapshot_id + '</td><td>' + s.created_at + '</td>' +
+      html += '<tr><td>' + esc(s.snapshot_id) + '</td><td>' + esc(s.created_at) + '</td>' +
         '<td>' + s.fix_ids.join(',') + '</td><td>' + s.file_count + '</td>' +
         '<td>' + (s.tags.join(',') || '-') + '</td>' +
         '<td>' +
@@ -1233,7 +1254,7 @@ function viewSnapshot(sid) {
       '<p><b>环境指纹:</b> ' + (d.env_fingerprint || '-') + '</p>' +
       '<h4>备份文件 (' + d.files.length + ' 个):</h4><ul>';
     d.files.forEach(f => {
-      html += '<li><code>' + f.path + '</code> ' +
+      html += '<li><code>' + esc(f.path) + '</code> ' +
         (f.dedup ? '<span class="badge low">去重</span>' : '<span class="badge medium">新备份</span>') + '</li>';
     });
     html += '</ul>';
@@ -1276,11 +1297,10 @@ function runDiff() {
     d.entries.forEach(e => {
       if (e.status === '有差异') {
         diffCount++;
-        html += '<div style="margin-bottom:15px"><b>' + e.path + '</b><pre style="background:#f8f9fa;padding:10px;border-radius:4px;font-size:12px;max-height:200px;overflow:auto">' +
-          e.diff.join('
-') + '</pre></div>';
+        html += '<div style="margin-bottom:15px"><b>' + esc(e.path) + '</b><pre style="background:#f8f9fa;padding:10px;border-radius:4px;font-size:12px;max-height:200px;overflow:auto">' +
+          esc(e.diff.join('\n')) + '</pre></div>';
       } else if (e.status !== '一致') {
-        html += '<div><b>' + e.path + '</b>: ' + e.status + '</div>';
+        html += '<div><b>' + esc(e.path) + '</b>: ' + esc(e.status) + '</div>';
       }
     });
     if (diffCount === 0) html += '<p style="color:#27ae60">所有文件一致, 无差异。</p>';
@@ -1310,7 +1330,7 @@ function loadSchedule() {
     if (d.jobs.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6">暂无任务</td></tr>';
     d.jobs.forEach(j => {
       const dt = new Date(j.run_at * 1000).toLocaleString();
-      html += '<tr><td>' + j.job_id.substring(0, 18) + '...</td><td>' + j.action + '</td>' +
+      html += '<tr><td>' + esc(j.job_id.substring(0, 18)) + '...</td><td>' + esc(j.action) + '</td>' +
         '<td>' + dt + '</td><td>' + (j.item_ids.join(',') || '全部') + '</td>' +
         '<td>' + j.status + '</td>' +
         '<td>' + (j.status === 'pending' ?
@@ -1361,11 +1381,11 @@ function loadSandboxes() {
     let html = '<table><thead><tr><th>隔离环境ID</th><th>创建时间</th><th>TTL</th><th>剩余</th><th>镜像目录</th><th>操作</th></tr></thead><tbody>';
     if (d.sandboxes.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6">暂无隔离环境, 点击上方创建</td></tr>';
     d.sandboxes.forEach(s => {
-      html += '<tr><td>' + s.sandbox_id + '</td><td>' + s.created_at + '</td>' +
-        '<td>' + (s.ttl / 60) + '分钟</td><td>' + s.remaining + '秒</td>' +
-        '<td>' + s.mirrored.join(',') + '</td>' +
-        '<td><button class="btn btn-primary btn-sm" onclick="selectSandbox('' + s.sandbox_id + '')">操作</button> ' +
-        '<button class="btn btn-danger btn-sm" onclick="destroySandbox('' + s.sandbox_id + '')">销毁</button></td></tr>';
+      html += '<tr><td>' + esc(s.sandbox_id) + '</td><td>' + esc(s.created_at) + '</td>' +
+        '<td>' + (s.ttl / 60) + '分钟</td><td>' + esc(s.remaining) + '秒</td>' +
+        '<td>' + esc(s.mirrored.join(',')) + '</td>' +
+        '<td><button class="btn btn-primary btn-sm" onclick="selectSandbox(\'' + escJs(s.sandbox_id) + '\')">操作</button> ' +
+        '<button class="btn btn-danger btn-sm" onclick="destroySandbox(\'' + escJs(s.sandbox_id) + '\')">销毁</button></td></tr>';
     });
     html += '</tbody></table>';
     document.getElementById('sandboxesTable').innerHTML = html;
@@ -1387,12 +1407,12 @@ function renderGroups(groups) {
   let html = '<table><thead><tr><th>分组名</th><th>描述</th><th>项数</th><th>父分组</th><th>类型</th><th>操作</th></tr></thead><tbody>';
   if (groups.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6">暂无分组</td></tr>';
   groups.forEach(g => {
-    html += '<tr><td>' + g.name + '</td><td>' + g.description + '</td>' +
-      '<td>' + g.item_count + '</td><td>' + (g.parent || '-') + '</td>' +
+    html += '<tr><td>' + esc(g.name) + '</td><td>' + esc(g.description) + '</td>' +
+      '<td>' + g.item_count + '</td><td>' + esc(g.parent || '-') + '</td>' +
       '<td>' + (g.builtin ? '<span class="badge medium">内置</span>' : '<span class="badge low">自定义</span>') + '</td>' +
       '<td>' +
-      '<button class="btn btn-primary btn-sm" onclick="editGroup('' + g.name + '')">编辑</button> ' +
-      (g.builtin ? '' : '<button class="btn btn-danger btn-sm" onclick="deleteGroup('' + g.name + '')">删除</button>') +
+      '<button class="btn btn-primary btn-sm" onclick="editGroup(\'' + escJs(g.name) + '\')">编辑</button> ' +
+      (g.builtin ? '' : '<button class="btn btn-danger btn-sm" onclick="deleteGroup(\'' + escJs(g.name) + '\')">删除</button>') +
       '</td></tr>';
   });
   html += '</tbody></table>';
@@ -1411,7 +1431,7 @@ function showGroupModal() {
 }
 
 function editGroup(name) {
-  api('/api/groups/' + name).then(g => {
+  api('/api/groups/' + encodeURIComponent(name)).then(g => {
     if (g.error) { showToast(g.error, 'error'); return; }
     editingGroup = name;
     document.getElementById('editGroupName').textContent = name;
@@ -1426,7 +1446,7 @@ function renderGroupItems(selectedIds) {
   allItemsForGroup.forEach(it => {
     const checked = selectedIds.includes(it.id) ? 'checked' : '';
     html += '<label style="display:block;padding:4px 0"><input type="checkbox" class="group-item-check" value="' + it.id + '" ' + checked + '> ' +
-      '[' + it.id + '] ' + it.description + '</label>';
+      '[' + it.id + '] ' + esc(it.description) + '</label>';
   });
   document.getElementById('editGroupItems').innerHTML = html;
 }
@@ -1582,7 +1602,7 @@ let sysPackagesData = [];
 // 系统状态卡片(内存/CPU/负载/磁盘/uptime)
 function loadSysInfo() {
   api('/api/system/info').then(d => {
-    if (d.error) { document.getElementById('sysInfoCards').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { document.getElementById('sysInfoCards').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     const mem = d.memory || {};
     const cpu = d.cpu || {};
     const memPercent = mem.usage_percent || 0;
@@ -1602,7 +1622,7 @@ function loadSysInfo() {
       '<div class="sys-card-sub">' + (mem.used_mb || 0) + ' / ' + (mem.total_mb || 0) + ' MB</div></div>';
     const rootDisk = (d.disk || []).find(x => x.mount === '/') || (d.disk || [])[0];
     if (rootDisk) {
-      html += '<div class="sys-card sys-card-meter"><div class="sys-card-label">磁盘使用率 (' + rootDisk.mount + ')</div>' +
+      html += '<div class="sys-card sys-card-meter"><div class="sys-card-label">磁盘使用率 (' + esc(rootDisk.mount) + ')</div>' +
         '<div class="sys-card-value">' + (rootDisk.usage_percent || 0) + '%</div>' +
         '<div class="meter"><div class="meter-fill" style="width:' + (rootDisk.usage_percent || 0) + '%;background:' + ((rootDisk.usage_percent || 0) > 90 ? '#c0392b' : (rootDisk.usage_percent || 0) > 70 ? '#e67e22' : '#27ae60') + '"></div></div>' +
         '<div class="sys-card-sub">' + (rootDisk.used_mb || 0) + ' / ' + (rootDisk.total_mb || 0) + ' MB</div></div>';
@@ -1619,7 +1639,7 @@ function loadSysServices() {
   let url = '/api/system/services?limit=500';
   if (status) url += '&status=' + status;
   api(url).then(d => {
-    if (d.error) { document.getElementById('sysServicesTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { document.getElementById('sysServicesTable').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     sysServicesData = d.services || [];
     renderSysServices(sysServicesData);
   });
@@ -1641,15 +1661,15 @@ function renderSysServices(services) {
   services.slice(0, 100).forEach(s => {
     const statusBadge = s.status === 'active' ? '<span class="badge ok">运行中</span>'
       : s.status === 'failed' ? '<span class="badge fail">失败</span>'
-      : '<span class="badge medium">' + (s.status || 'inactive') + '</span>';
+      : '<span class="badge medium">' + esc(s.status || 'inactive') + '</span>';
     const enabledBadge = s.enabled === 'enabled' ? '<span class="badge low">自启</span>'
       : s.enabled === 'disabled' ? '<span style="color:#95a5a6">禁用</span>' : '<span style="color:#95a5a6">-</span>';
-    html += '<tr><td><code>' + s.name + '</code></td><td>' + statusBadge + '</td><td>' + enabledBadge + '</td>' +
-      '<td style="font-size:12px;color:#7f8c8d">' + (s.description || '').substring(0, 40) + '</td>' +
-      '<td><button class="btn btn-primary btn-sm" onclick="viewServiceDetail(\'' + s.name + '\')">详情</button> ' +
+    html += '<tr><td><code>' + esc(s.name) + '</code></td><td>' + statusBadge + '</td><td>' + enabledBadge + '</td>' +
+      '<td style="font-size:12px;color:#7f8c8d">' + esc((s.description || '').substring(0, 40)) + '</td>' +
+      '<td><button class="btn btn-primary btn-sm" onclick="viewServiceDetail(\'' + escJs(s.name) + '\')">详情</button> ' +
       (s.status === 'active'
-        ? '<button class="btn btn-warning btn-sm" onclick="serviceAction(\'' + s.name + '\',\'restart\')">重启</button>'
-        : '<button class="btn btn-success btn-sm" onclick="serviceAction(\'' + s.name + '\',\'start\')">启动</button>') + '</td></tr>';
+        ? '<button class="btn btn-warning btn-sm" onclick="serviceAction(\'' + escJs(s.name) + '\',\'restart\')">重启</button>'
+        : '<button class="btn btn-success btn-sm" onclick="serviceAction(\'' + escJs(s.name) + '\',\'start\')">启动</button>') + '</td></tr>';
   });
   html += '</tbody></table>';
   if (services.length > 100) html += '<div class="hint" style="color:#7f8c8d;font-size:12px;padding:8px">仅显示前 100 个, 共 ' + services.length + ' 个(用搜索过滤)</div>';
@@ -1657,15 +1677,15 @@ function renderSysServices(services) {
 }
 
 function viewServiceDetail(name) {
-  api('/api/system/services/' + name).then(d => {
+  api('/api/system/services/' + encodeURIComponent(name)).then(d => {
     if (d.error) { showToast(d.error, 'error'); return; }
-    let html = '<h3>' + d.name + '</h3>' +
-      '<p><b>状态:</b> <span class="badge ' + (d.status === 'active' ? 'ok' : 'fail') + '">' + d.status + '</span> ' +
-      '<b>开机自启:</b> ' + (d.enabled || '-') + ' <b>PID:</b> ' + (d.pid || '-') + ' <b>内存:</b> ' + (d.memory_mb || 0) + ' MB</p>' +
-      '<p><b>描述:</b> ' + (d.description || '-') + '</p>' +
-      '<p><b>启动时间:</b> ' + (d.started_at || '-') + '</p>' +
-      '<h4>最近日志(最近10行):</h4><pre class="log-view">' + (d.logs || []).join('\n') + '</pre>';
-    showModal('服务详情: ' + d.name, html);
+    let html = '<h3>' + esc(d.name) + '</h3>' +
+      '<p><b>状态:</b> <span class="badge ' + (d.status === 'active' ? 'ok' : 'fail') + '">' + esc(d.status) + '</span> ' +
+      '<b>开机自启:</b> ' + esc(d.enabled || '-') + ' <b>PID:</b> ' + esc(d.pid || '-') + ' <b>内存:</b> ' + esc(d.memory_mb || 0) + ' MB</p>' +
+      '<p><b>描述:</b> ' + esc(d.description || '-') + '</p>' +
+      '<p><b>启动时间:</b> ' + esc(d.started_at || '-') + '</p>' +
+      '<h4>最近日志(最近10行):</h4><pre class="log-view">' + esc((d.logs || []).join('\n')) + '</pre>';
+    showModal('服务详情: ' + esc(d.name), html);
   });
 }
 
@@ -1688,7 +1708,7 @@ function loadSysNetwork() {
     let html = '<h4>网络接口(' + (net.interfaces || []).length + ' 个)</h4><table><thead><tr><th>接口</th><th>状态</th><th>MAC</th><th>IP 地址</th></tr></thead><tbody>';
     (net.interfaces || []).forEach(iface => {
       const stateBadge = iface.state === 'UP' ? '<span class="badge ok">UP</span>' : '<span class="badge medium">DOWN</span>';
-      html += '<tr><td><code>' + iface.name + '</code></td><td>' + stateBadge + '</td><td style="font-size:12px">' + (iface.mac || '-') + '</td><td style="font-size:12px">' + (iface.ips || []).join(', ') + '</td></tr>';
+      html += '<tr><td><code>' + esc(iface.name) + '</code></td><td>' + stateBadge + '</td><td style="font-size:12px">' + esc(iface.mac || '-') + '</td><td style="font-size:12px">' + esc((iface.ips || []).join(', ')) + '</td></tr>';
     });
     html += '</tbody></table>';
     if ((net.dns || []).length > 0) {
@@ -1700,7 +1720,7 @@ function loadSysNetwork() {
     if ((conn.listening || []).length > 0) {
       html += '<h4 style="margin-top:16px">监听端口(' + conn.listening.length + ' 个)</h4><table><thead><tr><th>协议</th><th>地址</th><th>进程</th></tr></thead><tbody>';
       conn.listening.slice(0, 20).forEach(l => {
-        html += '<tr><td>' + l.proto + '</td><td><code>' + l.local + '</code></td><td style="font-size:12px">' + (l.process || '-') + '</td></tr>';
+        html += '<tr><td>' + esc(l.proto) + '</td><td><code>' + esc(l.local) + '</code></td><td style="font-size:12px">' + esc(l.process || '-') + '</td></tr>';
       });
       html += '</tbody></table>';
     }
@@ -1714,7 +1734,7 @@ function loadSysNetwork() {
 // 软件包列表(搜索过滤)
 function loadSysPackages() {
   api('/api/system/packages?limit=500').then(d => {
-    if (d.error) { document.getElementById('sysPackagesTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { document.getElementById('sysPackagesTable').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     sysPackagesData = d.packages || [];
     renderSysPackages(sysPackagesData, d.package_manager);
   });
@@ -1735,7 +1755,7 @@ function renderSysPackages(packages, pm) {
   let html = '<table><thead><tr><th>包名</th><th>版本</th><th>架构</th><th>操作</th></tr></thead><tbody>';
   if (packages.length === 0) html += '<tr><td colspan="4" style="text-align:center;color:#95a5a6;padding:2em">无匹配包</td></tr>';
   packages.slice(0, 100).forEach(p => {
-    html += '<tr><td><code>' + p.name + '</code></td><td style="font-size:12px">' + (p.version || '-') + '</td>' +
+    html += '<tr><td><code>' + esc(p.name) + '</code></td><td style="font-size:12px">' + esc(p.version || '-') + '</td>' +
       '<td style="font-size:12px">' + (p.arch || '-') + '</td>' +
       '<td><button class="btn btn-primary btn-sm" onclick="viewPackageDetail(\'' + p.name + '\')">详情</button></td></tr>';
   });
@@ -1902,7 +1922,7 @@ function loadDiskIO() {
     api('/api/system/disk-io/rates?interval=500'),
     api('/api/system/disk-io'),
   ]).then(([rates, stats]) => {
-    if (rates.error) { document.getElementById('diskIOTable').innerHTML = '<div class="error">' + rates.error + '</div>'; return; }
+    if (rates.error) { document.getElementById('diskIOTable').innerHTML = '<div class="error">' + esc(rates.error) + '</div>'; return; }
     renderDiskIO(rates, stats);
     // 显示采样间隔
     const intervalEl = document.getElementById('diskIOInterval');
@@ -1930,7 +1950,7 @@ function renderDiskIO(rates, stats) {
     const readColor = d.read_mb_s > 50 ? '#c0392b' : d.read_mb_s > 10 ? '#e67e22' : '#27ae60';
     const writeColor = d.write_mb_s > 50 ? '#c0392b' : d.write_mb_s > 10 ? '#e67e22' : '#2c3e50';
     const stat = statsMap[d.name] || {};
-    html += '<tr><td><code>' + d.name + '</code></td>' +
+    html += '<tr><td><code>' + esc(d.name) + '</code></td>' +
       '<td style="color:' + readColor + ';font-weight:' + (d.read_mb_s > 50 ? '700' : '400') + '">' + d.read_mb_s + '</td>' +
       '<td style="color:' + writeColor + '">' + d.write_mb_s + '</td>' +
       '<td>' + d.read_iops + '</td><td>' + d.write_iops + '</td>' +
@@ -1964,7 +1984,7 @@ function loadSysctl() {
   let url = '/api/system/sysctl?limit=200';
   if (prefix) url += '&prefix=' + encodeURIComponent(prefix);
   api(url).then(d => {
-    if (d.error) { document.getElementById('sysctlTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { document.getElementById('sysctlTable').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     sysctlData = d.params || [];
     renderSysctl(sysctlData, d.source);
   });
@@ -1985,7 +2005,7 @@ function renderSysctl(params, source) {
   html += '<table><thead><tr><th>参数名</th><th>当前值</th></tr></thead><tbody>';
   if (params.length === 0) html += '<tr><td colspan="2" style="text-align:center;color:#95a5a6;padding:2em">(无匹配参数)</td></tr>';
   params.slice(0, 100).forEach(p => {
-    html += '<tr><td style="font-size:12px;word-break:break-all;max-width:280px"><code>' + p.name + '</code></td>' +
+    html += '<tr><td style="font-size:12px;word-break:break-all;max-width:280px"><code>' + esc(p.name) + '</code></td>' +
       '<td style="font-size:12px;word-break:break-all;max-width:280px">' + (p.value || '-').substring(0, 80) + '</td></tr>';
   });
   html += '</tbody></table>';
@@ -2007,7 +2027,7 @@ function loadSysctlSecurity() {
     params.forEach(p => {
       const compliantBadge = p.compliant ? '<span class="badge ok">合规</span>' : '<span class="badge fail">不合规</span>';
       const rowClass = p.compliant ? '' : 'row-fail';
-      html += '<tr class="' + rowClass + '"><td style="font-size:12px;word-break:break-all;max-width:240px"><code>' + p.name + '</code></td>' +
+      html += '<tr class="' + rowClass + '"><td style="font-size:12px;word-break:break-all;max-width:240px"><code>' + esc(p.name) + '</code></td>' +
         '<td style="font-size:12px">' + (p.value || '-') + '</td>' +
         '<td style="font-size:12px">' + (p.expected || '-') + '</td>' +
         '<td>' + compliantBadge + '</td>' +
@@ -2078,7 +2098,7 @@ function renderIntegrity(integrity, watchFiles) {
         : c.severity === 'high' ? '<span class="badge medium">高</span>'
         : '<span class="badge low">中</span>';
       const rowClass = c.severity === 'critical' ? 'row-fail' : '';
-      html += '<tr class="' + rowClass + '"><td style="font-size:12px;word-break:break-all;max-width:220px"><code>' + c.path + '</code></td>' +
+      html += '<tr class="' + rowClass + '"><td style="font-size:12px;word-break:break-all;max-width:220px"><code>' + esc(c.path) + '</code></td>' +
         '<td>' + typeBadge + '</td><td>' + sevBadge + '</td>' +
         '<td style="font-size:12px;word-break:break-all;max-width:320px">' + (c.detail || '-') + '</td></tr>';
     });
@@ -2120,7 +2140,7 @@ function loadWatchFiles() {
     files.forEach(f => {
       const existsBadge = f.exists ? '<span class="badge ok">存在</span>' : '<span class="badge medium">不存在</span>';
       const customBadge = f.custom ? '<span class="badge medium">自定义</span>' : '<span class="badge low">默认</span>';
-      html += '<tr><td style="font-size:12px;word-break:break-all;max-width:240px"><code>' + f.path + '</code></td>' +
+      html += '<tr><td style="font-size:12px;word-break:break-all;max-width:240px"><code>' + esc(f.path) + '</code></td>' +
         '<td>' + existsBadge + '</td><td style="font-size:12px">' + (f.md5_prefix || '-') + '</td>' +
         '<td style="font-size:12px">' + (f.size !== null && f.size !== undefined ? f.size : '-') + '</td>' +
         '<td style="font-size:12px">' + (f.mode || '-') + '</td><td>' + customBadge + '</td>' +
@@ -2160,7 +2180,7 @@ function loadCertificates() {
     api('/api/system/certificates?warn_days=' + warnDays),
     api('/api/system/certificates/expiry?warn_days=' + warnDays),
   ]).then(([certs, expiry]) => {
-    if (certs.error) { document.getElementById('certificatesTable').innerHTML = '<div class="error">' + certs.error + '</div>'; return; }
+    if (certs.error) { document.getElementById('certificatesTable').innerHTML = '<div class="error">' + esc(certs.error) + '</div>'; return; }
     certificatesData = certs.certificates || [];
     renderCertificates(certificatesData, certs.total, certs.expiring_soon, certs.expired);
     // 到期提醒徽章(有即将到期或已过期证书时高亮提示)
@@ -2198,7 +2218,7 @@ function renderCertificates(certs, total, expiringSoon, expired) {
     const daysText = c.days_left !== null && c.days_left !== undefined
       ? (c.days_left < 0 ? '已过期 ' + Math.abs(c.days_left) + ' 天' : '剩 ' + c.days_left + ' 天') : '-';
     const rowClass = c.status === 'expired' ? 'row-fail' : c.status === 'expiring' ? 'row-fail' : '';
-    html += '<tr class="' + rowClass + '"><td style="font-size:12px;word-break:break-all;max-width:200px"><code>' + c.path + '</code></td>' +
+    html += '<tr class="' + rowClass + '"><td style="font-size:12px;word-break:break-all;max-width:200px"><code>' + esc(c.path) + '</code></td>' +
       '<td style="font-size:12px;word-break:break-all;max-width:180px">' + (c.subject || '-').substring(0, 40) + '</td>' +
       '<td style="font-size:12px;word-break:break-all;max-width:150px">' + (c.issuer || '-').substring(0, 30) + '</td>' +
       '<td style="font-size:12px">' + (c.not_after || '-') + '</td>' +
@@ -2220,7 +2240,7 @@ function loadCertExpiry() {
     if ((d.expired || []).length > 0) {
       html += '<h4 style="color:#c0392b">已过期证书(' + d.expired.length + ' 个, 需立即处理)</h4><table><thead><tr><th>路径</th><th>主体</th><th>过期时间</th></tr></thead><tbody>';
       d.expired.forEach(c => {
-        html += '<tr class="row-fail"><td style="font-size:12px"><code>' + c.path + '</code></td>' +
+        html += '<tr class="row-fail"><td style="font-size:12px"><code>' + esc(c.path) + '</code></td>' +
           '<td style="font-size:12px">' + (c.subject || '-').substring(0, 40) + '</td>' +
           '<td style="font-size:12px;color:#c0392b">' + (c.not_after || '-') + '</td></tr>';
       });
@@ -2230,7 +2250,7 @@ function loadCertExpiry() {
     if ((d.expiring || []).length > 0) {
       html += '<h4 style="color:#e67e22;margin-top:16px">即将到期证书(' + d.expiring.length + ' 个, 需优先处理)</h4><table><thead><tr><th>路径</th><th>主体</th><th>剩余天数</th></tr></thead><tbody>';
       d.expiring.forEach(c => {
-        html += '<tr class="row-fail"><td style="font-size:12px"><code>' + c.path + '</code></td>' +
+        html += '<tr class="row-fail"><td style="font-size:12px"><code>' + esc(c.path) + '</code></td>' +
           '<td style="font-size:12px">' + (c.subject || '-').substring(0, 40) + '</td>' +
           '<td style="font-size:12px;color:#e67e22;font-weight:700">剩 ' + c.days_left + ' 天</td></tr>';
       });
@@ -2275,7 +2295,7 @@ function loadSysUpdates() {
     api(url),
     api('/api/system/updates/security'),
   ]).then(([updates, security]) => {
-    if (updates.error) { document.getElementById('sysUpdatesTable').innerHTML = '<div class="error">' + updates.error + '</div>'; return; }
+    if (updates.error) { document.getElementById('sysUpdatesTable').innerHTML = '<div class="error">' + esc(updates.error) + '</div>'; return; }
     sysUpdatesData = updates.updates || [];
     renderSysUpdates(sysUpdatesData, updates.package_manager, updates.security_count);
     // 安全更新徽章(有安全更新时高亮提示)
@@ -2303,7 +2323,7 @@ function renderSysUpdates(updates, pm, secCount) {
   }
   updates.slice(0, 100).forEach(u => {
     const typeBadge = u.security ? '<span class="badge fail">安全更新</span>' : '<span class="badge low">常规更新</span>';
-    html += '<tr' + (u.security ? ' class="row-fail"' : '') + '><td><code>' + u.name + '</code></td>' +
+    html += '<tr' + (u.security ? ' class="row-fail"' : '') + '><td><code>' + esc(u.name) + '</code></td>' +
       '<td style="font-size:12px">' + (u.version || '-') + '</td>' +
       '<td style="font-size:12px">' + (u.repo || '-') + '</td><td>' + typeBadge + '</td></tr>';
   });
@@ -2359,7 +2379,7 @@ function loadFirewall() {
       if (Object.keys(zones).length > 0) {
         html += '<h4 style="margin-top:12px">活动 zone(' + Object.keys(zones).length + ' 个)</h4><table><thead><tr><th>zone</th><th>接口</th><th>源地址</th></tr></thead><tbody>';
         for (const [zone, data] of Object.entries(zones)) {
-          html += '<tr><td><code>' + zone + '</code></td><td style="font-size:12px">' + (data.interfaces || []).join(', ') + '</td><td style="font-size:12px">' + (data.sources || []).join(', ') + '</td></tr>';
+          html += '<tr><td><code>' + esc(zone) + '</code></td><td style="font-size:12px">' + esc((data.interfaces || []).join(', ')) + '</td><td style="font-size:12px">' + esc((data.sources || []).join(', ')) + '</td></tr>';
         }
         html += '</tbody></table>';
       }
@@ -2370,7 +2390,7 @@ function loadFirewall() {
       html += '<h4 style="margin-top:12px">iptables 规则(' + (fw.iptables.rules_count || 0) + ' 条)</h4><table><thead><tr><th>chain</th><th>默认策略</th><th>规则数</th></tr></thead><tbody>';
       chains.forEach(chain => {
         const policyBadge = chain.policy === 'DROP' || chain.policy === 'REJECT' ? '<span class="badge fail">' + chain.policy + '</span>' : '<span class="badge ok">' + chain.policy + '</span>';
-        html += '<tr><td><code>' + chain.chain + '</code></td><td>' + policyBadge + '</td><td>' + chain.rules_count + '</td></tr>';
+        html += '<tr><td><code>' + esc(chain.chain) + '</code></td><td>' + policyBadge + '</td><td>' + chain.rules_count + '</td></tr>';
       });
       html += '</tbody></table>';
     }
@@ -2382,7 +2402,7 @@ function loadFirewall() {
     if (summary.summary && summary.summary.length > 0) {
       html += '<h4 style="margin-top:12px">放行策略摘要</h4><ul style="font-size:13px;margin-left:18px">';
       summary.summary.forEach(line => {
-        html += '<li>' + line + '</li>';
+        html += '<li>' + esc(line) + '</li>';
       });
       html += '</ul>';
     }
@@ -2395,7 +2415,7 @@ function loadFirewall() {
 // SELinux 状态(getenforce/sestatus/布尔值摘要)
 function loadSelinux() {
   api('/api/system/selinux').then(d => {
-    if (d.error) { document.getElementById('selinuxInfo').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { document.getElementById('selinuxInfo').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     const mode = d.mode || 'unknown';
     const modeBadge = mode === 'enforcing' ? '<span class="badge ok">enforcing(强制)</span>'
       : mode === 'permissive' ? '<span class="badge medium">permissive(宽容)</span>'
@@ -2420,7 +2440,7 @@ function loadSelinux() {
       html += '<h4 style="margin-top:12px">关键布尔值(前 ' + booleans.length + ' 个)</h4><table><thead><tr><th>名称</th><th>值</th></tr></thead><tbody>';
       booleans.forEach(b => {
         const valueBadge = b.value === 'on' ? '<span class="badge ok">on</span>' : '<span class="badge medium">off</span>';
-        html += '<tr><td><code style="font-size:12px">' + b.name + '</code></td><td>' + valueBadge + '</td></tr>';
+        html += '<tr><td><code style="font-size:12px">' + esc(b.name) + '</code></td><td>' + valueBadge + '</td></tr>';
       });
       html += '</tbody></table>';
     }
@@ -2444,7 +2464,7 @@ let alertConfigData = null;
 
 function loadAlertConfig() {
   api('/api/system/alerts/config').then(d => {
-    if (d.error) { document.getElementById('alertChannelsTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { document.getElementById('alertChannelsTable').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     alertConfigData = d;
     renderAlertChannels(d.channels || {});
     renderAlertRules(d.rules || {});
@@ -2487,7 +2507,7 @@ function renderAlertChannels(channels) {
     } else if (key === 'script') {
       configText = (cfg && cfg.path) ? cfg.path : '(未配置脚本)';
     }
-    html += '<tr><td>' + (channelNames[key] || key) + '</td><td><code>' + key + '</code></td><td>' + enabledBadge + '</td>' +
+    html += '<tr><td>' + esc(channelNames[key] || key) + '</td><td><code>' + esc(key) + '</code></td><td>' + enabledBadge + '</td>' +
       '<td style="font-size:12px;color:#7f8c8d">' + configText + '</td>' +
       '<td><button class="btn btn-primary btn-sm" onclick="showChannelConfigModal(\'' + key + '\')">配置</button></td></tr>';
   }
@@ -2502,7 +2522,7 @@ function renderAlertRules(rules) {
   for (const [key, rule] of Object.entries(rules)) {
     const enabledBadge = rule && rule.enabled ? '<span class="badge ok">启用</span>' : '<span class="badge medium">禁用</span>';
     const levelBadge = _alertLevelBadge(rule && rule.level);
-    html += '<tr><td><code style="font-size:12px">' + key + '</code></td>' +
+    html += '<tr><td><code style="font-size:12px">' + esc(key) + '</code></td>' +
       '<td style="font-size:12px">' + (rule && rule.description || '-') + '</td>' +
       '<td>' + enabledBadge + '</td><td>' + levelBadge + '</td>' +
       '<td><button class="btn btn-' + (rule && rule.enabled ? 'warning' : 'success') + ' btn-sm" onclick="toggleAlertRule(\'' + key + '\',' + (rule && rule.enabled ? 'false' : 'true') + ')">' + (rule && rule.enabled ? '禁用' : '启用') + '</button> ' +
@@ -2734,7 +2754,7 @@ function runAlertChecks() {
   showToast('正在执行一键巡检...', 'info');
   api('/api/system/alerts/check', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({})}).then(d => {
-    if (d.error) { resultEl.innerHTML = '<div class="error">巡检失败: ' + d.error + '</div>'; return; }
+    if (d.error) { resultEl.innerHTML = '<div class="error">巡检失败: ' + esc(d.error) + '</div>'; return; }
     renderAlertCheckResult(d);
     // 巡检后刷新告警历史(新触发的告警会记录)
     setTimeout(() => { if (document.getElementById('alertChannelsTable')) loadAlertConfig(); }, 500);
@@ -2772,7 +2792,7 @@ function renderAlertCheckResult(d) {
     const cardColor = alerted ? '#c0392b' : count > 0 ? '#e67e22' : '#27ae60';
     const cardBg = alerted ? '#fdf6f5' : count > 0 ? '#fef9e7' : '#f0f9f0';
     const statusText = alerted ? '已触发告警' : count > 0 ? '需关注' : '正常';
-    html += '<div style="flex:1;min-width:160px;background:' + cardBg + ';border-radius:8px;padding:12px;border-left:4px solid ' + cardColor + '">' +
+    html += '<div style="flex:1;min-width:160px;background:' + esc(cardBg) + ';border-radius:8px;padding:12px;border-left:4px solid ' + esc(cardColor) + '">' +
       '<div style="font-weight:600;font-size:14px;margin-bottom:6px">' + name + '</div>' +
       '<div style="font-size:22px;font-weight:700;color:' + cardColor + '">' + count + '</div>' +
       '<div style="font-size:12px;color:#7f8c8d">' + countLabel + '</div>' +
@@ -2814,7 +2834,7 @@ function loadAuditLogs() {
   if (action) url += '&action=' + encodeURIComponent(action);
   if (itemId) url += '&item_id=' + encodeURIComponent(itemId);
   api(url).then(d => {
-    if (d.error) { document.getElementById('auditLogsTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { document.getElementById('auditLogsTable').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     renderAuditLogs(d.entries || [], d.total, d.log_size);
   }).catch(() => {
     document.getElementById('auditLogsTable').innerHTML = '<div class="error">加载审计日志失败</div>';
@@ -2837,7 +2857,7 @@ function renderAuditLogs(entries, total, logSize) {
       : e.result === 'failed' ? '<span class="badge fail">失败</span>'
       : '<span class="badge medium">' + (e.result || '-') + '</span>';
     const rowClass = e.result === 'failed' ? 'row-fail' : '';
-    html += '<tr class="' + rowClass + '"><td style="font-size:12px">' + (e.ts || '-') + '</td>' +
+    html += '<tr class="' + rowClass + '"><td style="font-size:12px">' + esc(e.ts || '-') + '</td>' +
       '<td>' + actionBadge + '</td>' +
       '<td>' + (e.item_id ? '<code>' + e.item_id + '</code>' : '-') + '</td>' +
       '<td>' + resultBadge + '</td>' +
@@ -2882,7 +2902,7 @@ function loadCronJobs() {
   let url = '/api/system/cron';
   if (user) url += '?user=' + encodeURIComponent(user);
   api(url).then(d => {
-    if (d.error) { document.getElementById('cronJobsTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { document.getElementById('cronJobsTable').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     cronJobsData = d;
     renderCronJobs(d);
   });
@@ -2899,7 +2919,7 @@ function renderCronJobs(d) {
     html += '<table><thead><tr><th>时间表达式</th><th>命令</th><th>状态</th><th>操作</th></tr></thead><tbody>';
     userJobs.forEach((job, idx) => {
       const statusBadge = job.enabled ? '<span class="badge ok">启用</span>' : '<span class="badge medium">禁用</span>';
-      html += '<tr><td><code>' + job.schedule + '</code></td>' +
+      html += '<tr><td><code>' + esc(job.schedule) + '</code></td>' +
         '<td style="font-size:12px;word-break:break-all;max-width:300px">' + job.command + '</td>' +
         '<td>' + statusBadge + '</td>' +
         '<td><button class="btn btn-danger btn-sm" onclick="deleteCronJob(\'' + job.schedule.replace(/'/g, "\\'") + '\',\'' + job.command.replace(/'/g, "\\'").substring(0, 80) + '\')">删除</button></td></tr>';
@@ -2914,7 +2934,7 @@ function renderCronJobs(d) {
   } else {
     html += '<table><thead><tr><th>文件</th><th>时间表达式</th><th>用户</th><th>命令</th></tr></thead><tbody>';
     sysJobs.forEach(job => {
-      html += '<tr><td><code>' + job.file + '</code></td><td><code>' + job.schedule + '</code></td>' +
+      html += '<tr><td><code>' + esc(job.file) + '</code></td><td><code>' + esc(job.schedule) + '</code></td>' +
         '<td>' + job.user + '</td><td style="font-size:12px;word-break:break-all;max-width:300px">' + job.command + '</td></tr>';
     });
     html += '</tbody></table>';
@@ -2951,7 +2971,7 @@ function previewCronNextRuns() {
   const resultEl = document.getElementById('acNextRuns');
   if (!schedule) { showToast('请输入时间表达式', 'error'); return; }
   api('/api/system/cron/next-runs?schedule=' + encodeURIComponent(schedule) + '&count=3').then(d => {
-    if (d.error) { resultEl.innerHTML = '<span style="color:#c0392b">' + d.error + '</span>'; return; }
+    if (d.error) { resultEl.innerHTML = '<span style="color:#c0392b">' + esc(d.error) + '</span>'; return; }
     resultEl.innerHTML = '<b>下 3 次执行时间:</b><br>' + (d.next_runs || []).join('<br>');
   });
 }
@@ -3003,7 +3023,7 @@ function queryCronNextRuns() {
   if (!schedule) { showToast('请输入时间表达式', 'error'); return; }
   resultEl.innerHTML = '<div class="loading">计算中...</div>';
   api('/api/system/cron/next-runs?schedule=' + encodeURIComponent(schedule) + '&count=' + count).then(d => {
-    if (d.error) { resultEl.innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { resultEl.innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     resultEl.innerHTML = '<b>下 ' + (d.next_runs || []).length + ' 次执行时间:</b><br>' +
       (d.next_runs || []).map((t, i) => (i + 1) + '. ' + t).join('<br>');
   });
@@ -3016,7 +3036,7 @@ function loadTopProcesses() {
   const sort = document.getElementById('topProcSort').value;
   const n = document.getElementById('topProcN').value;
   api('/api/system/processes/top?n=' + n + '&sort=' + sort).then(d => {
-    if (d.error) { document.getElementById('topProcessesTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { document.getElementById('topProcessesTable').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     topProcessesData = d.processes || [];
     renderTopProcesses(topProcessesData);
   });
@@ -3038,7 +3058,7 @@ function renderTopProcesses(processes) {
   processes.forEach(p => {
     const cpuColor = p.cpu_percent > 50 ? '#c0392b' : p.cpu_percent > 20 ? '#e67e22' : '#2c3e50';
     const memColor = p.mem_percent > 20 ? '#c0392b' : p.mem_percent > 10 ? '#e67e22' : '#2c3e50';
-    html += '<tr><td><code>' + p.pid + '</code></td><td>' + p.user + '</td>' +
+    html += '<tr><td><code>' + p.pid + '</code></td><td>' + esc(p.user) + '</td>' +
       '<td style="color:' + cpuColor + ';font-weight:' + (p.cpu_percent > 50 ? '700' : '400') + '">' + p.cpu_percent + '</td>' +
       '<td style="color:' + memColor + '">' + p.mem_percent + '</td>' +
       '<td>' + p.rss_mb + '</td>' +
@@ -3057,7 +3077,7 @@ function loadSysProcesses() {
   const sort = document.getElementById('procSortBy').value;
   const limit = document.getElementById('procLimit').value;
   api('/api/system/processes?sort=' + sort + '&limit=' + limit).then(d => {
-    if (d.error) { document.getElementById('sysProcessesTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { document.getElementById('sysProcessesTable').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     sysProcessesData = d.processes || [];
     renderSysProcesses(sysProcessesData);
   });
@@ -3071,7 +3091,7 @@ function renderSysProcesses(processes) {
       : (p.stat || '').startsWith('S') ? '<span class="badge low">睡眠</span>'
       : (p.stat || '').startsWith('Z') ? '<span class="badge fail">僵尸</span>'
       : '<span class="badge medium">' + (p.stat || '-') + '</span>';
-    html += '<tr><td><code>' + p.pid + '</code></td><td>' + p.user + '</td>' +
+    html += '<tr><td><code>' + p.pid + '</code></td><td>' + esc(p.user) + '</td>' +
       '<td>' + p.cpu_percent + '</td><td>' + p.mem_percent + '</td>' +
       '<td>' + p.vsz_mb + '</td><td>' + p.rss_mb + '</td><td>' + statusBadge + '</td>' +
       '<td style="font-size:12px;word-break:break-all;max-width:240px">' + (p.command || '').substring(0, 50) + '</td>' +
@@ -3158,7 +3178,7 @@ function loadSysLogs() {
   if (unit) url += '&unit=' + encodeURIComponent(unit);
   document.getElementById('sysLogsView').innerHTML = '<div class="loading">加载中...</div>';
   api(url).then(d => {
-    if (d.error) { document.getElementById('sysLogsView').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { document.getElementById('sysLogsView').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     document.getElementById('sysLogsView').textContent = (d.logs || []).join('\n') || '(无日志)';
   });
 }
@@ -3169,7 +3189,7 @@ function execTerm() {
   const cwd = document.getElementById('termCwd').value.trim() || '/root';
   if (!cmd) { showToast('请输入命令', 'error'); return; }
   const out = document.getElementById('termOutput');
-  out.innerHTML += '<div class="term-line term-cmd">[' + cwd + ']# ' + cmd + '</div>';
+  out.innerHTML += '<div class="term-line term-cmd">[' + esc(cwd) + ']# ' + esc(cmd) + '</div>';
   api('/api/system/terminal', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({cmd: cmd, cwd: cwd})}).then(d => {
     const cls = d.success ? 'term-ok' : 'term-err';
@@ -3183,7 +3203,7 @@ function execTerm() {
 // 网络配置(主机名/DNS/hosts)
 function loadSysNetConfig() {
   api('/api/system/network/config').then(d => {
-    if (d.error) { document.getElementById('sysNetConfig').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { document.getElementById('sysNetConfig').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     let html = '<p><b>当前主机名:</b> <code>' + (d.hostname || '-') + '</code></p>';
     if ((d.dns || []).length > 0) {
       html += '<p><b>DNS 服务器:</b> <code>' + d.dns.join('</code>, <code>') + '</code></p>';
@@ -3215,14 +3235,14 @@ function setHostname() {
 // 用户列表(管理员账户 CRUD)
 function loadUsers() {
   api('/api/users').then(d => {
-    if (d.error) { document.getElementById('usersTable').innerHTML = '<div class="error">' + d.error + '</div>'; return; }
+    if (d.error) { document.getElementById('usersTable').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     const users = d.users || [];
     let html = '<table><thead><tr><th>用户名</th><th>角色</th><th>创建时间</th><th>状态</th><th>操作</th></tr></thead><tbody>';
     if (users.length === 0) html += '<tr><td colspan="5" style="text-align:center;color:#95a5a6;padding:2em">暂无用户</td></tr>';
     users.forEach(u => {
       const roleBadge = u.role === 'admin' ? '<span class="badge medium">管理员</span>' : '<span class="badge low">' + u.role + '</span>';
       const statusBadge = u.must_change_password ? '<span class="badge fail">需改密</span>' : '<span class="badge ok">正常</span>';
-      html += '<tr><td><code>' + u.username + '</code></td><td>' + roleBadge + '</td>' +
+      html += '<tr><td><code>' + esc(u.username) + '</code></td><td>' + roleBadge + '</td>' +
         '<td style="font-size:12px;color:#7f8c8d">' + (u.created_at || '-') + '</td><td>' + statusBadge + '</td>' +
         '<td><button class="btn btn-danger btn-sm" onclick="deleteUser(\'' + u.username + '\')">删除</button></td></tr>';
     });
@@ -3338,7 +3358,7 @@ function renderPolicy(d) {
     const meta = sections[sec];
     const values = d.policy[sec] || {};
     const defs = d.defaults[sec] || {};
-    html += '<div class="policy-section"><h3>' + meta.icon + ' ' + meta.title + '</h3><table>' +
+    html += '<div class="policy-section"><h3>' + esc(meta.icon) + ' ' + esc(meta.title) + '</h3><table>' +
       '<thead><tr><th>监测项</th><th>策略键</th><th>当前值</th><th>默认值</th><th>操作</th></tr></thead><tbody>';
     for (const key in meta.fields) {
       const [label, type] = meta.fields[key];
