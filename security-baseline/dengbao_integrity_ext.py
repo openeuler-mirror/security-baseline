@@ -790,9 +790,9 @@ class DISABLE_WIRELESS(BaseFix):  # 等保 8.1.4.4 无线网卡禁用
         mdir = os.path.dirname(conf)
         if not _file_exists(mdir):
             os.makedirs(mdir, exist_ok=True)
-        with open(conf, "w", encoding="utf-8") as f:
-            f.write("install cfg80211 /bin/true\n")
-            f.write("install mac80211 /bin/true\n")
+        # 原子写(modprobe 配置, 中断留半个配置会导致内核模块加载异常)
+        from file_utils import atomic_write_text
+        atomic_write_text(conf, "install cfg80211 /bin/true\ninstall mac80211 /bin/true\n")
 
     def recovery(self, backup_path=Initial_dir):
         run_shell("rm -f /etc/modprobe.d/dengbao-wireless.conf", False)
@@ -816,9 +816,9 @@ class DISABLE_FIREWIRE(BaseFix):  # 等保 8.1.4.4 火线接口禁用
         mdir = os.path.dirname(conf)
         if not _file_exists(mdir):
             os.makedirs(mdir, exist_ok=True)
-        with open(conf, "w", encoding="utf-8") as f:
-            f.write("install firewire-core /bin/true\n")
-            f.write("install firewire-ohci /bin/true\n")
+        # 原子写(modprobe 配置, 中断留半个配置会导致内核模块加载异常)
+        from file_utils import atomic_write_text
+        atomic_write_text(conf, "install firewire-core /bin/true\ninstall firewire-ohci /bin/true\n")
 
     def recovery(self, backup_path=Initial_dir):
         run_shell("rm -f /etc/modprobe.d/dengbao-firewire.conf", False)
@@ -842,8 +842,9 @@ class DISABLE_THUNDERBOLT(BaseFix):  # 等保 8.1.4.4 雷电接口禁用
         mdir = os.path.dirname(conf)
         if not _file_exists(mdir):
             os.makedirs(mdir, exist_ok=True)
-        with open(conf, "w", encoding="utf-8") as f:
-            f.write("install thunderbolt /bin/true\n")
+        # 原子写(modprobe 配置, 中断留半个配置会导致内核模块加载异常)
+        from file_utils import atomic_write_text
+        atomic_write_text(conf, "install thunderbolt /bin/true\n")
 
     def recovery(self, backup_path=Initial_dir):
         run_shell("rm -f /etc/modprobe.d/dengbao-thunderbolt.conf", False)
