@@ -176,7 +176,10 @@ def create_snapshot(items, fix_ids, snapshot_id=None, tags=None):
         "snapshot_id": snapshot_id,
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "hostname": socket.gethostname(),
-        "fix_ids": fix_ids,
+        # fix_ids 存清洗后的列表(与文件备份匹配): 原始列表含脏元素
+        # (字符串/None/bool), meta 存原始值会让 fix-state/restore 读到
+        # 与文件备份不匹配的 ID(快照元数据与实际备份不一致)
+        "fix_ids": clean_fix_ids,
         "files": backed_files,
         "tags": tags or [],
         # 环境指纹: 还原时对比当前环境是否已变化, 变化则警告
