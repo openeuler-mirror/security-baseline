@@ -3153,6 +3153,9 @@ def _http_post_json(url, body_bytes, timeout=10):
 
     返回 (success, http_status_or_none, resp_text, error_msg)。
     """
+    # 空 URL 前置校验(两条路径共用, 防 urllib Request 构造时 ValueError 未捕获)
+    if not url or not str(url).strip():
+        return False, None, "", "URL 为空"
     # 优先 requests(增强路径)
     try:
         from compat_layer import get_requests
@@ -3177,7 +3180,9 @@ def _http_post_json(url, body_bytes, timeout=10):
             return True, resp.status, resp.read().decode("utf-8", "replace"), None
     except urllib.error.HTTPError as e:
         return True, e.code, "", "HTTP %d" % e.code  # HTTPError 也拿到了状态码
-    except (urllib.error.URLError, OSError) as e:
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        # ValueError: 非法 URL(如空/无 scheme)时 Request 构造或 _parse 抛出,
+        # 离线降级路径必须容错(否则告警发送崩溃, 违反静默降级语义)
         return False, None, "", str(e)[:80]
 
 
