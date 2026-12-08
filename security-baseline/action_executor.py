@@ -100,7 +100,14 @@ def _do_chmod(item_path, entry):
     """chmod: 设置文件权限(幂等, 已是目标权限则跳过)。"""
     import stat
     mode_str = str(entry["mode"])
-    target = int(mode_str, 8)
+    # 八进制格式校验(防模板写 999/abc 时抛未包装的 ValueError,
+    # 统一为 ActionError 让上层错误分类一致)
+    try:
+        target = int(mode_str, 8)
+    except (ValueError, TypeError):
+        raise ActionError("chmod: 非法八进制权限值: %r(应为 0~7777 的八进制)" % mode_str)
+    if target < 0 or target > 0o7777:
+        raise ActionError("chmod: 权限值越界: %r(应为 0~7777 的八进制)" % mode_str)
     current = stat.S_IMODE(os.stat(item_path).st_mode)
     if current == target:
         return False
