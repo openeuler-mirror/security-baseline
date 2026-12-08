@@ -1621,10 +1621,10 @@ def get_update_history(limit=50):
     limit = max(1, min(int(limit or 50), 500))
     history = []
     source = ""
-    # yum history(RHEL 系)
+    # yum history(RHEL 系, 超时 15s 减少阻塞)
     if shutil.which("yum"):
         source = "yum"
-        rc, out = _run("yum history --quiet 2>/dev/null | head -%d" % (limit * 2), timeout=20)
+        rc, out = _run("yum history --quiet 2>/dev/null | head -%d" % (limit * 2), timeout=15)
         for line in out:
             line = line.strip()
             if not line or line.startswith(("ID", "===")):
@@ -1645,7 +1645,7 @@ def get_update_history(limit=50):
     # apt 日志(Debian 系)
     elif os.path.exists("/var/log/apt/history.log"):
         source = "apt"
-        rc, out = _run("grep -E 'Start-Date|Commandline|Install|Upgrade|Remove' /var/log/apt/history.log 2>/dev/null | tail -%d" % (limit * 3), timeout=15)
+        rc, out = _run("grep -E 'Start-Date|Commandline|Install|Upgrade|Remove' /var/log/apt/history.log 2>/dev/null | tail -%d" % (limit * 3), timeout=12)
         current = {}
         for line in out:
             line = line.strip()
