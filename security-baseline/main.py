@@ -2267,7 +2267,7 @@ def run(items, config):
                 print(render_table(
                     ["任务ID", "动作", "执行时间", "加固项", "快照", "状态"], rows))
                 print()
-                print("创建: --mode schedule --schedule-add cancel|restore --at <时间> [--opt ids] [--snapshot id] [--repeat 秒]")
+                print("创建: --mode schedule --schedule-add --schedule-type cancel|restore --at <时间> [--opt ids] [--snapshot id] [--repeat 秒]")
                 print("取消: --mode schedule --schedule-cancel --job-id <id>")
                 print("删除: --mode schedule --schedule-remove --job-id <id>")
                 print("执行到期: --mode schedule --schedule-run [--dry-run]")
