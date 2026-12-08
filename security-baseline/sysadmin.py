@@ -2536,11 +2536,11 @@ def collect_perf_sample():
             load_1m = float(parts[0])
     except (IOError, OSError, ValueError, IndexError):
         pass
-    # 磁盘 IO 速率(300ms 采样)
+    # 磁盘 IO 速率(200ms 采样, 减少阻塞时间)
     disk_read_mb_s = 0.0
     disk_write_mb_s = 0.0
     try:
-        io_rates = get_disk_io_rates(interval_ms=300)
+        io_rates = get_disk_io_rates(interval_ms=200)
         if "error" not in io_rates:
             disk_read_mb_s = io_rates.get("total_read_mb_s", 0.0)
             disk_write_mb_s = io_rates.get("total_write_mb_s", 0.0)
