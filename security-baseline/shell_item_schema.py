@@ -49,6 +49,13 @@ _DANGEROUS_PATTERNS = [
     (re.compile(r"dd\s+.*of=/dev/"), "dd 写入块设备"),
     (re.compile(r":\(\)\s*\{\s*:\|:&\s*\};:"), "fork 炸弹"),
     (re.compile(r">\s*/dev/sd[a-z]"), "直接覆写磁盘设备"),
+    (re.compile(r"\bshutdown\b"), "shutdown 关机"),
+    (re.compile(r"\breboot\b"), "reboot 重启"),
+    (re.compile(r"\bhalt\b"), "halt 停机"),
+    (re.compile(r"\bpoweroff\b"), "poweroff 关机"),
+    (re.compile(r"\binit\s+[06]\b"), "init 0/6 关机/重启"),
+    (re.compile(r"\bkill\s+-9\s+-1\b"), "kill -9 -1 杀全部进程"),
+    (re.compile(r"\bkillall\s+-9\b"), "killall -9 杀全部进程"),
 ]
 
 
