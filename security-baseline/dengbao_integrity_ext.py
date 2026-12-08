@@ -99,11 +99,9 @@ class DISABLE_DANGEROUS_COMMANDS(BaseFix):  # 等保 8.1.4.5 危险命令管控
         pdir = os.path.dirname(conf)
         if not _file_exists(pdir):
             os.makedirs(pdir, exist_ok=True)
-        with open(conf, "w", encoding="utf-8") as f:
-            f.write("# 等保2.0 危险命令防护\n")
-            f.write("alias rm='rm -i'\n")
-            f.write("alias cp='cp -i'\n")
-            f.write("alias mv='mv -i'\n")
+        # 原子写(profile 脚本, 中断留半个脚本会导致登录时 source 报错)
+        from file_utils import atomic_write_text
+        atomic_write_text(conf, "# 等保2.0 危险命令防护\nalias rm='rm -i'\nalias cp='cp -i'\nalias mv='mv -i'\n")
 
     def recovery(self, backup_path=Initial_dir):
         run_shell("rm -f /etc/profile.d/dengbao-dangerous.sh", False)
@@ -156,10 +154,12 @@ class DISABLE_RARE_PROTOCOLS(BaseFix):  # 等保 8.1.4.5 罕见协议禁用
         mdir = os.path.dirname(conf)
         if not _file_exists(mdir):
             os.makedirs(mdir, exist_ok=True)
-        with open(conf, "w", encoding="utf-8") as f:
-            f.write("# 等保2.0 禁用罕见协议\n")
-            for p in self._PROTOS:
-                f.write("install %s /bin/true\n" % p)
+        # 原子写(modprobe 配置, 中断留半个配置会导致内核模块加载异常)
+        from file_utils import atomic_write_text
+        content = "# 等保2.0 禁用罕见协议\n"
+        for p in self._PROTOS:
+            content += "install %s /bin/true\n" % p
+        atomic_write_text(conf, content)
 
     def recovery(self, backup_path=Initial_dir):
         run_shell("rm -f /etc/modprobe.d/dengbao-protocols.conf", False)
@@ -373,17 +373,21 @@ class BACKUP_SCRIPT(BaseFix):  # 等保 8.1.4.8 备份策略
         sdir = os.path.dirname(script)
         if not _file_exists(sdir):
             os.makedirs(sdir, exist_ok=True)
-        with open(script, "w", encoding="utf-8") as f:
-            f.write("#!/bin/bash\n")
-            f.write("# 等保2.0 关键配置备份脚本\n")
-            f.write("BACKUP_DIR=/var/backups/security-baseline\n")
-            f.write("mkdir -p \"$BACKUP_DIR\"\n")
-            f.write("DATE=$(date +%Y%m%d)\n")
-            f.write("tar czf \"$BACKUP_DIR/etc-config-$DATE.tar.gz\" \\\n")
-            f.write("  /etc/passwd /etc/shadow /etc/group /etc/gshadow \\\n")
-            f.write("  /etc/ssh/sshd_config /etc/sudoers 2>/dev/null\n")
-            f.write("# 保留最近 30 天备份\n")
-            f.write("find \"$BACKUP_DIR\" -name 'etc-config-*.tar.gz' -mtime +30 -delete\n")
+        # 原子写(备份脚本, 中断留半个脚本会导致 cron 执行报错)
+        from file_utils import atomic_write_text
+        content = (
+            "#!/bin/bash\n"
+            "# 等保2.0 关键配置备份脚本\n"
+            "BACKUP_DIR=/var/backups/security-baseline\n"
+            "mkdir -p \"$BACKUP_DIR\"\n"
+            "DATE=$(date +%Y%m%d)\n"
+            "tar czf \"$BACKUP_DIR/etc-config-$DATE.tar.gz\" \\\n"
+            "  /etc/passwd /etc/shadow /etc/group /etc/gshadow \\\n"
+            "  /etc/ssh/sshd_config /etc/sudoers 2>/dev/null\n"
+            "# 保留最近 30 天备份\n"
+            "find \"$BACKUP_DIR\" -name 'etc-config-*.tar.gz' -mtime +30 -delete\n"
+        )
+        atomic_write_text(script, content)
         run_shell("chmod 750 /usr/local/sbin/dengbao-backup.sh", False)
 
     def recovery(self, backup_path=Initial_dir):
@@ -407,9 +411,9 @@ class BACKUP_SCHEDULE(BaseFix):  # 等保 8.1.4.8 备份定时任务
         cdir = os.path.dirname(conf)
         if not _file_exists(cdir):
             os.makedirs(cdir, exist_ok=True)
-        with open(conf, "w", encoding="utf-8") as f:
-            f.write("# 等保2.0 配置备份定时任务\n")
-            f.write("0 2 * * * root /usr/local/sbin/dengbao-backup.sh >/dev/null 2>&1\n")
+        # 原子写(cron.d 配置, 中断留半个配置会导致 cron 拒绝任务)
+        from file_utils import atomic_write_text
+        atomic_write_text(conf, "# 等保2.0 配置备份定时任务\n0 2 * * * root /usr/local/sbin/dengbao-backup.sh >/dev/null 2>&1\n")
 
     def recovery(self, backup_path=Initial_dir):
         run_shell("rm -f /etc/cron.d/dengbao-backup", False)
@@ -436,9 +440,10 @@ class SECURETTY_LIMIT(BaseFix):  # 等保 8.1.4.4 本地终端限制
     def run(self):
         if _file_exists(SECURETTY):
             run_shell("cp %s %s.dengbao-bak 2>/dev/null" % (SECURETTY, SECURETTY), False)
-            with open(SECURETTY, "w", encoding="utf-8") as f:
-                for i in range(1, 7):
-                    f.write("tty%d\n" % i)
+            # 原子写(securetty 配置, 中断留半个配置会导致 root 无法登录控制台)
+            from file_utils import atomic_write_text
+            content = "".join("tty%d\n" % i for i in range(1, 7))
+            atomic_write_text(SECURETTY, content)
 
     def recovery(self, backup_path=Initial_dir):
         if _file_exists(SECURETTY + ".dengbao-bak"):
@@ -733,8 +738,9 @@ class DISABLE_USB_NEW_DEV(BaseFix):  # 等保 8.1.4.4 USB 新设备管控
         mdir = os.path.dirname(conf)
         if not _file_exists(mdir):
             os.makedirs(mdir, exist_ok=True)
-        with open(conf, "w", encoding="utf-8") as f:
-            f.write("options usbcore authorized_default=0\n")
+        # 原子写(modprobe 配置, 中断留半个配置会导致内核模块加载异常)
+        from file_utils import atomic_write_text
+        atomic_write_text(conf, "options usbcore authorized_default=0\n")
 
     def recovery(self, backup_path=Initial_dir):
         run_shell("rm -f /etc/modprobe.d/dengbao-usb-new.conf", False)
@@ -758,9 +764,9 @@ class DISABLE_BLUETOOTH(BaseFix):  # 等保 8.1.4.4 蓝牙禁用
         mdir = os.path.dirname(conf)
         if not _file_exists(mdir):
             os.makedirs(mdir, exist_ok=True)
-        with open(conf, "w", encoding="utf-8") as f:
-            f.write("install bluetooth /bin/true\n")
-            f.write("install btusb /bin/true\n")
+        # 原子写(modprobe 配置, 中断留半个配置会导致内核模块加载异常)
+        from file_utils import atomic_write_text
+        atomic_write_text(conf, "install bluetooth /bin/true\ninstall btusb /bin/true\n")
 
     def recovery(self, backup_path=Initial_dir):
         run_shell("rm -f /etc/modprobe.d/dengbao-bluetooth.conf", False)

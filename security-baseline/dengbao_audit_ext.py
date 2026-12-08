@@ -111,8 +111,9 @@ def _audit_rule(line):
     if not _file_exists(rules_dir):
         os.makedirs(rules_dir, exist_ok=True)
     if not _file_exists(AUDIT_RULES):
-        with open(AUDIT_RULES, "w", encoding="utf-8") as f:
-            f.write("# 等保2.0 审计规则\n")
+        # 原子写(audit 规则文件, 中断留半个配置会导致 auditd 加载失败)
+        from file_utils import atomic_write_text
+        atomic_write_text(AUDIT_RULES, "# 等保2.0 审计规则\n")
     _append_once(AUDIT_RULES, line)
 
 
@@ -198,9 +199,10 @@ class RESTRICT_CRON(BaseFix):  # 等保 8.1.4.2 限制 cron 使用
         from file_utils import atomic_json_dump
         atomic_json_dump(state, state_file)
         # 建立白名单(默认 root), 删除 deny 使白名单生效
+        # 原子写(cron 配置文件, 中断留半个配置会导致 cron 拒绝任务)
+        from file_utils import atomic_write_text
         if not _file_exists("/etc/cron.allow"):
-            with open("/etc/cron.allow", "w", encoding="utf-8") as f:
-                f.write("root\n")
+            atomic_write_text("/etc/cron.allow", "root\n")
         if _file_exists("/etc/cron.deny"):
             run_shell("rm -f /etc/cron.deny", False)
 
@@ -217,15 +219,15 @@ class RESTRICT_CRON(BaseFix):  # 等保 8.1.4.2 限制 cron 使用
             # 状态文件损坏: 跳过本项还原, 避免崩掉整个 recovery
             return
         # cron.allow: 初始无则删, 初始有则恢复原内容
+        # 原子写(recovery 恢复的配置文件, 中断留半个配置会导致 cron 拒绝任务)
+        from file_utils import atomic_write_text
         if state["allow_exists"]:
-            with open("/etc/cron.allow", "w", encoding="utf-8") as f:
-                f.write(state["allow_content"])
+            atomic_write_text("/etc/cron.allow", state["allow_content"])
         else:
             run_shell("rm -f /etc/cron.allow", False)
         # cron.deny: 初始有则恢复原内容(recovery 时被 run 删了)
         if state["deny_exists"]:
-            with open("/etc/cron.deny", "w", encoding="utf-8") as f:
-                f.write(state["deny_content"])
+            atomic_write_text("/etc/cron.deny", state["deny_content"])
         run_shell("rm -f " + state_file, False)
 
 
@@ -257,8 +259,9 @@ class RESTRICT_AT(BaseFix):  # 等保 8.1.4.2 限制 at 使用
         from file_utils import atomic_json_dump
         atomic_json_dump(state, state_file)
         if not _file_exists("/etc/at.allow"):
-            with open("/etc/at.allow", "w", encoding="utf-8") as f:
-                f.write("root\n")
+            # 原子写(at 配置文件, 中断留半个配置会导致 atd 拒绝任务)
+            from file_utils import atomic_write_text
+            atomic_write_text("/etc/at.allow", "root\n")
         if _file_exists("/etc/at.deny"):
             run_shell("rm -f /etc/at.deny", False)
 
@@ -274,14 +277,14 @@ class RESTRICT_AT(BaseFix):  # 等保 8.1.4.2 限制 at 使用
         except (json.JSONDecodeError, IOError, OSError):
             # 状态文件损坏: 跳过本项还原, 避免崩掉整个 recovery
             return
+        # 原子写(recovery 恢复的配置文件, 中断留半个配置会导致 atd 拒绝任务)
+        from file_utils import atomic_write_text
         if state["allow_exists"]:
-            with open("/etc/at.allow", "w", encoding="utf-8") as f:
-                f.write(state["allow_content"])
+            atomic_write_text("/etc/at.allow", state["allow_content"])
         else:
             run_shell("rm -f /etc/at.allow", False)
         if state["deny_exists"]:
-            with open("/etc/at.deny", "w", encoding="utf-8") as f:
-                f.write(state["deny_content"])
+            atomic_write_text("/etc/at.deny", state["deny_content"])
         run_shell("rm -f " + state_file, False)
 
 
@@ -390,10 +393,12 @@ class DISABLE_UNUSED_FS(BaseFix):  # 等保 8.1.4.4 禁用不常用文件系统
         mdir = os.path.dirname(conf)
         if not _file_exists(mdir):
             os.makedirs(mdir, exist_ok=True)
-        with open(conf, "w", encoding="utf-8") as f:
-            f.write("# 等保2.0 禁用不常用文件系统\n")
-            for fs in self._FS_LIST:
-                f.write("install %s /bin/true\n" % fs)
+        # 原子写(modprobe 配置, 中断留半个配置会导致内核模块加载异常)
+        from file_utils import atomic_write_text
+        content = "# 等保2.0 禁用不常用文件系统\n"
+        for fs in self._FS_LIST:
+            content += "install %s /bin/true\n" % fs
+        atomic_write_text(conf, content)
 
     def recovery(self, backup_path=Initial_dir):
         run_shell("rm -f /etc/modprobe.d/dengbao-fs.conf", False)
@@ -417,8 +422,9 @@ class DISABLE_USB_STORAGE(BaseFix):  # 等保 8.1.4.4 外设管控
         mdir = os.path.dirname(conf)
         if not _file_exists(mdir):
             os.makedirs(mdir, exist_ok=True)
-        with open(conf, "w", encoding="utf-8") as f:
-            f.write("install usb-storage /bin/true\n")
+        # 原子写(modprobe 配置, 中断留半个配置会导致内核模块加载异常)
+        from file_utils import atomic_write_text
+        atomic_write_text(conf, "install usb-storage /bin/true\n")
 
     def recovery(self, backup_path=Initial_dir):
         run_shell("rm -f /etc/modprobe.d/dengbao-usb.conf", False)
