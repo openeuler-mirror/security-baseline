@@ -670,6 +670,12 @@ class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
     def run(self):
         UserName = self.config.UserName
         UserPass = self.config.UserPass
+        # 用户名白名单校验(防御纵深): UserName 拼接 useradd/passwd/rm -rf /home/
+        # 等 root 级命令, 若未来引入配置覆盖传入恶意值(如含空格/分号/..)即命令注入;
+        # POSIX 用户名规范: 小写字母开头, 仅小写字母数字下划线连字符, ≤32 字符
+        if not UserName or len(UserName) > 32 or not UserName[0].islower() \
+                or not all(c.islower() or c.isdigit() or c in "_-" for c in UserName):
+            raise ValueError("非法安全账户名: %r (需小写字母开头, 仅含 a-z0-9_-, ≤32 字符)" % UserName)
         # 记录初始状态(账户是否已存在) + 备份 sudoers,
         # recovery 精确还原(初始已有账户被 userdel 后回滚不一致)
         import json
@@ -743,6 +749,10 @@ class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
 
     def recovery(self, backup_path=Initial_dir):
         UserName = self.config.UserName
+        # 同 run() 的白名单校验: 防止恶意 UserName 进入 userdel/rm -rf /home/ 命令
+        if not UserName or len(UserName) > 32 or not UserName[0].islower() \
+                or not all(c.islower() or c.isdigit() or c in "_-" for c in UserName):
+            raise ValueError("非法安全账户名: %r (需小写字母开头, 仅含 a-z0-9_-, ≤32 字符)" % UserName)
         # 1. sudoers 从备份恢复(SD_Z 行回到初始状态)
         reset_file(backup_path, self.path)
         # 2. 账户: 初始不存在才 userdel, 初始已存在保留(不破坏已有账户)
