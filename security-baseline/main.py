@@ -1280,6 +1280,20 @@ def run(items, config):
                         print("--- 编号 %d %s: 无改动 ---" % (key, item.description))
             cprint("[SANDBOX] 真实系统配置未被修改, 副本位于 %s" % sb.root, "blue")
             print_line()
+
+        # 退出码语义化(与 check 的 strict_exit 同口径): fix 有失败项时 exit 1,
+        # 便于脚本/CI 判断加固是否全部成功; atomic 模式已在前面单独 exit 3,
+        # dry_run/sandbox 模式不产生失败项(预演语义), 不影响退出码
+        if not dry_run and sb is None and failed_items:
+            strict_exit = getattr(config, "strict_exit", True)
+            if strict_exit:
+                cprint(
+                    "加固完成: 成功 %d 项, 失败 %d 项 (%s), 退出码 1"
+                    % (len(done_ids), len(failed_items),
+                       ",".join(str(i) for i in failed_items)),
+                    "yellow",
+                )
+                sys.exit(1)
     elif mode == "backup":
         print("执行加固需操作文件备份")
         print_line()
