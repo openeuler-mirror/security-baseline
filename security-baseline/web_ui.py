@@ -1392,20 +1392,73 @@ function runDiff() {
   showToast('正在对比...', 'info');
   api('/api/snapshots-diff?a=' + a + '&b=' + b).then(d => {
     if (d.error) { showToast(d.error, 'error'); return; }
-    let html = '<h3>快照对比: ' + d.a + ' vs ' + d.b + '</h3>';
-    let diffCount = 0;
+    // #4 可用性增强: 快照对比可视化(统计汇总 + diff 行着色 + 差异行数)
+    let diffCount = 0, sameCount = 0, totalAdd = 0, totalDel = 0;
+    const diffEntries = [];
     d.entries.forEach(e => {
       if (e.status === '有差异') {
         diffCount++;
-        html += '<div style="margin-bottom:15px"><b>' + esc(e.path) + '</b><pre style="background:#f8f9fa;padding:10px;border-radius:4px;font-size:12px;max-height:200px;overflow:auto">' +
-          esc(e.diff.join('\n')) + '</pre></div>';
-      } else if (e.status !== '一致') {
-        html += '<div><b>' + esc(e.path) + '</b>: ' + esc(e.status) + '</div>';
+        let add = 0, del = 0;
+        (e.diff || []).forEach(line => {
+          if (line.startsWith('+') && !line.startsWith('+++')) add++;
+          if (line.startsWith('-') && !line.startsWith('---')) del++;
+        });
+        totalAdd += add;
+        totalDel += del;
+        diffEntries.push({path: e.path, diff: e.diff, add, del});
+      } else if (e.status === '一致') {
+        sameCount++;
       }
     });
-    if (diffCount === 0) html += '<p style="color:#27ae60">所有文件一致, 无差异。</p>';
+    // 统计汇总卡片(差异文件数/一致文件数/总差异行数)
+    let html = '<h3>快照对比: ' + esc(d.a) + ' vs ' + esc(d.b) + '</h3>' +
+      '<div style="display:flex;gap:16px;margin-bottom:16px;flex-wrap:wrap">' +
+      '<div style="background:#fdf2f0;border-left:4px solid #e74c3c;padding:10px 16px;border-radius:4px;flex:1;min-width:140px">' +
+        '<div style="font-size:24px;font-weight:700;color:#e74c3c">' + diffCount + '</div>' +
+        '<div style="font-size:12px;color:#7f8c8d">差异文件</div></div>' +
+      '<div style="background:#f0fdf4;border-left:4px solid #27ae60;padding:10px 16px;border-radius:4px;flex:1;min-width:140px">' +
+        '<div style="font-size:24px;font-weight:700;color:#27ae60">' + sameCount + '</div>' +
+        '<div style="font-size:12px;color:#7f8c8d">一致文件</div></div>' +
+      '<div style="background:#eff6fd;border-left:4px solid #3498db;padding:10px 16px;border-radius:4px;flex:1;min-width:140px">' +
+        '<div style="font-size:24px;font-weight:700;color:#3498db">+' + totalAdd + ' / -' + totalDel + '</div>' +
+        '<div style="font-size:12px;color:#7f8c8d">新增/删除行</div></div>' +
+      '</div>';
+    if (diffCount === 0) {
+      html += '<p style="color:#27ae60;padding:2em;text-align:center">✅ 所有文件一致, 无差异。</p>';
+    } else {
+      diffEntries.forEach(e => {
+        html += '<div style="margin-bottom:18px;border:1px solid #e0e0e0;border-radius:6px;overflow:hidden">' +
+          '<div style="background:#f8f9fa;padding:8px 12px;border-bottom:1px solid #e0e0e0;display:flex;justify-content:space-between;align-items:center">' +
+            '<b style="font-family:monospace">' + esc(e.path) + '</b>' +
+            '<span style="font-size:12px;color:#7f8c8d">+' + e.add + ' / -' + e.del + '</span>' +
+          '</div>' +
+          '<pre style="margin:0;padding:10px;font-size:12px;max-height:300px;overflow:auto;background:#fff">' +
+          _renderDiffLines(e.diff) +
+          '</pre></div>';
+      });
+    }
     showModal('快照对比结果', html);
   });
+}
+
+// #4: diff 行着色(unified diff 格式: +绿/-红/@@蓝/上下文灰)
+function _renderDiffLines(lines) {
+  return (lines || []).map(line => {
+    const escaped = esc(line);
+    if (line.startsWith('+++') || line.startsWith('---')) {
+      return '<span style="color:#7f8c8d">' + escaped + '</span>';
+    }
+    if (line.startsWith('+')) {
+      return '<span style="color:#27ae60;background:#eafaf1;display:block">' + escaped + '</span>';
+    }
+    if (line.startsWith('-')) {
+      return '<span style="color:#c0392b;background:#fdf2f0;display:block">' + escaped + '</span>';
+    }
+    if (line.startsWith('@@')) {
+      return '<span style="color:#8e44ad;background:#f4ecf7;display:block">' + escaped + '</span>';
+    }
+    return '<span style="color:#555">' + escaped + '</span>';
+  }).join('');
 }
 
 function showModal(title, html) {
