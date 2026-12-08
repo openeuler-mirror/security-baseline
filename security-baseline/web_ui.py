@@ -641,6 +641,8 @@ tr:hover { background: #f8f9fa; }
       <div class="actions">
         <button class="btn btn-warning" onclick="loadPolicy()">🔄 刷新</button>
         <button class="btn btn-danger" onclick="resetPolicy()" title="重置全部策略为默认值">↩️ 重置为默认</button>
+        <button class="btn btn-primary" onclick="exportConfig()" title="导出策略/告警渠道/定时任务配置为 JSON 文件, 供跨环境迁移">📤 导出配置包</button>
+        <button class="btn btn-success" onclick="showImportConfig()" title="从导出的 JSON 配置包还原策略/告警/定时任务">📥 导入配置包</button>
         <span class="hint" style="margin-left:10px;color:#7f8c8d;font-size:13px">修改短口令长度/锁定次数/超时等监测阈值, 即时生效于 check 判定</span>
       </div>
       <div id="policyTable"><div class="loading">加载中...</div></div>
@@ -3629,6 +3631,89 @@ function changeMyPassword() {
 
 // ============ 策略配置(tab-policy) ============
 let policyData = null;
+
+// #14 可用性增强: 配置包导出(策略/告警渠道/定时任务打包为 JSON 下载)
+function exportConfig() {
+  api('/api/config-export').then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const blob = new Blob([JSON.stringify(d, null, 2)], {type: 'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'security-baseline-config-' + (d.exported_at || '').replace(/[: ]/g, '-') + '.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('配置包已导出(策略/告警/定时任务)', 'success');
+  });
+}
+
+// #14: 配置包导入(粘贴 JSON 或选择文件, 可选只导入部分)
+function showImportConfig() {
+  const html = '<div class="form-group"><label>导入范围</label>' +
+    '<label style="font-weight:normal;font-size:13px"><input type="checkbox" id="impPolicy" checked> 策略配置</label> ' +
+    '<label style="font-weight:normal;font-size:13px"><input type="checkbox" id="impAlert" checked> 告警渠道</label> ' +
+    '<label style="font-weight:normal;font-size:13px"><input type="checkbox" id="impSchedule" checked> 定时任务</label></div>' +
+    '<div class="form-group"><label>选择配置文件 (.json)</label>' +
+    '<input type="file" id="impFile" accept=".json,application/json" onchange="_impFileChosen(this)"></div>' +
+    '<div class="form-group"><label>或直接粘贴配置包 JSON</label>' +
+    '<textarea id="impJson" rows="8" style="width:100%;font-family:monospace;font-size:12px"></textarea></div>' +
+    '<div id="impResult"></div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">' +
+    '<button class="btn" onclick="hideModal()">取消</button>' +
+    '<button class="btn btn-success" onclick="runImportConfig()">执行导入</button></div>';
+  showModal('导入配置包', html);
+}
+
+function _impFileChosen(input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    document.getElementById('impJson').value = reader.result || '';
+  };
+  reader.readAsText(f);
+}
+
+function runImportConfig() {
+  const raw = document.getElementById('impJson').value.trim();
+  if (!raw) { showToast('请选择文件或粘贴配置包 JSON', 'error'); return; }
+  let pkg;
+  try { pkg = JSON.parse(raw); } catch (e) { showToast('JSON 解析失败: ' + e.message, 'error'); return; }
+  const sections = [];
+  if (document.getElementById('impPolicy').checked) sections.push('policy');
+  if (document.getElementById('impAlert').checked) sections.push('alert');
+  if (document.getElementById('impSchedule').checked) sections.push('schedule');
+  if (sections.length === 0) { showToast('至少勾选一个导入范围', 'error'); return; }
+  if (!confirm('确定导入配置包吗? 将覆盖对应的现有配置(导入前建议先导出备份)。')) return;
+  const resultEl = document.getElementById('impResult');
+  resultEl.innerHTML = '<div class="loading">导入中...</div>';
+  api('/api/config-import?sections=' + sections.join(','), {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(pkg)}).then(d => {
+    if (d.error) { resultEl.innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
+    let html = '<div style="background:' + (d.success ? '#d4edda;color:#155724' : '#fff3cd;color:#856404') +
+      ';padding:12px;border-radius:6px;margin-top:10px"><b>' + esc(d.message || '') + '</b><ul style="margin:8px 0 0 18px;font-size:12px">';
+    const names = {policy: '策略配置', alert: '告警渠道', schedule: '定时任务'};
+    Object.keys(d.results || {}).forEach(k => {
+      const r = d.results[k];
+      if (!r) return;
+      if (r.failed && r.failed.length > 0) {
+        html += '<li style="color:#c0392b">' + names[k] + ': 失败 - ' + esc(r.failed.join('; ')) + '</li>';
+      } else if (r.applied > 0) {
+        html += '<li style="color:#27ae60">' + names[k] + ': 成功(' + r.applied + ' 项)</li>';
+      }
+    });
+    html += '</ul></div>';
+    resultEl.innerHTML = html;
+    // 导入后刷新策略展示, 让用户立即看到新值
+    setTimeout(loadPolicy, 800);
+  }).catch(e => {
+    if (e && e.need_login) return;
+    resultEl.innerHTML = '<div class="error">导入请求失败</div>';
+  });
+}
 
 function loadPolicy() {
   api('/api/policy').then(d => {

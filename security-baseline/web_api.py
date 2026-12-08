@@ -3170,6 +3170,134 @@ def api_policy_reset(request):
         return _error("重置策略失败: %s" % e, 500)
 
 
+@route("GET", "/api/config-export")
+def api_config_export(request):
+    """配置包导出(可用性 #14): 打包策略/告警渠道/定时任务配置为单个 JSON,
+    供跨环境迁移(新机器导入后一键复刻当前配置, 无需逐项重配)。
+
+    返回 {format, exported_at, policy, alert_config, schedule_jobs}:
+      format        固定 "security-baseline-config", 导入时校验
+      policy        /etc/security-baseline/policy.json 全量策略
+      alert_config  告警渠道+规则配置(敏感字段如 webhook URL 原样导出,
+                    属同一管理员的配置迁移, 不额外脱敏)
+      schedule_jobs 定时任务列表(不含运行历史)
+    """
+    try:
+        import policy_config as pc
+        import sysadmin
+        import schedule_store as store
+        pkg = {
+            "format": "security-baseline-config",
+            "format_version": 1,
+            "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "policy": pc.load_policy(),
+            "alert_config": sysadmin._load_alert_config(),
+            "schedule_jobs": store.load_jobs(),
+        }
+        try:
+            import audit_log
+            audit_log.record("config_export", 0, "success",
+                             detail="导出配置包(策略/告警/定时任务)")
+        except Exception:
+            pass
+        return _json(pkg)
+    except Exception as e:
+        return _error("导出配置包失败: %s" % e, 500)
+
+
+@route("POST", "/api/config-import")
+def api_config_import(request):
+    """配置包导入(可用性 #14): 从导出的 JSON 还原策略/告警/定时任务配置。
+
+    请求体为 /api/config-export 的完整输出。逐项写入并复用各自的类型
+    校验与持久化逻辑(set_policy 类型校验 / save_alert_config / save_jobs),
+    任一环节失败不影响其他环节(尽力导入, 返回各项成败明细)。
+
+    查询参数:
+      sections  逗号分隔, 只导入指定部分(policy/alert/schedule), 默认全部
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败", 400)
+    if not isinstance(body, dict) or body.get("format") != "security-baseline-config":
+        return _error("非法配置包: 缺少 format=security-baseline-config 标识", 400)
+
+    sections = request.query_get("sections", "policy,alert,schedule")
+    sections = [s.strip() for s in sections.split(",") if s.strip()]
+    results = {"policy": None, "alert": None, "schedule": None}
+    ok_count = 0
+    fail_count = 0
+
+    import policy_config as pc
+    import sysadmin
+    import schedule_store as store
+
+    # 1) 策略配置: 逐项 set_policy 走类型校验, 单键失败不阻塞其余
+    if "policy" in sections and isinstance(body.get("policy"), dict):
+        p_ok, p_fail = 0, []
+        for section, kv in body["policy"].items():
+            if not isinstance(kv, dict):
+                continue
+            for k, v in kv.items():
+                ok, msg = pc.set_policy("%s.%s" % (section, k), v)
+                if ok:
+                    p_ok += 1
+                else:
+                    p_fail.append("%s.%s: %s" % (section, k, msg))
+        results["policy"] = {"applied": p_ok, "failed": p_fail}
+        if p_fail:
+            fail_count += 1
+        else:
+            ok_count += 1
+
+    # 2) 告警配置: 整体校验后保存(渠道结构需含 channels/rules)
+    if "alert" in sections and isinstance(body.get("alert_config"), dict):
+        try:
+            ac = body["alert_config"]
+            if "channels" not in ac:
+                raise ValueError("alert_config 缺少 channels 字段")
+            sysadmin._save_alert_config(ac)
+            results["alert"] = {"applied": 1, "failed": []}
+            ok_count += 1
+        except Exception as e:
+            results["alert"] = {"applied": 0, "failed": [str(e)]}
+            fail_count += 1
+
+    # 3) 定时任务: 逐条校验必填字段后整体保存
+    if "schedule" in sections and isinstance(body.get("schedule_jobs"), list):
+        try:
+            jobs = []
+            for j in body["schedule_jobs"]:
+                if not isinstance(j, dict) or "action" not in j:
+                    continue
+                # 只保留白名单字段, 防注入非法键污染 store
+                jobs.append({k: j[k] for k in
+                             ("job_id", "action", "run_at", "item_ids", "cron",
+                              "enabled", "description") if k in j})
+            store.save_jobs(jobs)
+            results["schedule"] = {"applied": len(jobs), "failed": []}
+            ok_count += 1
+        except Exception as e:
+            results["schedule"] = {"applied": 0, "failed": [str(e)]}
+            fail_count += 1
+
+    try:
+        import audit_log
+        audit_log.record("config_import", 0,
+                         "success" if fail_count == 0 else "failed",
+                         detail="导入配置包: 成功 %d 部分, 失败 %d 部分" % (ok_count, fail_count))
+    except Exception:
+        pass
+    return _json({
+        "success": fail_count == 0,
+        "results": results,
+        "ok_sections": ok_count,
+        "failed_sections": fail_count,
+        "message": "配置包导入完成" if fail_count == 0 else "部分配置导入失败, 见 results 明细",
+    })
+
+
 @route("GET", "/api/env")
 def api_env(request):
     """系统环境采集(与 CLI --mode env-check 配套)。
