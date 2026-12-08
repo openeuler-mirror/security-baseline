@@ -92,7 +92,11 @@ def save_template(name, items, description="", path=None):
     """
     if path is None:
         path = CUSTOM_TEMPLATE_PATHS[0]
-    safe_ids = [i for i in items if i not in DANGEROUS_IDS]
+    # 数据卫生(与 groups._sanitize_item_ids 同款): 只保留正整数,
+    # 防字符串/None/bool 元素持久化后模板展开时永不匹配 int 键 items
+    clean_items = [i for i in items
+                   if not isinstance(i, bool) and isinstance(i, int) and i > 0]
+    safe_ids = [i for i in clean_items if i not in DANGEROUS_IDS]
     removed = len(items) - len(safe_ids)
 
     data = {}
