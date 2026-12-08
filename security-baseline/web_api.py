@@ -1550,6 +1550,11 @@ def api_report_verify(request):
     fmt = body.get("fmt") or "html"
     if not content:
         return _error("缺少必填参数 content(报告内容)", 400)
+    # content 大小防护(防超大报告 DoS): json.loads/HMAC 计算/签名提取
+    # 都与内容大小成正比, 数百 MB 输入会耗内存和 CPU; 报告实际最大
+    # 几 MB(千项基线 + 配置详情), 10MB 上限远大于正常需求
+    if len(content) > 10 * 1024 * 1024:
+        return _error("报告内容过大(最大 10MB, 实际 %d 字符)" % len(content), 400)
     if fmt not in ("html", "json"):
         return _error("不支持的格式: %s(支持 html/json)" % fmt, 400)
     try:
