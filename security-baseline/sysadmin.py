@@ -1328,9 +1328,9 @@ def get_firewall_status():
     else:
         result["firewalld"]["active"] = False
         result["firewalld"]["enabled"] = "not-installed"
-    # iptables 规则摘要
+    # iptables 规则摘要(超时 12s 减少阻塞)
     if shutil.which("iptables"):
-        rc, out = _run("iptables -L -n --line-numbers 2>/dev/null", timeout=15)
+        rc, out = _run("iptables -L -n --line-numbers 2>/dev/null", timeout=12)
         chains = []
         current_chain = None
         rules_count = 0
