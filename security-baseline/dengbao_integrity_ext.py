@@ -266,8 +266,12 @@ class CRITICAL_FILE_PERMS(BaseFix):  # 等保 8.1.4.6 关键文件属主
         owner_file = os.path.join(backup_path, "critical_file_owners.json")
         if not _file_exists(owner_file):
             return
-        with open(owner_file, encoding="utf-8") as f:
-            orig = json.load(f)
+        try:
+            with open(owner_file, encoding="utf-8") as f:
+                orig = json.load(f)
+        except (json.JSONDecodeError, IOError, OSError):
+            # 属主记录损坏: 跳过属主还原, 避免崩掉整个 recovery
+            return
         for path, (uid, gid) in orig.items():
             if _file_exists(path):
                 run_shell("chown %d:%d %s" % (uid, gid, path), False)
@@ -308,8 +312,12 @@ class SUDOERS_PERMS(BaseFix):  # 等保 8.1.4.6 sudoers 权限
         state_file = os.path.join(backup_path, "sudoers_perm_state.json")
         if not _file_exists(state_file):
             return
-        with open(state_file, encoding="utf-8") as f:
-            state = json.load(f)
+        try:
+            with open(state_file, encoding="utf-8") as f:
+                state = json.load(f)
+        except (json.JSONDecodeError, IOError, OSError):
+            # 权限记录损坏: 跳过 sudoers 权限还原, 避免崩掉整个 recovery
+            return
         if _file_exists("/etc/sudoers"):
             run_shell("chmod %s /etc/sudoers" % state["mode"], False)
         run_shell("rm -f " + state_file, False)
