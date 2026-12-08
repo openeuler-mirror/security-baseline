@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import shutil
+import tempfile
 import time
 import socket
 
@@ -26,6 +27,27 @@ def _file_md5(path):
         for chunk in iter(lambda: f.read(8192), b""):
             m.update(chunk)
     return m.hexdigest()
+
+
+def _atomic_json_dump(meta, path):
+    """原子写入 meta.json: 先写同目录临时文件再 os.replace 改名。
+
+    防止 meta 写入中断(磁盘满/进程被杀/断电)产生半个损坏 JSON,
+    从源头杜绝 get_snapshot 读到损坏 meta 的可能;
+    os.replace 同文件系统下原子, 异常时清理临时文件。
+    """
+    dir_name = os.path.dirname(os.path.abspath(path))
+    fd, tmp_path = tempfile.mkstemp(prefix=".meta-", dir=dir_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(meta, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def _snapshot_dir(snapshot_id):
@@ -131,8 +153,7 @@ def create_snapshot(items, fix_ids, snapshot_id=None, tags=None):
         # 环境指纹: 还原时对比当前环境是否已变化, 变化则警告
         "env_fingerprint": _env_fingerprint(),
     }
-    with open(_meta_path(snapshot_id), "w") as f:
-        json.dump(meta, f, ensure_ascii=False, indent=2)
+    _atomic_json_dump(meta, _meta_path(snapshot_id))
     return snapshot_id, backed_files
 
 
@@ -160,8 +181,7 @@ def mark_baseline(snapshot_id):
         if "baseline" not in tags:
             tags.append("baseline")
             meta["tags"] = tags
-            with open(meta_file, "w", encoding="utf-8") as f:
-                json.dump(meta, f, ensure_ascii=False, indent=2)
+            _atomic_json_dump(meta, meta_file)
         return True, "快照 %s 已标记为基线(轮转时保留)" % snapshot_id
     except (json.JSONDecodeError, IOError, OSError) as e:
         return False, "标记失败: %s" % e
@@ -179,8 +199,7 @@ def unmark_baseline(snapshot_id):
         if "baseline" in tags:
             tags.remove("baseline")
             meta["tags"] = tags
-            with open(meta_file, "w", encoding="utf-8") as f:
-                json.dump(meta, f, ensure_ascii=False, indent=2)
+            _atomic_json_dump(meta, meta_file)
         return True, "快照 %s 已移除基线标签(恢复参与轮转)" % snapshot_id
     except (json.JSONDecodeError, IOError, OSError) as e:
         return False, "移除失败: %s" % e
