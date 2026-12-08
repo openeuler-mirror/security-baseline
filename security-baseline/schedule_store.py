@@ -204,6 +204,11 @@ def record_history(job, success, message):
         "message": message,
     }
     history.append(entry)
+    # 轮转上限(修复历史文件无限增长): daemon 长期运行每天执行多次,
+    # 历史 JSON 全量读-改-写, 不裁剪会越来越大(OOM 且读写越来越慢);
+    # 与项目告警/性能历史同口径, 保留最近 500 条
+    if len(history) > 500:
+        history = history[-500:]
     tmp = HISTORY_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(history, f, ensure_ascii=False, indent=2)
