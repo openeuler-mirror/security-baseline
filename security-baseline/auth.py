@@ -225,6 +225,7 @@ def verify_login(username, password, client_ip=None):
 
 def create_session(username):
     """创建会话, 返回 token。"""
+    _maybe_cleanup()
     token = secrets.token_urlsafe(32)
     _SESSIONS[token] = {
         "username": username,
@@ -269,9 +270,36 @@ def get_session_user(token):
 
 
 def cleanup_expired_sessions():
-    """清理过期会话(定期调用, 防内存泄漏)。"""
+    """清理过期会话与过期登录失败记录(定期调用, 防内存泄漏)。
+
+    修复双重泄漏:
+    1. _SESSIONS 过期 token 只增不删(本函数此前无调用点, 死代码);
+    2. _LOGIN_FAILURES 失败 IP 记录永久驻留(公网面板被扫描器撑大内存);
+       锁定已过期且计数为 0 的记录清除(锁定中的保留, 防绕过限流)。
+    """
     now = time.time()
     expired = [t for t, s in _SESSIONS.items() if now > s["expires_at"]]
     for t in expired:
         del _SESSIONS[t]
+    # 清理已解锁且不再计数的失败记录(锁定中的保留)
+    stale_ips = [ip for ip, rec in _LOGIN_FAILURES.items()
+                 if now >= rec.get("lock_until", 0) and rec.get("count", 0) == 0]
+    for ip in stale_ips:
+        del _LOGIN_FAILURES[ip]
     return len(expired)
+
+
+# 上次清理时间(懒触发节流: 每小时最多清一次, 不每次请求都扫)
+_last_cleanup = 0.0
+
+
+def _maybe_cleanup():
+    """惰性触发清理(登录成功路径调用): 无独立调度线程, 每小时清一次。"""
+    global _last_cleanup
+    now = time.time()
+    if now - _last_cleanup >= 3600:
+        _last_cleanup = now
+        try:
+            cleanup_expired_sessions()
+        except Exception:
+            pass  # 清理失败不影响登录主流程
