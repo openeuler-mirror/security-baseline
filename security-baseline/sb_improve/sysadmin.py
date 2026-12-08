@@ -142,7 +142,26 @@ def _read_proc_stat():
 
 
 def _get_memory_info():
-    """获取内存信息(总/已用/可用/使用率, MB)。"""
+    """获取内存信息(总/已用/可用/使用率, MB)。
+
+    软依赖增强(psutil): 装了 psutil 优先用 virtual_memory() 采集
+    (跨发行版口径一致, 不依赖 /proc 文本格式); 未装降级 /proc/meminfo 解析。
+    """
+    # 优先 psutil(增强路径): 字段口径统一, 异常处理更健壮
+    try:
+        from compat_layer import get_psutil
+        psutil = get_psutil()
+        if psutil is not None:
+            vm = psutil.virtual_memory()
+            return {
+                "total_mb": vm.total // (1024 * 1024),
+                "used_mb": vm.used // (1024 * 1024),
+                "available_mb": vm.available // (1024 * 1024),
+                "usage_percent": round(float(vm.percent), 1),
+            }
+    except Exception:
+        pass  # psutil 异常降级到 /proc 解析(不影响采集)
+    # 降级路径(stdlib): /proc/meminfo 手工解析
     mem = {"total_mb": 0, "used_mb": 0, "available_mb": 0, "usage_percent": 0.0}
     try:
         with open("/proc/meminfo", encoding="utf-8") as f:
@@ -3095,15 +3114,50 @@ def _get_hostname_safe():
         return "unknown"
 
 
+def _http_post_json(url, body_bytes, timeout=10):
+    """HTTP POST JSON(软依赖 requests 增强, 降级 urllib)。
+
+    优先用 requests(连接池/超时/SSL 处理更健壮, 错误信息更友好);
+    未装降级 urllib.request(标准库, 功能等价但异常处理略粗)。
+
+    返回 (success, http_status_or_none, resp_text, error_msg)。
+    """
+    # 优先 requests(增强路径)
+    try:
+        from compat_layer import get_requests
+        requests = get_requests()
+        if requests is not None:
+            try:
+                resp = requests.post(url, data=body_bytes,
+                                     headers={"Content-Type": "application/json"},
+                                     timeout=timeout)
+                return True, resp.status_code, resp.text, None
+            except requests.exceptions.RequestException as e:
+                return False, None, "", str(e)[:80]
+    except Exception:
+        pass  # compat_layer 异常降级 urllib
+    # 降级 urllib(标准库路径)
+    import urllib.request
+    import urllib.error
+    try:
+        req = urllib.request.Request(url, data=body_bytes,
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return True, resp.status, resp.read().decode("utf-8", "replace"), None
+    except urllib.error.HTTPError as e:
+        return True, e.code, "", "HTTP %d" % e.code  # HTTPError 也拿到了状态码
+    except (urllib.error.URLError, OSError) as e:
+        return False, None, "", str(e)[:80]
+
+
 def _send_wecom_alert(webhook_keys, payload):
     """发送企业微信机器人告警(POST JSON 到 webhook key)。
 
     返回 (success, message)。webhook_keys 为企业微信机器人 key 列表。
+    软依赖增强: _http_post_json 优先用 requests, 降级 urllib(标准库)。
     """
     if not webhook_keys:
         return False, "企业微信未配置 webhook_keys"
-    import urllib.request
-    import urllib.error
     # 企业微信 markdown 消息格式
     content = "**%s**\n> 主机: %s\n> 时间: %s\n> %s" % (
         payload["title"], payload["hostname"], payload["ts"], payload["message"])
@@ -3115,41 +3169,43 @@ def _send_wecom_alert(webhook_keys, payload):
     errors = []
     for key in webhook_keys:
         url = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=%s" % key
-        try:
-            req = urllib.request.Request(url, data=body,
-                                         headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                resp_data = json.loads(resp.read())
+        # _http_post_json 返回 (ok, status, resp_text, err)
+        ok, status, text, err = _http_post_json(url, body, timeout=10)
+        if ok and text:
+            try:
+                resp_data = json.loads(text)
                 if resp_data.get("errcode") == 0:
                     success_count += 1
                 else:
                     errors.append("errcode=%s" % resp_data.get("errcode"))
-        except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError, OSError) as e:
-            errors.append(str(e)[:50])
+            except json.JSONDecodeError:
+                errors.append("响应非 JSON")
+        elif ok and status in (200, 201, 204):
+            success_count += 1
+        else:
+            errors.append((err or "HTTP %s" % status)[:50])
     if success_count > 0:
         return True, "企业微信发送成功(%d/%d)" % (success_count, len(webhook_keys))
     return False, "企业微信发送失败: %s" % "; ".join(errors[:2])
+
 
 
 def _send_webhook_alert(url, payload):
     """发送自定义 webhook 告警(POST JSON 到自定义 URL)。
 
     返回 (success, message)。
+    软依赖增强: _http_post_json 优先用 requests, 降级 urllib(标准库)。
     """
     if not url:
         return False, "webhook 未配置 url"
-    import urllib.request
-    import urllib.error
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    try:
-        req = urllib.request.Request(url, data=body,
-                                     headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            if resp.status in (200, 201, 204):
-                return True, "webhook 发送成功(HTTP %d)" % resp.status
-            return False, "webhook 返回非成功状态码: HTTP %d" % resp.status
-    except (urllib.error.URLError, urllib.error.HTTPError, OSError) as e:
-        return False, "webhook 发送失败: %s" % str(e)[:80]
+    ok, status, text, err = _http_post_json(url, body, timeout=10)
+    if ok and status in (200, 201, 204):
+        return True, "webhook 发送成功(HTTP %d)" % status
+    if ok:
+        return False, "webhook 返回非成功状态码: HTTP %d" % status
+    return False, "webhook 发送失败: %s" % (err or "未知错误")[:80]
+
 
 
 def _send_script_alert(script_path, payload):
