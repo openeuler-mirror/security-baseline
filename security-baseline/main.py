@@ -744,6 +744,24 @@ def run(items, config):
     if mode == "fix":
         dry_run = getattr(config, "dry_run", False)
         sandbox_dir = getattr(config, "sandbox", None)
+        # sandbox 路径卫生校验(防沙箱根设到系统关键目录):
+        # '--sandbox /' 或 '--sandbox /etc' 会让沙箱文件复制往系统关键目录写
+        # (Sandbox.prepare_items 的 makedirs + copy2 可能覆盖真实配置);
+        # 只允许 /tmp /var/tmp 下的目录(沙箱本就该是临时目录)
+        if sandbox_dir:
+            import os as _os
+            sandbox_dir = _os.path.normpath(str(sandbox_dir))
+            if not _os.path.isabs(sandbox_dir):
+                cprint("错误: --sandbox 必须是绝对路径, 实际: %s" % sandbox_dir, "red")
+                sys.exit(2)
+            if ".." in sandbox_dir.split(_os.sep):
+                cprint("错误: --sandbox 不允许包含 ..(路径穿越)", "red")
+                sys.exit(2)
+            if not (sandbox_dir.startswith("/tmp/") or sandbox_dir.startswith("/var/tmp/")
+                    or sandbox_dir in ("/tmp", "/var/tmp")):
+                cprint("错误: --sandbox 只允许 /tmp 或 /var/tmp 下的目录(沙箱本就该是临时目录), "
+                       "实际: %s(防覆盖系统关键配置)" % sandbox_dir, "red")
+                sys.exit(2)
         sb = None  # sandbox 对象(在 Sandbox() 创建前统一为 None, 供后续分支判断)
         if dry_run:
             cprint(T("[DRY-RUN] 只打印将执行的动作, 不会真正修改系统配置"), "yellow")
