@@ -59,6 +59,10 @@ class Sandbox:
 
         返回成功准备的加固项 id 列表(文件不存在的项跳过但仍重定向,
         以便验证 append_line 等新建文件的行为)。
+
+        多文件项(27/28 等 path 是 list): 取第一个文件作为 sandbox 副本
+        (sandbox 只验证单项修改逻辑, 多文件项的其余文件不重定向;
+        修复 'list' object has no attribute 'lstrip' 崩溃)。
         """
         prepared = []
         for fid in ids:
@@ -68,10 +72,21 @@ class Sandbox:
             real_path = item.path
             if not real_path:
                 continue
+            # 多文件项: path 是 list, 取第一个文件作为 sandbox 副本
+            # (修复 AttributeError: 'list' object has no attribute 'lstrip')
+            if isinstance(real_path, (list, tuple)):
+                real_path = real_path[0] if real_path else None
+                if not real_path:
+                    continue
             sb_path = self.sandbox_path(real_path)
             os.makedirs(os.path.dirname(sb_path), exist_ok=True)
             if os.path.exists(real_path):
-                shutil.copy2(real_path, sb_path)
+                # 权限容错: 非 root 读 /etc/shadow 等文件 Permission denied,
+                # 跳过该文件不崩溃(sandbox 只验证能读的文件, 无权限的跳过)
+                try:
+                    shutil.copy2(real_path, sb_path)
+                except (IOError, OSError, PermissionError):
+                    continue
             self.mapping[sb_path] = real_path
             item.path = sb_path  # 重定向到 sandbox 副本
             prepared.append(fid)
