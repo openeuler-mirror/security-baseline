@@ -93,12 +93,18 @@ def get_item_state(item_id):
 
 
 def clear_item_state(item_id):
-    """清除单个加固项的状态(还原后调用), 返回是否清过。"""
-    state = load_state()
-    if item_id not in state:
-        return False
-    del state[item_id]
-    save_state(state)
+    """清除单个加固项的状态(还原后调用), 返回是否清过。
+
+    并发安全(与 record_fix 同款): load -> del -> save 是读-改-写,
+    无锁时与 record_fix 并发会互相覆盖丢状态; 用 file_lock 串行化。
+    """
+    from base_function import file_lock
+    with file_lock(STATE_FILE):
+        state = load_state()
+        if item_id not in state:
+            return False
+        del state[item_id]
+        save_state(state)
     return True
 
 
