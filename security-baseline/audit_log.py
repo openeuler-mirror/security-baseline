@@ -61,8 +61,12 @@ def record(action, item_id=0, result="success", snapshot=None, detail=""):
             "snapshot": snapshot,
             "detail": detail,
         }
-        with open(AUDIT_FILE, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        # 排他锁保护追加: 多线程/多进程并发审计时防行交错(半行 JSON 解析失败);
+        # 审计日志是合规证据, 行损坏会直接丢失证据链
+        from base_function import file_lock
+        with file_lock(AUDIT_FILE):
+            with open(AUDIT_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except (IOError, OSError):
         pass  # 审计日志写失败不阻断主流程
 
