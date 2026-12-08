@@ -331,11 +331,24 @@ def diff_snapshots(sid_a, sid_b):
     files_a = {f["path"]: f["snapshot_file"] for f in meta_a.get("files", [])}
     files_b = {f["path"]: f["snapshot_file"] for f in meta_b.get("files", [])}
 
+    # 路径安全校验(与 restore_snapshot 同款): snapshot_file 必须在
+    # 快照 _shared 目录内, 防篡改 meta 通过 diff 读取任意系统文件内容
+    shared_root = os.path.realpath(os.path.join(SNAPSHOT_ROOT, "_shared"))
+
+    def _safe_snapshot_file(sf):
+        if sf is None:
+            return None
+        real = os.path.realpath(sf)
+        if real == shared_root or real.startswith(shared_root + os.sep):
+            return sf
+        return None
+
     import difflib
     result = []
     for path in sorted(set(files_a) | set(files_b)):
         entry = {"path": path, "status": "", "diff": []}
-        fa, fb = files_a.get(path), files_b.get(path)
+        fa = _safe_snapshot_file(files_a.get(path))
+        fb = _safe_snapshot_file(files_b.get(path))
         if fa is None:
             entry["status"] = "仅 %s 有" % sid_b
         elif fb is None:
