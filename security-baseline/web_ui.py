@@ -200,6 +200,9 @@ tr:hover { background: #f8f9fa; }
     <div class="stat-card passed"><div class="num" id="statPassed">-</div><div class="label">满足</div></div>
     <div class="stat-card failed"><div class="num" id="statFailed">-</div><div class="label">未通过</div></div>
     <div class="stat-card high"><div class="num" id="statHigh">-</div><div class="label">高危未过</div></div>
+    <div class="stat-card" id="healthCard" style="cursor:pointer" onclick="showHealthDetail()" title="点击查看健康评分详情">
+      <div class="num" id="statHealth">-</div><div class="label">健康评分 <span style="font-size:11px;color:#95a5a6">详情 ›</span></div>
+    </div>
   </div>
 
   <div class="panel">
@@ -968,7 +971,75 @@ function loadStatus() {
     document.getElementById('lastUpdate').textContent = '最后更新: ' + d.ts;
     // 精简模式标记(lean_mode=true 时 header 显示, 只加载最初 22 个内置项)
     document.getElementById('leanBadge').style.display = d.lean_mode ? 'inline-block' : 'none';
+    // #9 可用性增强: 健康评分(加权通过率, high×3/medium×2/low×1)
+    _renderHealthScore(d);
   });
+}
+
+// 健康评分: 高危权重最高, 避免"高危全挂但低危全过"掩盖真实风险
+let _lastHealthData = null;
+function _computeHealthScore(d) {
+  const sev = d.by_severity || {};
+  const weights = {high: 3, medium: 2, low: 1};
+  let weightTotal = 0, weightPassed = 0;
+  Object.keys(weights).forEach(k => {
+    const t = (sev[k] && sev[k].total) || 0;
+    const f = (sev[k] && sev[k].failed) || 0;
+    weightTotal += t * weights[k];
+    weightPassed += (t - f) * weights[k];
+  });
+  if (weightTotal === 0) return 100;
+  return Math.round(weightPassed * 100 / weightTotal);
+}
+
+function _renderHealthScore(d) {
+  const score = _computeHealthScore(d);
+  _lastHealthData = d;
+  const el = document.getElementById('statHealth');
+  const card = document.getElementById('healthCard');
+  if (!el || !card) return;
+  el.textContent = score;
+  // ≥90 优秀绿 / ≥70 良好蓝 / ≥50 一般黄 / <50 危险红
+  let color = '#c0392b', bg = '#fdf2f0';
+  if (score >= 90) { color = '#27ae60'; bg = '#f0fdf4'; }
+  else if (score >= 70) { color = '#2980b9'; bg = '#eff6fd'; }
+  else if (score >= 50) { color = '#e67e22'; bg = '#fdf8f0'; }
+  el.style.color = color;
+  card.style.background = bg;
+  card.style.borderLeft = '4px solid ' + color;
+}
+
+function showHealthDetail() {
+  if (!_lastHealthData) { showToast('健康评分数据尚未加载', 'error'); return; }
+  const d = _lastHealthData;
+  const sev = d.by_severity || {};
+  const score = _computeHealthScore(d);
+  const level = score >= 90 ? '优秀' : score >= 70 ? '良好' : score >= 50 ? '一般' : '危险';
+  const rows = ['high', 'medium', 'low'].map(k => {
+    const names = {high: '高危', medium: '中危', low: '低危'};
+    const weights = {high: 3, medium: 2, low: 1};
+    const t = (sev[k] && sev[k].total) || 0;
+    const f = (sev[k] && sev[k].failed) || 0;
+    return '<tr><td>' + names[k] + '</td><td>' + t + '</td><td style="color:' +
+      (f > 0 ? '#c0392b' : '#27ae60') + '">' + f + '</td><td>×' + weights[k] + '</td></tr>';
+  }).join('');
+  let suggestion = '';
+  if ((sev.high && sev.high.failed > 0)) {
+    suggestion = '优先修复 <b style="color:#c0392b">' + sev.high.failed + ' 个高危未过项</b>(权重最高, 修复后评分提升最大)。';
+  } else if ((sev.medium && sev.medium.failed > 0)) {
+    suggestion = '高危全部通过, 可继续处理 ' + sev.medium.failed + ' 个中危项。';
+  } else if ((sev.low && sev.low.failed > 0)) {
+    suggestion = '仅剩 ' + sev.low.failed + ' 个低危项, 安全状态良好。';
+  } else {
+    suggestion = '🎉 所有加固项均已通过, 系统处于最佳安全状态。';
+  }
+  const html = '<div style="text-align:center;margin-bottom:16px">' +
+    '<div style="font-size:56px;font-weight:700;color:' + document.getElementById('statHealth').style.color + '">' + score + '</div>' +
+    '<div style="font-size:15px;color:#7f8c8d">健康评分 · ' + level + '</div></div>' +
+    '<table><thead><tr><th>危害等级</th><th>总项数</th><th>未通过</th><th>权重</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<p style="margin-top:14px;font-size:13px;color:#555">评分公式: 加权通过率 = Σ(通过项×权重) / Σ(总项×权重)，高危×3 / 中危×2 / 低危×1。</p>' +
+    '<p style="margin-top:8px;font-size:13px">' + suggestion + '</p>';
+  showModal('健康评分详情', html);
 }
 
 function loadItems() {
