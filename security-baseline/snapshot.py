@@ -508,6 +508,17 @@ def restore_snapshot(snapshot_id, dry_run=False):
             print("[DRY-RUN] 将还原 %s -> %s" % (src, dest))
             restored += 1
             continue
-        shutil.copy2(src, dest)
+        # 父目录兜底创建(防目标路径所在目录已被删除导致 copy2 失败);
+        # 单文件失败容错(权限/磁盘满): 记入 skipped 继续还原其余文件,
+        # 避免一个失败崩掉整个还原循环(系统处于还了一半的不一致状态)
+        try:
+            dest_dir = os.path.dirname(dest)
+            if dest_dir:
+                os.makedirs(dest_dir, exist_ok=True)
+            shutil.copy2(src, dest)
+        except (IOError, OSError, shutil.Error) as e:
+            print("[还原跳过] %s -> %s 失败: %s" % (src, dest, e))
+            skipped += 1
+            continue
         restored += 1
     return restored, skipped, meta
