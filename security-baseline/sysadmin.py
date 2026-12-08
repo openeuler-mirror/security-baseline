@@ -957,13 +957,13 @@ def list_cron_jobs(user=None):
           special: {daily, weekly, monthly, hourly} 特殊目录任务数}。
     """
     result = {"user_crontab": [], "system_cron_d": [], "special": {}}
-    # 当前用户 crontab(crontab -l)
+    # 当前用户 crontab(crontab -l, 超时 8s 减少阻塞)
     cmd = "crontab -l 2>/dev/null"
     if user:
         safe_user = re.sub(r"[^a-zA-Z0-9_-]", "", user)
         if safe_user:
             cmd = "crontab -l -u %s 2>/dev/null" % safe_user
-    rc, out = _run(cmd, timeout=10)
+    rc, out = _run(cmd, timeout=8)
     for line in out:
         line = line.strip()
         if not line:
