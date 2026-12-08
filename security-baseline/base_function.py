@@ -279,14 +279,20 @@ class BaseFix:
         else:
             # 子线程(Web/并行): ThreadPoolExecutor 超时实现,
             # signal.alarm 仅主线程有效(子线程会 ValueError), 降级线程池。
+            # 不用 with 语句: with 退出时 shutdown(wait=True) 会等卡住的
+            # worker 结束才返回, 超时保护形同虚设(调用方仍被拖住);
+            # shutdown(wait=False) 让调用方按时拿到 TimeoutError, 卡住的
+            # worker 在后台自然结束(泄漏有界, 进程退出时随 daemon 线程消亡)
             from concurrent.futures import ThreadPoolExecutor, TimeoutError as _TE
-            with ThreadPoolExecutor(max_workers=1) as pool:
+            pool = ThreadPoolExecutor(max_workers=1)
+            try:
                 future = pool.submit(func, *args, **kwargs)
-                try:
-                    return future.result(timeout=timeout_seconds)
-                except _TE:
-                    raise TimeoutError(
-                        "加固项执行超过 %d 秒被中断(子线程)" % timeout_seconds)
+                return future.result(timeout=timeout_seconds)
+            except _TE:
+                raise TimeoutError(
+                    "加固项执行超过 %d 秒被中断(子线程)" % timeout_seconds)
+            finally:
+                pool.shutdown(wait=False)
 
 
 def split_file_by_line(
