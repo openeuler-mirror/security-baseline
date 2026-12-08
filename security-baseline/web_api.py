@@ -74,12 +74,17 @@ def _safe_check(item, timeout=3):
     (signal.alarm 只在主线程有效, Web 子线程会报错)。
     """
     from concurrent.futures import ThreadPoolExecutor, TimeoutError as _TE
+    # 不用 with 语句: with 退出时 shutdown(wait=True) 会等卡住的 worker
+    # 结束才返回, 超时保护形同虚设(API 仍被拖住); shutdown(wait=False)
+    # 让调用方按时返回, 卡住的 worker 在后台自然结束(泄漏有界)
+    pool = ThreadPoolExecutor(max_workers=1)
     try:
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(item.check)
-            return bool(future.result(timeout=timeout))
+        future = pool.submit(item.check)
+        return bool(future.result(timeout=timeout))
     except (_TE, Exception):
         return False
+    finally:
+        pool.shutdown(wait=False)
 
 
 # 并行 check 默认参数(集中管理, 调用方不再硬编码 timeout=3/max_workers=8;
@@ -112,7 +117,9 @@ def _safe_check_batch(items, timeout=None, max_workers=None):
         except Exception:
             return fid, False
 
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+    # 同上: shutdown(wait=False), 超时项的 worker 后台自然结束, 不拖住批量调用
+    pool = ThreadPoolExecutor(max_workers=max_workers)
+    try:
         futures = {pool.submit(_check_one, fid): fid for fid in items}
         for future in futures:
             fid = futures[future]
@@ -122,6 +129,8 @@ def _safe_check_batch(items, timeout=None, max_workers=None):
                 results[fid] = False
             except Exception:
                 results[fid] = False
+    finally:
+        pool.shutdown(wait=False)
     return results
 
 
