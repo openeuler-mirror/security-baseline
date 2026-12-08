@@ -1028,6 +1028,13 @@ def run(items, config):
             if isinstance(_pw, bool) or not isinstance(_pw, (int, float)):
                 _pw = 4
             _pw = max(1, min(int(_pw), 16))
+            # item_timeout 范围防护(与串行分支同口径 0~3600 秒, 0=不限制):
+            # 负数会让 _timed_run 的 item_timeout > 0 判断恒假(超时保护失效,
+            # 与串行语义不一致), 超大值会让超时保护名存实亡
+            _it = getattr(config, "item_timeout", 0)
+            if isinstance(_it, bool) or not isinstance(_it, (int, float)):
+                _it = 0
+            _it = max(0, min(int(_it), 3600))
             # sandbox 模式不传 backup_path(与串行分支 sb is None 跳过 backup 语义一致):
             # 沙箱修改发生在副本上, 备份真实系统文件语义混乱;
             # 且副本随时可重新从真实文件生成, 无需备份
@@ -1035,7 +1042,7 @@ def run(items, config):
                 items, to_fix,
                 max_workers=_pw,
                 progress_callback=_on_item_done,
-                item_timeout=getattr(config, "item_timeout", 0),
+                item_timeout=_it,
                 backup_path=backup_path if sb is None else None,
                 force_backup=force,
             )
