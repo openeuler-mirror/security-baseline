@@ -2752,7 +2752,7 @@ function renderAlertRules(rules) {
       '<td style="font-size:12px">' + (rule && rule.description || '-') + '</td>' +
       '<td>' + enabledBadge + '</td><td>' + levelBadge + '</td>' +
       '<td><button class="btn btn-' + (rule && rule.enabled ? 'warning' : 'success') + ' btn-sm" onclick="toggleAlertRule(\'' + key + '\',' + (rule && rule.enabled ? 'false' : 'true') + ')">' + (rule && rule.enabled ? '禁用' : '启用') + '</button> ' +
-      '<button class="btn btn-primary btn-sm" onclick="showRuleLevelModal(\'' + key + '\')">级别</button></td></tr>';
+      '<button class="btn btn-primary btn-sm" onclick="showRuleEditor(\'' + key + '\')" title="统一编辑启用状态与告警级别">✏️ 编辑</button></td></tr>';
   }
   html += '</tbody></table>';
   document.getElementById('alertRulesTable').innerHTML = html;
@@ -2859,6 +2859,54 @@ function toggleAlertRule(ruleName, enabled) {
     body: JSON.stringify({rule: ruleName, settings: {enabled: enabled}})}).then(d => {
     showToast(d.message || d.error, d.error ? 'error' : 'success');
     loadAlertConfig();
+  });
+}
+
+// #15 可用性增强: 告警规则可视化编辑器(单弹窗同时编辑启用状态+级别,
+// 附触发条件说明, 一次保存取代此前"启用/级别"两个分离弹窗)
+function showRuleEditor(ruleName) {
+  const rule = (alertConfigData && alertConfigData.rules && alertConfigData.rules[ruleName]) || {};
+  const currentLevel = rule.level || 'medium';
+  const enabled = !!rule.enabled;
+  // 规则触发条件说明(帮助用户理解何时会触发该告警)
+  const triggerHints = {
+    fix_failed: '加固操作执行失败时触发(任何加固项 fix 返回非 success)',
+    check_failed_high: '巡检发现高危未过项时触发(按 severity=high 过滤)',
+    integrity_change: '文件完整性基线比对发现变更时触发(关键文件 hash 变化)',
+    cert_expiring: '证书到期检查触发(剩余天数低于阈值)',
+    security_update: '检测到可安装的安全更新时触发',
+    disk_full: '磁盘使用率超过阈值时触发',
+    service_failed: '关键服务运行状态异常时触发(systemd is-active 非 active)',
+  };
+  const levels = [['critical', '严重(立即处理)'], ['high', '高(优先处理)'], ['medium', '中(常规关注)'], ['low', '低(信息提示)']];
+  let optionsHtml = '';
+  levels.forEach(function(lv) {
+    optionsHtml += '<option value="' + lv[0] + '" ' + (lv[0] === currentLevel ? 'selected' : '') + '>' + lv[1] + '</option>';
+  });
+  const html = '<h3>编辑告警规则</h3>' +
+    '<p style="margin-bottom:4px"><code style="font-size:13px;background:#f0f0f0;padding:2px 8px;border-radius:3px">' + esc(ruleName) + '</code></p>' +
+    '<p style="color:#7f8c8d;font-size:13px;margin-bottom:12px">' + (rule.description || '-') + '</p>' +
+    '<div style="background:#eff6fd;border-left:4px solid #3498db;padding:10px 14px;border-radius:4px;font-size:12px;color:#2c3e50;margin-bottom:14px">' +
+      '<b>触发条件:</b> ' + (triggerHints[ruleName] || '满足该规则定义的检测条件时触发') + '</div>' +
+    '<div class="form-group"><label style="font-weight:normal"><input type="checkbox" id="reEnabled" ' + (enabled ? 'checked' : '') + '> 启用该规则(禁用后不再发送此类告警)</label></div>' +
+    '<div class="form-group"><label>告警级别(决定推送优先级与展示颜色)</label><select id="reLevel">' + optionsHtml + '</select></div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">' +
+    '<button class="btn" onclick="hideModal()">取消</button>' +
+    '<button class="btn btn-primary" onclick="saveRuleEditor(\'' + ruleName + '\')">保存</button></div>';
+  showModal('编辑告警规则', html);
+}
+
+function saveRuleEditor(ruleName) {
+  const enabled = document.getElementById('reEnabled').checked;
+  const level = document.getElementById('reLevel').value;
+  // 一次请求同时保存启用状态+级别(后端 update_alert_rule 支持多字段 settings)
+  api('/api/system/alerts/rule', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({rule: ruleName, settings: {enabled: enabled, level: level}})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) {
+      hideModal();
+      loadAlertConfig();
+    }
   });
 }
 
