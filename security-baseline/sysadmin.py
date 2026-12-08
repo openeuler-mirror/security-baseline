@@ -2509,11 +2509,11 @@ def collect_perf_sample():
           mem_used_mb, mem_total_mb}:
     供 daemon/cron 定期采集(如每 5 分钟一次), 形成趋势历史。
     """
-    # CPU 使用率(/proc/stat 两次采样差值, 100ms 间隔)
+    # CPU 使用率(/proc/stat 两次采样差值, 50ms 间隔, 减少阻塞时间)
     cpu_percent = 0.0
     try:
         stat1 = _read_proc_stat()
-        time.sleep(0.1)
+        time.sleep(0.05)
         stat2 = _read_proc_stat()
         if stat1 and stat2:
             total_delta = sum(stat2) - sum(stat1)
