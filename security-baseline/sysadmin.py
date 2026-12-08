@@ -271,10 +271,10 @@ def get_service_status(name):
     # is-enabled
     rc, out = _run("systemctl is-enabled %s 2>/dev/null" % name)
     result["enabled"] = out[0].strip() if out and rc == 0 else "unknown"
-    # 详细信息(PID/内存/启动时间)
+    # 详细信息(PID/内存/启动时间, 超时 8s 减少阻塞)
     rc, out = _run(
         "systemctl show %s --property=MainPID,MemoryCurrent,ActiveEnterTimestamp,Description 2>/dev/null"
-        % name, timeout=10)
+        % name, timeout=8)
     for line in out:
         if "=" in line:
             key, val = line.split("=", 1)
