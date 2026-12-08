@@ -667,7 +667,13 @@ def run(items, config):
     force = config.force_backup
     backup_path = config.backup_path
     daemon = config.daemon
+    # interval 范围防护(1~86400 秒, 超范围回退默认 3600):
+    # 负数/0 会让 daemon 循环 range(interval) 变空(每轮后立即下一轮,
+    # CPU 疯转), 超大值会让巡检间隔失效(等于不巡检)
     interval = config.interval
+    if isinstance(interval, bool) or not isinstance(interval, (int, float)):
+        interval = 3600
+    interval = max(1, min(int(interval), 86400))
 
     # 记录全部加固项 id, 供护栏在全量模式下识别危险项是否在库中
     global _ITEMS_ALL_IDS
