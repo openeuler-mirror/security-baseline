@@ -795,7 +795,7 @@ def get_process_detail(pid):
     except (IOError, OSError):
         pass
     # ps 补充 user/cpu/mem/start
-    rc, out = _run("ps -p %d -o user=,pcpu=,pmem=,lstart= 2>/dev/null" % pid, timeout=10)
+    rc, out = _run("ps -p %d -o user=,pcpu=,pmem=,lstart= 2>/dev/null" % pid, timeout=8)
     if out:
         parts = out[0].split(None, 3)
         if len(parts) >= 4:
