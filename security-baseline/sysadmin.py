@@ -239,7 +239,7 @@ def list_services(unit_type="service", limit=200):
         query_services = services[:50]
         names = [svc["name"] for svc in query_services]
         # 批量查询: systemctl is-enabled svc1 svc2 svc3...(单次调用, 输出逐行对应)
-        rc, out = _run("systemctl is-enabled %s 2>/dev/null" % " ".join(names), timeout=15)
+        rc, out = _run("systemctl is-enabled %s 2>/dev/null" % " ".join(names), timeout=12)
         enabled_map = {}
         if rc == 0 and out:
             # 输出逐行对应输入顺序(成功行=enabled/disabled/static, 失败行=错误信息)
@@ -465,7 +465,7 @@ def query_package(name):
         return {"error": "非法包名"}
     result = {"name": name}
     if shutil.which("rpm"):
-        rc, out = _run("rpm -qi %s 2>/dev/null" % name, timeout=15)
+        rc, out = _run("rpm -qi %s 2>/dev/null" % name, timeout=12)
         for line in out:
             if ":" in line:
                 key, val = line.split(":", 1)
@@ -484,11 +484,11 @@ def query_package(name):
                 elif key == "Summary":
                     result["description"] = val.strip()
         # 文件数
-        rc, out = _run("rpm -ql %s 2>/dev/null | wc -l" % name, timeout=15)
+        rc, out = _run("rpm -ql %s 2>/dev/null | wc -l" % name, timeout=12)
         if out and out[0].strip().isdigit():
             result["files_count"] = int(out[0].strip())
     elif shutil.which("dpkg"):
-        rc, out = _run("dpkg -s %s 2>/dev/null" % name, timeout=15)
+        rc, out = _run("dpkg -s %s 2>/dev/null" % name, timeout=12)
         for line in out:
             if ":" in line:
                 key, val = line.split(":", 1)
