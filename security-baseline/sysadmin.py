@@ -2360,7 +2360,7 @@ def get_sysctl_params(filter_prefix=None, limit=100):
             safe_prefix = re.sub(r"[^a-zA-Z0-9_.]", "", filter_prefix)
             cmd += " | grep '^%s'" % safe_prefix.replace(".", "\\.")
         cmd += " | head -%d" % limit
-        rc, out = _run(cmd, timeout=20)
+        rc, out = _run(cmd, timeout=15)
         for line in out:
             if "=" in line:
                 parts = line.split("=", 1)
