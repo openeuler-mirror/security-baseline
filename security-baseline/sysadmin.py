@@ -1445,7 +1445,7 @@ def set_selinux_mode(mode):
     except Exception:
         pass
     enforce_val = "1" if mode == "enforcing" else "0"
-    rc, out = _run("setenforce %s 2>&1" % enforce_val, timeout=10)
+    rc, out = _run("setenforce %s 2>&1" % enforce_val, timeout=8)
     success = rc == 0
     msg = "SELinux 已切换为 %s 模式(临时生效, 重启恢复; 永久生效需改 /etc/selinux/config)" % mode \
         if success else "切换 SELinux 模式失败: %s" % "; ".join(out[:2])
