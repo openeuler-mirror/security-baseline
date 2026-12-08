@@ -51,7 +51,24 @@ def _atomic_json_dump(meta, path):
 
 
 def _snapshot_dir(snapshot_id):
-    return os.path.join(SNAPSHOT_ROOT, snapshot_id)
+    """快照目录路径(集中路径安全校验)。
+
+    snapshot_id 来自 API URL 路径段(DELETE /api/snapshots/{id}),
+    未校验时 '../../../etc/cron.d' 会被 os.path.join 拼接,
+    delete_snapshot 的 shutil.rmtree 删到快照根目录外(任意目录删除)。
+    快照 ID 只允许时间戳格式与 _shared 等内部名(字母数字/连字符/下划线),
+    拒绝路径分隔符与 .. 穿越段。
+    """
+    sid = str(snapshot_id)
+    if not sid or sid in (".", "..") or "/" in sid or "\\" in sid \
+            or ".." in sid.split("/") or sid.startswith("/"):
+        raise ValueError("非法快照 ID(路径穿越): %r" % snapshot_id)
+    # 二次防护: 规范化后必须仍在 SNAPSHOT_ROOT 内
+    dest = os.path.realpath(os.path.join(SNAPSHOT_ROOT, sid))
+    root_real = os.path.realpath(SNAPSHOT_ROOT)
+    if dest != root_real and not dest.startswith(root_real + os.sep):
+        raise ValueError("非法快照 ID(逃逸快照根目录): %r" % snapshot_id)
+    return os.path.join(SNAPSHOT_ROOT, sid)
 
 
 def _meta_path(snapshot_id):
