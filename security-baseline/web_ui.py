@@ -245,6 +245,7 @@ tr:hover { background: #f8f9fa; }
           <option value="unknown">未检测</option>
         </select>
         <label style="font-size:13px;color:#555"><input type="checkbox" id="itemOnlyFail" onchange="onItemFilterChange()"> 只看未通过</label>
+        <label style="font-size:13px;color:#555"><input type="checkbox" id="itemOnlyFav" onchange="onItemFilterChange()"> ⭐ 只看收藏</label>
         <span id="itemCount" class="item-count"></span>
         <span class="pager">
           <button class="btn btn-sm" onclick="itemPage(-1)">‹</button>
@@ -709,7 +710,7 @@ function escJs(s) {
 }
 
 let allItems = [];
-let itemState = { page: 1, pageSize: 50, search: '', severity: '', status: '', onlyFail: false };
+let itemState = { page: 1, pageSize: 50, search: '', severity: '', status: '', onlyFail: false, onlyFav: false };
 let _searchTimer = null;
 
 function onItemFilterChange() {
@@ -720,9 +721,43 @@ function onItemFilterChange() {
     itemState.severity = document.getElementById('itemSeverity').value;
     itemState.status = document.getElementById('itemStatus') ? document.getElementById('itemStatus').value : '';
     itemState.onlyFail = document.getElementById('itemOnlyFail').checked;
+    itemState.onlyFav = document.getElementById('itemOnlyFav') ? document.getElementById('itemOnlyFav').checked : false;
     itemState.page = 1;
     renderItems(allItems);
   }, 300);
+}
+
+// ============ #12 可用性增强: 加固项收藏/置顶 ============
+// 纯前端 localStorage 持久化(无需后端改动): 收藏状态跨会话保留,
+// 收藏项在列表中自动置顶, 可配合"只看收藏"快速定位重点关注项。
+const _FAV_KEY = 'sb_item_favorites';
+
+function _loadFavorites() {
+  try {
+    const raw = localStorage.getItem(_FAV_KEY);
+    return raw ? new Set(JSON.parse(raw)) : new Set();
+  } catch (e) {
+    return new Set();
+  }
+}
+
+function _saveFavorites(favSet) {
+  try {
+    localStorage.setItem(_FAV_KEY, JSON.stringify(Array.from(favSet)));
+  } catch (e) {
+    // localStorage 满/禁用时静默降级(收藏仅当前会话有效)
+  }
+}
+
+function toggleFavorite(id) {
+  const favs = _loadFavorites();
+  if (favs.has(id)) {
+    favs.delete(id);
+  } else {
+    favs.add(id);
+  }
+  _saveFavorites(favs);
+  renderItems(allItems);
 }
 
 function onItemPageSizeChange() {
@@ -739,19 +774,30 @@ function itemPage(delta) {
 }
 
 function filteredItems() {
-  return allItems.filter(it => {
+  const favs = _loadFavorites();
+  const filtered = allItems.filter(it => {
     if (itemState.severity && it.severity !== itemState.severity) return false;
     if (itemState.onlyFail && it.satisfied === true) return false;
     // 状态过滤(#2 可用性增强): failed(未通过)/satisfied(已满足)/unknown(未检测)
     if (itemState.status === 'failed' && it.satisfied !== false) return false;
     if (itemState.status === 'satisfied' && it.satisfied !== true) return false;
     if (itemState.status === 'unknown' && it.satisfied !== undefined && it.satisfied !== null) return false;
+    // #12: 只看收藏
+    if (itemState.onlyFav && !favs.has(it.id)) return false;
     if (itemState.search) {
       const hay = (it.id + ' ' + (it.description || '')).toLowerCase();
       if (hay.indexOf(itemState.search) < 0) return false;
     }
     return true;
   });
+  // #12: 收藏项自动置顶(收藏在前, 其余按原顺序)
+  filtered.sort((a, b) => {
+    const fa = favs.has(a.id) ? 0 : 1;
+    const fb = favs.has(b.id) ? 0 : 1;
+    if (fa !== fb) return fa - fb;
+    return a.id - b.id;
+  });
+  return filtered;
 }
 
 // #1 可用性增强: 一键加固当前过滤出的全部未通过项(自动跳过危险项 22/23,
@@ -940,18 +986,25 @@ function renderItems(items) {
   if (itemState.page > pages) itemState.page = pages;
   const start = (itemState.page - 1) * pageSize;
   const pageItems = filtered.slice(start, start + pageSize);
+  const favs = _loadFavorites();
 
   let html = '<table><thead><tr><th><input type="checkbox" id="selectAll" onchange="toggleAll(this)"></th>' +
-    '<th>编号</th><th>加固项</th><th>危害</th><th>类型</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+    '<th></th><th>编号</th><th>加固项</th><th>危害</th><th>类型</th><th>状态</th><th>操作</th></tr></thead><tbody>';
   if (pageItems.length === 0) {
-    html += '<tr><td colspan="7" style="text-align:center;color:#95a5a6;padding:2em">无匹配项</td></tr>';
+    html += '<tr><td colspan="8" style="text-align:center;color:#95a5a6;padding:2em">无匹配项</td></tr>';
   }
   pageItems.forEach(it => {
     const statusBadge = it.satisfied === true ? '<span class="badge ok">满足</span>'
       : it.satisfied === false ? '<span class="badge fail">未通过</span>'
       : '<span style="color:#95a5a6">-</span>';
+    // #12: 收藏星标(已收藏黄星/未收藏灰星, 点击切换)
+    const isFav = favs.has(it.id);
+    const starBtn = '<span onclick="toggleFavorite(' + it.id + ')" title="' +
+      (isFav ? '取消收藏' : '收藏(置顶显示)') + '" style="cursor:pointer;font-size:16px;' +
+      (isFav ? 'color:#f39c12' : 'color:#bdc3c7') + '">' + (isFav ? '★' : '☆') + '</span>';
     html += '<tr>' +
       '<td><input type="checkbox" class="item-check" data-id="' + it.id + '"></td>' +
+      '<td style="text-align:center">' + starBtn + '</td>' +
       '<td>' + it.id + '</td>' +
       '<td>' + esc(it.description) + '</td>' +
       '<td><span class="badge ' + esc(it.severity) + '">' + esc(it.severity) + '</span></td>' +
@@ -965,7 +1018,8 @@ function renderItems(items) {
   });
   html += '</tbody></table>';
   document.getElementById('itemsTable').innerHTML = html;
-  document.getElementById('itemCount').textContent = '共 ' + total + ' 项';
+  document.getElementById('itemCount').textContent = '共 ' + total + ' 项' +
+    (favs.size > 0 ? ' (⭐ 已收藏 ' + favs.size + ' 项)' : '');
   document.getElementById('itemPageInfo').textContent = itemState.page + ' / ' + pages;
 }
 
