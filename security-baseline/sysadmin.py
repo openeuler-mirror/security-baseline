@@ -3384,15 +3384,27 @@ def run_all_alert_checks():
     """执行全部告警检查(文件完整性/证书/安全更新/关键服务, 一键巡检)。
 
     返回 {integrity: {...}, cert: {...}, update: {...}, service: {...},
-          total_alerts, total_sent}:
+          total_alerts, total_sent, ts}:
     供 daemon/定时任务一键巡检(如每日一次全面检查), 汇总各告警触发结果。
+
+    单项检查异常容错(修复一项崩掉整个巡检): 某项内部异常(磁盘错误/
+    服务查询失败)只标记该项失败, 其余检查继续执行(与 daemon 单轮
+    巡检容错同口径), 并记录 error 字段供排查。
     """
-    results = {
-        "integrity": check_and_alert_integrity(),
-        "cert": check_and_alert_cert_expiry(),
-        "update": check_and_alert_security_update(),
-        "service": check_and_alert_service_failed(),
-    }
+    checks = (
+        ("integrity", check_and_alert_integrity),
+        ("cert", check_and_alert_cert_expiry),
+        ("update", check_and_alert_security_update),
+        ("service", check_and_alert_service_failed),
+    )
+    results = {}
+    for name, check_fn in checks:
+        try:
+            results[name] = check_fn()
+        except Exception as e:
+            # 单项失败不中断巡检: 标记该项错误, 其余继续
+            results[name] = {"alerted": False, "sent": 0,
+                             "error": "%s: %s" % (type(e).__name__, e)}
     total_alerts = sum(1 for r in results.values() if r.get("alerted"))
     total_sent = sum(r.get("sent", 0) for r in results.values())
     results["total_alerts"] = total_alerts
