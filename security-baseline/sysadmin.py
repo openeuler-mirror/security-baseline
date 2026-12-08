@@ -113,10 +113,10 @@ def _get_cpu_info():
     rc, out = _run("nproc 2>/dev/null || grep -c processor /proc/cpuinfo")
     if out and out[0].strip().isdigit():
         cpu["cores"] = int(out[0].strip())
-    # 使用率(读 /proc/stat 两次采样差值计算, 100ms 间隔)
+    # 使用率(读 /proc/stat 两次采样差值计算, 50ms 间隔, 减少阻塞时间)
     try:
         stat1 = _read_proc_stat()
-        time.sleep(0.1)
+        time.sleep(0.05)
         stat2 = _read_proc_stat()
         if stat1 and stat2:
             total_delta = sum(stat2) - sum(stat1)
