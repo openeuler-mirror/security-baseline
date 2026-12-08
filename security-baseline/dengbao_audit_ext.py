@@ -1023,7 +1023,10 @@ class REMOVE_RSH_LEGACY(BaseFix):  # 等保 8.1.4.4 移除不安全服务
         for path in ("/etc/hosts.equiv", "/etc/ssh/shosts.equiv"):
             if _file_exists(path):
                 run_shell("mv %s %s.dengbao-bak 2>/dev/null" % (path, path), False)
-        run_shell("find /root /home -name .rhosts -o -name .shosts 2>/dev/null | xargs rm -f 2>/dev/null", False)
+        # -print0 | xargs -0(NUL 分隔防文件名注入): 旧实现空格分隔,
+        # 文件名含空格/换行时 xargs 按空白拆分会误删其他文件
+        # (如 '/home/user/.rhosts backup.txt' 会拆成两条, 误删 backup.txt)
+        run_shell("find /root /home -name .rhosts -o -name .shosts -print0 2>/dev/null | xargs -0 rm -f 2>/dev/null", False)
 
     def recovery(self, backup_path=Initial_dir):
         for path in ("/etc/hosts.equiv", "/etc/ssh/shosts.equiv"):
