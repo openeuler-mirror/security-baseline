@@ -1,8 +1,10 @@
-# security-baseline 生产依赖(零依赖设计, 仅 Python 标准库)
-# 项目使用零依赖设计, 仅使用 Python 标准库, 无需安装外部依赖
-
-# 如果未来需要外部依赖, 请在此添加
-# 示例:
-# requests>=2.28.0
-# flask>=2.2.0
-# gunicorn>=20.1.0
+# security-baseline 生产依赖
+#
+# 核心设计: 零硬依赖, 仅 Python 标准库(可在离线/气网环境运行)。
+# 本文件列的是**可选增强库**(软依赖), 装了提升效果/可用性, 不装降级
+# 到标准库实现(功能完整, 体验略简)。由 compat_layer.py try-import 管理。
+#
+# RPM 打包对应 spec 的 Recommends(弱依赖), 非 Requires(硬依赖);
+# pip 手动安装增强库: pip3 install -r requirements-optional.txt(见下)。
+#
+# 硬依赖: 无(仅标准库)。

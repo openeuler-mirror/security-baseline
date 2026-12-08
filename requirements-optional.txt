@@ -1,0 +1,18 @@
+# security-baseline 可选增强库(软依赖)
+#
+# 安装: pip3 install -r requirements-optional.txt
+# 作用: 装了提升效果/可用性, 不装降级标准库实现(功能完整)。
+# 由 sb_base/compat_layer.py try-import 管理, 零硬依赖底线不破。
+# 对应 RPM spec 的 Recommends(弱依赖)。
+
+# 系统信息采集(CPU/内存/磁盘/进程), 替代脆弱的 /proc 手工解析
+psutil>=5.9.0
+
+# 告警 webhook 发送(连接池/超时/SSL 处理更健壮, 错误信息更友好)
+requests>=2.28.0
+
+# 告警/策略配置支持 YAML(人读友好/可注释, 向后兼容 JSON)
+PyYAML>=6.0
+
+# 终端美化(表格/进度/彩色, 预留; 现有 cprint/cli_style 已稳定支持 NO_COLOR)
+rich>=13.0
