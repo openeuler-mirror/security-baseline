@@ -941,9 +941,16 @@ def run(items, config):
                 else:
                     cprint("  [%3d] %s 失败: %s" % (fid, items[fid][0].description, error), "red")
 
+            # parallel_workers 范围防护(与 API 层 workers 钳制同口径 1~16):
+            # 负数/0 会让 ThreadPoolExecutor 直接 ValueError 崩,
+            # 超大值(如 1000)会创建过多线程耗尽内存/句柄
+            _pw = getattr(config, "parallel_workers", 4)
+            if isinstance(_pw, bool) or not isinstance(_pw, (int, float)):
+                _pw = 4
+            _pw = max(1, min(int(_pw), 16))
             pf_result = parallel_fix(
                 items, to_fix,
-                max_workers=getattr(config, "parallel_workers", 4),
+                max_workers=_pw,
                 progress_callback=_on_item_done,
                 item_timeout=getattr(config, "item_timeout", 0),
                 backup_path=backup_path,
