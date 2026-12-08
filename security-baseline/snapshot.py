@@ -277,10 +277,32 @@ def _snapshot_timestamp(snapshot_id):
 
 
 def _gc_shared_files():
-    """删除共享区中不再被任何快照引用的文件, 返回删除数。"""
+    """删除共享区中不再被任何快照引用的文件, 返回删除数。
+
+    安全防护(修复两个真实数据损坏风险):
+    1. meta 损坏防连锁删除: list_snapshots 对损坏 meta 静默跳过,
+       其引用的共享文件会被误判为孤儿删除; 内容寻址去重下其他快照
+       可能硬链接同一文件, 连锁导致完好快照无法还原。
+       有任何 meta 无法解析时放弃本次 GC(引用集合不完整, 保守不删)。
+    2. 创建窗口保护: create_snapshot 先写共享文件后写 meta,
+       并发 GC 会在窗口期误删新快照的文件; mtime 过新的文件不删。
+    """
     shared = _shared_dir()
     if not os.path.exists(shared):
         return 0
+    # 防护 1: 预检全部 meta 可解析, 否则放弃 GC
+    if os.path.exists(SNAPSHOT_ROOT):
+        for sid in os.listdir(SNAPSHOT_ROOT):
+            if sid == "_shared":
+                continue
+            meta_file = _meta_path(sid)
+            if not os.path.exists(meta_file):
+                continue
+            try:
+                with open(meta_file) as f:
+                    json.load(f)
+            except (json.JSONDecodeError, IOError, OSError):
+                return 0
     referenced = set()
     for meta in list_snapshots():
         for entry in meta.get("files", []):
@@ -288,11 +310,22 @@ def _gc_shared_files():
             if sf:
                 referenced.add(os.path.abspath(sf))
     removed = 0
+    now = time.time()
     for name in os.listdir(shared):
         fp = os.path.join(shared, name)
-        if os.path.abspath(fp) not in referenced and os.path.isfile(fp):
+        if os.path.abspath(fp) in referenced or not os.path.isfile(fp):
+            continue
+        # 防护 2: 创建窗口(60s)内的文件不删
+        try:
+            if now - os.path.getmtime(fp) < 60:
+                continue
+        except OSError:
+            continue
+        try:
             os.remove(fp)
             removed += 1
+        except OSError:
+            pass
     return removed
 
 
