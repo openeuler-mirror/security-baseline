@@ -11,20 +11,27 @@
 
 ## 安装方式
 
-### RPM 包安装（推荐）
+### RPM 包安装（推荐，0.1.1-10 起拆分为 4 个子包）
 
 ```bash
-# 构建 RPM 包
+# 构建 RPM 包(产出 base/extra/improve/site 4 个)
 rpmbuild -ba security-baseline.spec
 
-# 安装
-yum install security-baseline-*.rpm
+# 按需安装:
+#   最小化(基础加固):        yum install security-baseline-0*.rpm
+#   等保/扩展项:             yum install security-baseline-extra-0*.rpm
+#   快照/告警/定时:          yum install security-baseline-improve-0*.rpm
+#   Web 面板(全功能, 自动带齐): yum install security-baseline-site-0*.rpm
+yum install security-baseline-*.rpm   # 或一次装全部 4 个
 ```
 
-### 二进制安装
+> 子包依赖: extra/improve 依赖 base; site 依赖 base+extra+improve。
+> 缺包优雅降级(未装 extra 自动只用内置 22 项)。详见 [../docs/PACKAGING.md](../docs/PACKAGING.md)。
+
+### 二进制安装(setup.py, Docker 镜像内使用)
 
 ```bash
-make install
+make install   # setup.py install, 装 launcher 到系统 PATH
 ```
 
 ### 源码安装
