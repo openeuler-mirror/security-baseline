@@ -210,8 +210,12 @@ class RESTRICT_CRON(BaseFix):  # 等保 8.1.4.2 限制 cron 使用
         state_file = os.path.join(backup_path, "cron_restrict_state.json")
         if not _file_exists(state_file):
             return
-        with open(state_file, encoding="utf-8") as f:
-            state = json.load(f)
+        try:
+            with open(state_file, encoding="utf-8") as f:
+                state = json.load(f)
+        except (json.JSONDecodeError, IOError, OSError):
+            # 状态文件损坏: 跳过本项还原, 避免崩掉整个 recovery
+            return
         # cron.allow: 初始无则删, 初始有则恢复原内容
         if state["allow_exists"]:
             with open("/etc/cron.allow", "w", encoding="utf-8") as f:
@@ -264,8 +268,12 @@ class RESTRICT_AT(BaseFix):  # 等保 8.1.4.2 限制 at 使用
         state_file = os.path.join(backup_path, "at_restrict_state.json")
         if not _file_exists(state_file):
             return
-        with open(state_file, encoding="utf-8") as f:
-            state = json.load(f)
+        try:
+            with open(state_file, encoding="utf-8") as f:
+                state = json.load(f)
+        except (json.JSONDecodeError, IOError, OSError):
+            # 状态文件损坏: 跳过本项还原, 避免崩掉整个 recovery
+            return
         if state["allow_exists"]:
             with open("/etc/at.allow", "w", encoding="utf-8") as f:
                 f.write(state["allow_content"])
@@ -708,8 +716,12 @@ class LOG_PERMISSIONS(BaseFix):  # 等保 8.1.4.3 c) 日志文件权限
         state_file = os.path.join(backup_path, "log_perms_state.json")
         if not _file_exists(state_file):
             return
-        with open(state_file, encoding="utf-8") as f:
-            state = json.load(f)
+        try:
+            with open(state_file, encoding="utf-8") as f:
+                state = json.load(f)
+        except (json.JSONDecodeError, IOError, OSError):
+            # 状态文件损坏: 跳过权限还原, 避免崩掉整个 recovery
+            return
         for path, mode in state.items():
             if _file_exists(path):
                 run_shell("chmod %s %s" % (mode, path), False)
@@ -980,8 +992,12 @@ class WORLD_WRITABLE_STICKY(BaseFix):  # 等保 8.1.4.2 全局可写目录粘性
         state_file = os.path.join(backup_path, "ww_sticky_state.json")
         if not _file_exists(state_file):
             return
-        with open(state_file, encoding="utf-8") as f:
-            state = json.load(f)
+        try:
+            with open(state_file, encoding="utf-8") as f:
+                state = json.load(f)
+        except (json.JSONDecodeError, IOError, OSError):
+            # 状态文件损坏: 跳过目录权限还原, 避免崩掉整个 recovery
+            return
         for d, mode in state.items():
             if _file_exists(d):
                 run_shell("chmod %s %s" % (mode, d), False)

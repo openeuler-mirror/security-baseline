@@ -117,8 +117,12 @@ class LOCKING_INVAILD_USER(BaseFix):  # 锁定无效账号
         state_file = os.path.join(backup_path or Initial_dir, "lock_user_state.json")
         if not os.path.exists(state_file):
             return
-        with open(state_file, encoding="utf-8") as f:
-            lock_state = json.load(f)
+        try:
+            with open(state_file, encoding="utf-8") as f:
+                lock_state = json.load(f)
+        except (json.JSONDecodeError, IOError, OSError):
+            # 状态文件损坏: 跳过锁定状态还原, 避免崩掉整个 recovery
+            return
         for Lock_user, init_status in lock_state.items():
             command = "id " + Lock_user + " 2>/dev/null | wc -l"
             num = run_shell_first(command, default="0")
@@ -745,8 +749,12 @@ class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
         import json
         state_file = os.path.join(backup_path, "add_secure_state.json")
         if os.path.exists(state_file):
-            with open(state_file, encoding="utf-8") as f:
-                state = json.load(f)
+            try:
+                with open(state_file, encoding="utf-8") as f:
+                    state = json.load(f)
+            except (json.JSONDecodeError, IOError, OSError):
+                # 状态文件损坏: 默认初始已存在(不 userdel, 防误删已有账户)
+                state = {}
             if not state.get("user_existed", True):
                 run_shell("userdel -f " + UserName + " 2>/dev/null", False)
             run_shell("rm -f " + state_file, False)
