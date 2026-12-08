@@ -2561,10 +2561,14 @@ def collect_perf_sample():
     # 追加到历史文件(JSON Lines)
     try:
         os.makedirs(os.path.dirname(_PERF_HISTORY_FILE), exist_ok=True)
-        with open(_PERF_HISTORY_FILE, "a", encoding="utf-8") as f:
-            f.write(json.dumps(sample, ensure_ascii=False) + "\n")
-        # 轮转: 超过保留条数则裁剪(保留最近 N 条)
-        _rotate_perf_history()
+        # 排他锁保护追加+轮转临界区: web 多线程与守护进程并发采样时,
+        # 无锁会导致行交错(半行 JSON 解析失败)与轮转竞态(读-写回覆盖丢数据)
+        from base_function import file_lock
+        with file_lock(_PERF_HISTORY_FILE):
+            with open(_PERF_HISTORY_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(sample, ensure_ascii=False) + "\n")
+            # 轮转: 超过保留条数则裁剪(保留最近 N 条)
+            _rotate_perf_history()
     except (IOError, OSError):
         pass
     return sample
@@ -2859,10 +2863,13 @@ def _record_alert_history(level, title, message, source="", sent=False, channels
     }
     try:
         os.makedirs(os.path.dirname(_ALERT_HISTORY_FILE), exist_ok=True)
-        with open(_ALERT_HISTORY_FILE, "a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
-        # 轮转(保留最近 N 条)
-        _rotate_alert_history()
+        # 排他锁保护追加+轮转临界区(与 perf_history 同款并发防护)
+        from base_function import file_lock
+        with file_lock(_ALERT_HISTORY_FILE):
+            with open(_ALERT_HISTORY_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+            # 轮转(保留最近 N 条)
+            _rotate_alert_history()
         return True, "告警历史已记录"
     except (IOError, OSError) as e:
         return False, "记录告警历史失败: %s" % e
