@@ -2416,9 +2416,9 @@ def get_sysctl_param(name):
     if not name or not re.match(r"^[a-zA-Z0-9_.]+$", name):
         return {"error": "非法参数名(仅允许字母数字下划线点): %s" % name}
     result = {"name": name, "exists": False, "value": None}
-    # sysctl -n(可读性好)
+    # sysctl -n(可读性好, 超时 4s 减少阻塞)
     if shutil.which("sysctl"):
-        rc, out = _run("sysctl -n %s 2>/dev/null" % name, timeout=5)
+        rc, out = _run("sysctl -n %s 2>/dev/null" % name, timeout=4)
         if rc == 0 and out:
             # 参数值长度截断(防超长参数值撑爆响应, 取前 512 字符)
             value = out[0].strip()
