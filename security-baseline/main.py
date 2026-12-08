@@ -599,10 +599,28 @@ def _run_daemon_loop(items, should_skip, interval, fix_things=None, once=False,
 
     old_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
     try:
+        # 单轮异常不崩守护进程: 一轮巡检抛异常(如某项 check/run 实现缺陷、
+        # 磁盘错误)只记录日志并跳过, 进程继续按间隔巡检; 无此防护时
+        # 非 systemd 部署下进程直接死亡, 守护名存实亡
+        from log_setup import get_logger as _get_logger
+        _loop_logger = _get_logger()
+        consecutive_errors = 0
         while True:
             if _stop_flag["stop"]:
                 break
-            _run_daemon_once(items, should_skip)
+            try:
+                _run_daemon_once(items, should_skip)
+                consecutive_errors = 0
+            except Exception as e:
+                consecutive_errors += 1
+                _loop_logger.error("单轮巡检异常(已跳过, 连续第 %d 次): %s", consecutive_errors, e, exc_info=True)
+                # 连续异常防疯转: 每多一次多等 10s(上限 300s), 避免异常循环打满 CPU
+                backoff = min(10 * consecutive_errors, 300)
+                _loop_logger.warning("连续异常, 额外退避 %ds 后继续巡检", backoff)
+                for _ in range(backoff):
+                    if _stop_flag["stop"]:
+                        break
+                    time.sleep(1)
             # 间隔等待分小片 sleep(每秒检查停止标志), SIGTERM 响应更快
             # (旧实现 time.sleep(interval) 睡到一半才响应, 最坏等 interval 秒)
             for _ in range(interval):
