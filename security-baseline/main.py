@@ -1015,12 +1015,15 @@ def run(items, config):
             if isinstance(_pw, bool) or not isinstance(_pw, (int, float)):
                 _pw = 4
             _pw = max(1, min(int(_pw), 16))
+            # sandbox 模式不传 backup_path(与串行分支 sb is None 跳过 backup 语义一致):
+            # 沙箱修改发生在副本上, 备份真实系统文件语义混乱;
+            # 且副本随时可重新从真实文件生成, 无需备份
             pf_result = parallel_fix(
                 items, to_fix,
                 max_workers=_pw,
                 progress_callback=_on_item_done,
                 item_timeout=getattr(config, "item_timeout", 0),
-                backup_path=backup_path,
+                backup_path=backup_path if sb is None else None,
                 force_backup=force,
             )
             # 收集结果到外层 done_ids/failed_items(供后续报告/通知使用);
