@@ -156,17 +156,27 @@ class DeclarativeFix(BaseFix):
         return plans
 
 
-def build_declarative_items(templates):
+def build_declarative_items(templates, on_conflict=None):
     """把校验通过的模板列表实例化为加固项字典。
 
     参数:
-      templates  validate_all() 返回的 valid 模板列表
+      templates    validate_all() 返回的 valid 模板列表
+      on_conflict  可选回调(id, 已有模板名, 新模板名), 重复 id 时调用
 
     返回:
       dict: {id: [DeclarativeFix 实例, 模板名]}, 与 catch_items 结构兼容
+
+    id 冲突处理(修复静默覆盖缺陷): 两个模板声明相同 id 时,
+    后者不再静默顶掉前者(用户误以为两项共存实际一项丢失);
+    保留先加载者, 跳过冲突项并通过 on_conflict 回调上报
+    (调用方可记录日志/展示警告)。
     """
     items = {}
     for tpl in templates:
         item = DeclarativeFix(tpl["data"], tpl["name"])
+        if item.id in items:
+            if on_conflict is not None:
+                on_conflict(item.id, items[item.id][1], tpl["name"])
+            continue
         items[item.id] = [item, tpl["name"]]
     return items

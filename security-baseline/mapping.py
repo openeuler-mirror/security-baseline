@@ -129,7 +129,12 @@ def _catch_declarative_items():
     valid, schema_errors = validate_all(templates)
     for err in load_errors + schema_errors:
         print("[声明式模板警告] %s" % err)
-    return build_declarative_items(valid)
+
+    def _on_id_conflict(item_id, existing_tpl, new_tpl):
+        print("[声明式模板警告] 模板 '%s' 的加固项 id=%d 与 '%s' 冲突, 已跳过(保留先加载者)"
+              % (new_tpl, item_id, existing_tpl))
+
+    return build_declarative_items(valid, on_conflict=_on_id_conflict)
 
 
 def _catch_extension_items():
