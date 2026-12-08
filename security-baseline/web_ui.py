@@ -1246,12 +1246,12 @@ function loadSnapshots() {
 }
 
 function viewSnapshot(sid) {
-  api('/api/snapshots/' + sid).then(d => {
+  api('/api/snapshots/' + encodeURIComponent(sid)).then(d => {
     if (d.error) { showToast(d.error, 'error'); return; }
-    let html = '<h3>快照详情: ' + d.snapshot_id + '</h3>' +
-      '<p><b>创建时间:</b> ' + d.created_at + ' <b>主机:</b> ' + d.hostname + '</p>' +
-      '<p><b>加固项:</b> ' + d.fix_ids.join(',') + ' <b>标签:</b> ' + (d.tags.join(',') || '-') + '</p>' +
-      '<p><b>环境指纹:</b> ' + (d.env_fingerprint || '-') + '</p>' +
+    let html = '<h3>快照详情: ' + esc(d.snapshot_id) + '</h3>' +
+      '<p><b>创建时间:</b> ' + esc(d.created_at) + ' <b>主机:</b> ' + esc(d.hostname) + '</p>' +
+      '<p><b>加固项:</b> ' + esc(d.fix_ids.join(',')) + ' <b>标签:</b> ' + esc(d.tags.join(',') || '-') + '</p>' +
+      '<p><b>环境指纹:</b> ' + esc(d.env_fingerprint || '-') + '</p>' +
       '<h4>备份文件 (' + d.files.length + ' 个):</h4><ul>';
     d.files.forEach(f => {
       html += '<li><code>' + esc(f.path) + '</code> ' +
@@ -1264,7 +1264,7 @@ function viewSnapshot(sid) {
 
 function deleteSnap(sid) {
   if (!confirm('确定删除快照 ' + sid + ' 吗? 将同时清理不再被引用的共享文件。')) return;
-  api('/api/snapshots/' + sid, {method: 'DELETE'}).then(d => {
+  api('/api/snapshots/' + encodeURIComponent(sid), {method: 'DELETE'}).then(d => {
     if (d.error) { showToast(d.error, 'error'); return; }
     showToast(d.message, 'success');
     loadSnapshots();
