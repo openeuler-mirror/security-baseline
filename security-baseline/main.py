@@ -918,7 +918,17 @@ def run(items, config):
             if isinstance(max_snaps, bool) or not isinstance(max_snaps, (int, float)):
                 max_snaps = 10
             max_snaps = max(1, min(int(max_snaps), 1000))
+            # snapshot_max_age 范围防护(1~3650 天, 非法值回退 None=不按时间清理):
+            # 负数/0 会让 rotate_snapshots 把所有快照都当成"超过 N 天"删掉
+            # (备份全失), 超大值会让时间清理永远不触发
             max_age = getattr(config, "snapshot_max_age", None)
+            if max_age is not None:
+                if isinstance(max_age, bool) or not isinstance(max_age, (int, float)) \
+                        or max_age <= 0 or max_age > 3650:
+                    cprint("警告: --snapshot-max-age %r 非法(需 1~3650), 已忽略时间清理" % max_age, "yellow")
+                    max_age = None
+                else:
+                    max_age = int(max_age)
             deleted = rotate_snapshots(max_keep=max_snaps, max_age_days=max_age)
             if deleted:
                 age_hint = " / 超过%d天" % max_age if max_age else ""
