@@ -8,7 +8,7 @@ Authors:
 
 # 声明式加固项类: 把 JSON 模板实例化为 BaseFix 子类,
 # 与内置加固项走同一套 catch_items/run/check/backup/reset 体系。
-from base_function import BaseFix
+from base_function import BaseFix, safe_print
 from action_executor import execute_actions
 from check_evaluator import evaluate_checks, current_config as _cc
 from do_shell import run_shell
@@ -44,11 +44,11 @@ class DeclarativeFix(BaseFix):
         """执行模板 actions, 打印修改统计。"""
         changed, errors = execute_actions(self.path, self._actions)
         if changed:
-            print("声明式加固项 %s: %d 个操作修改了配置" % (self.template_name, changed))
+            safe_print("声明式加固项 %s: %d 个操作修改了配置" % (self.template_name, changed))
         else:
-            print("声明式加固项 %s: 配置已满足, 无需修改" % self.template_name)
+            safe_print("声明式加固项 %s: 配置已满足, 无需修改" % self.template_name)
         for err in errors:
-            print("  [错误] %s" % err)
+            safe_print("  [错误] %s" % err)
         if errors:
             raise RuntimeError(
                 "声明式加固项 %s 有 %d 个操作执行失败" % (self.template_name, len(errors)))
@@ -69,18 +69,18 @@ class DeclarativeFix(BaseFix):
         if self._recover:
             changed, errors = execute_actions(self.path, self._recover)
             if changed:
-                print("声明式恢复 %s: %d 个操作执行了恢复" % (self.template_name, changed))
+                safe_print("声明式恢复 %s: %d 个操作执行了恢复" % (self.template_name, changed))
             for err in errors:
-                print("  [错误] %s" % err)
+                safe_print("  [错误] %s" % err)
         else:
             # 无 recover 原语: 回退基类 reset_file 从 backup/CAS 还原
             # (与内置项 recovery() 默认行为一致, 而非只打印提示)
             from base_function import reset_file, Initial_dir
             bp = backup_path or Initial_dir
             if reset_file(bp, self.path):
-                print("声明式恢复 %s: 已从备份还原 %s" % (self.template_name, self.path))
+                safe_print("声明式恢复 %s: 已从备份还原 %s" % (self.template_name, self.path))
             else:
-                print(
+                safe_print(
                     "声明式恢复 %s: 无 recover 原语且无可用备份, "
                     "请用 --mode restore 走快照还原"
                     % self.template_name

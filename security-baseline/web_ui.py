@@ -2187,6 +2187,7 @@ function renderDiskIO(rates, stats) {
 }
 
 // 磁盘 IO 自动刷新开关(每 2 秒刷新实时速率)
+// P0-2 优化: 磁盘 IO 自动刷新降频 2s→5s + 页面隐藏时暂停(不浪费后端采样)
 function toggleDiskIORefresh() {
   const enabled = document.getElementById('diskIOAutoRefresh').checked;
   if (diskIORefreshTimer) {
@@ -2195,12 +2196,25 @@ function toggleDiskIORefresh() {
   }
   if (enabled) {
     loadDiskIO();
-    diskIORefreshTimer = setInterval(loadDiskIO, 2000);
-    showToast('磁盘 IO 实时速率自动刷新已开启(每 2 秒)', 'success');
+    diskIORefreshTimer = setInterval(_diskIOTick, 5000);
+    showToast('磁盘 IO 实时速率自动刷新已开启(每 5 秒, 页面隐藏时暂停)', 'success');
   } else {
     showToast('磁盘 IO 自动刷新已关闭', 'info');
   }
 }
+
+function _diskIOTick() {
+  // 页面隐藏时不请求(document.hidden: 切 tab/最小化), 恢复可见时立即刷一次
+  if (document.hidden) return;
+  loadDiskIO();
+}
+
+// 页面从隐藏恢复可见时, 若自动刷新开启则立即补一次(避免看到过期数据)
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && diskIORefreshTimer && document.getElementById('diskIOAutoRefresh')?.checked) {
+    loadDiskIO();
+  }
+});
 
 // 内核参数查看(全部/前缀过滤/搜索)
 let sysctlData = [];

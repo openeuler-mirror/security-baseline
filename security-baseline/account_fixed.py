@@ -18,7 +18,7 @@ from base_function import (
     append_line,
     remove_line,
 )
-from base_function import cp_file, rm_file, backup_file, reset_file, BaseFix
+from base_function import cp_file, rm_file, backup_file, reset_file, BaseFix, safe_print
 from base_function import comment_out_line, replace_line, check_file_permission
 from config import fixed_config
 
@@ -60,7 +60,7 @@ class CHECK_EMPTY_PASS(BaseFix):
         if Empty_Users != []:
             flag = False
             for Empty_User in Empty_Users:
-                print("存在密码为空账户: ", Empty_User)
+                safe_print("存在密码为空账户: ", Empty_User)
         return flag
 
     def current_config(self):
@@ -199,7 +199,7 @@ class CHECK_UID_ZERO(BaseFix):  # 检测UID权限为0的账户,并删除
             flag = False
             for ZeroUser in UidZeroUser:
                 if ZeroUser != "root":
-                    print("存在非root账户管理员: ", ZeroUser)
+                    safe_print("存在非root账户管理员: ", ZeroUser)
         return flag
 
 
@@ -292,10 +292,10 @@ class REBUILD_FILE(
             )
         except (IndexError, ValueError):
             PASS_WARN_AGE = 7
-        print("密码有效期：", PASS_MAX_DAYS)
-        print("密码最短长度：", PASS_MIN_LEN)
-        print("密码最短修改频率：", PASS_MIN_DAYS)
-        print("密码过期提醒天数：", PASS_WARN_AGE)
+        safe_print("密码有效期：", PASS_MAX_DAYS)
+        safe_print("密码最短长度：", PASS_MIN_LEN)
+        safe_print("密码最短修改频率：", PASS_MIN_DAYS)
+        safe_print("密码过期提醒天数：", PASS_WARN_AGE)
         if (
             PASS_MAX_DAYS > 90
             or PASS_MIN_LEN < 8
@@ -739,7 +739,7 @@ class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
         num = run_shell_first(command, default="0")
         if num == "1" or num == 1:
             flag = True
-            print("存在安全符合账户,账户名：", UserName)
+            safe_print("存在安全符合账户,账户名：", UserName)
         else:
             flag = False
         return flag
