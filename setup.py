@@ -101,8 +101,13 @@ setup(
     extras_require={
         'dev': dev_requirements,
     },
-    # 包(自动发现)
-    packages=find_packages(exclude=['tests', 'tests.*', 'doc', 'doc.*', 'examples', 'examples.*']),
+    # 包(自动发现): 拆分后为 sb_base/sb_extra/sb_improve/sb_site 4 个子包,
+    # 位于 security-baseline/ 源码目录下; 该目录名含连字符不是合法 Python 包名,
+    # 用 package_dir 映射为合法包名 security_baseline 后由 find_packages 发现。
+    packages=find_packages(
+        where='security-baseline',
+        exclude=['tests', 'tests.*', 'doc', 'doc.*', 'examples', 'examples.*']),
+    package_dir={'security_baseline': 'security-baseline'},
     # 包数据(包含非 Python 文件)
     package_data={
         'security-baseline': [
@@ -141,15 +146,11 @@ setup(
             'doc/security-baseline.8',
         ]),
     ],
-    # 入口点(CLI 命令)
-    entry_points={
-        'console_scripts': [
-            'security-baseline=security-baseline.main:main',
-        ],
-    },
-    # 脚本(安装到 /usr/bin)
+    # 入口脚本: launcher 负责把 4 个子包目录加入 sys.path 并委托 main.py 运行
+    # (main.py 是脚本式 __main__ 块而非 def main(), 无法用 console_scripts 入口点,
+    #  故以 scripts 方式安装 launcher; 路径含连字符目录用相对源码路径)。
     scripts=[
-        'security-baseline/main.py',
+        'security-baseline/security-baseline-launcher',
     ],
     # 平台(Linux)
     platforms=['Linux'],
