@@ -109,8 +109,9 @@ def save_template(name, items, description="", path=None):
         "items": safe_ids,
     }
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    # 原子写: 自定义模板文件损坏会丢失全部用户模板
+    from file_utils import atomic_json_dump
+    atomic_json_dump(data, path)
     msg = "模板 '%s' 已保存到 %s (共 %d 项" % (name, path, len(safe_ids))
     if removed:
         msg += ", 剔除危险项 %d 个" % removed
