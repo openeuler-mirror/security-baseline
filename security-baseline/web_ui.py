@@ -205,6 +205,7 @@ tr:hover { background: #f8f9fa; }
   <div class="panel">
     <div class="tabs">
       <button class="tab active" data-tab="items">加固项监控</button>
+      <button class="tab" data-tab="timeline">操作时间线</button>
       <button class="tab" data-tab="snapshots">快照管理</button>
       <button class="tab" data-tab="schedule">定时任务</button>
       <button class="tab" data-tab="logs">加固日志</button>
@@ -258,6 +259,24 @@ tr:hover { background: #f8f9fa; }
         </span>
       </div>
       <div id="itemsTable"><div class="loading">加载中...</div></div>
+    </div>
+
+    <div id="tab-timeline" class="tab-content">
+      <div class="actions">
+        <select id="timelineSource" onchange="loadTimeline()" style="margin-right:8px">
+          <option value="">全部来源</option>
+          <option value="audit">审计日志</option>
+          <option value="daemon">自动加固</option>
+          <option value="alert">告警历史</option>
+        </select>
+        <select id="timelineLimit" onchange="loadTimeline()" style="margin-right:8px">
+          <option value="50">最近 50 条</option>
+          <option value="100" selected>最近 100 条</option>
+          <option value="200">最近 200 条</option>
+        </select>
+        <button class="btn btn-warning" onclick="loadTimeline()">🔄 刷新</button>
+      </div>
+      <div id="timelineTable"><div class="loading">加载中...</div></div>
     </div>
 
     <div id="tab-snapshots" class="tab-content">
@@ -2742,6 +2761,51 @@ function sendTestAlert() {
 }
 
 // 告警历史弹窗(最近 N 条, 按级别过滤)
+// #3 可用性增强: 操作时间线(合并 audit/daemon/alert 三源统一展示)
+function loadTimeline() {
+  const source = document.getElementById('timelineSource').value;
+  const limit = document.getElementById('timelineLimit').value;
+  const params = new URLSearchParams({limit: limit});
+  if (source) params.append('source', source);
+  api('/api/timeline?' + params.toString()).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    renderTimeline(d.entries || []);
+  });
+}
+
+function renderTimeline(entries) {
+  const el = document.getElementById('timelineTable');
+  if (entries.length === 0) {
+    el.innerHTML = '<p style="color:#95a5a6;padding:2em;text-align:center">(无操作记录)</p>';
+    return;
+  }
+  // 级别 → 颜色/图标(与告警级别一致: critical 红 / warning 黄 / info 蓝)
+  const levelStyle = {
+    critical: ['#c0392b', '🔴'],
+    high: ['#e67e22', '🟠'],
+    warning: ['#e67e22', '🟡'],
+    medium: ['#3498db', '🔵'],
+    info: ['#3498db', 'ℹ️'],
+    low: ['#95a5a6', '⚪'],
+  };
+  const sourceNames = {audit: '审计', daemon: '自动加固', alert: '告警'};
+  let html = '<table><thead><tr><th>时间</th><th>级别</th><th>来源</th><th>类型</th><th>标题</th><th>结果</th></tr></thead><tbody>';
+  entries.forEach(e => {
+    const [color, icon] = levelStyle[e.level] || levelStyle.info;
+    const resultBadge = e.result ? '<span class="badge ' + (e.result === 'success' || e.result === 'sent' ? 'ok' : 'medium') + '">' + e.result + '</span>' : '-';
+    html += '<tr>' +
+      '<td style="font-size:12px;white-space:nowrap">' + (e.ts || '-') + '</td>' +
+      '<td><span style="color:' + color + '">' + icon + '</span></td>' +
+      '<td style="font-size:12px">' + (sourceNames[e.source] || e.source || '-') + '</td>' +
+      '<td style="font-size:12px">' + (e.type || '-') + '</td>' +
+      '<td style="font-size:12px;word-break:break-all;max-width:360px">' + (e.title || '-') + '</td>' +
+      '<td>' + resultBadge + '</td>' +
+    '</tr>';
+  });
+  html += '</tbody></table>';
+  el.innerHTML = html;
+}
+
 function loadAlertHistory() {
   api('/api/system/alerts/history?limit=100').then(d => {
     if (d.error) { showToast(d.error, 'error'); return; }
@@ -3499,6 +3563,7 @@ document.querySelectorAll('.tab').forEach(tab => {
     document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
     tab.classList.add('active');
     document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
+    if (tab.dataset.tab === 'timeline') loadTimeline();
     if (tab.dataset.tab === 'snapshots') loadSnapshots();
     if (tab.dataset.tab === 'schedule') loadSchedule();
     if (tab.dataset.tab === 'logs') loadLogs();
