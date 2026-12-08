@@ -93,6 +93,16 @@ Requires:       %{name} = %{version}-%{release}
 %package improve
 Summary:        security-baseline enhancements (snapshot/schedule/alert/audit)
 Requires:       %{name} = %{version}-%{release}
+# 软依赖增强(0.1.1-10 起): 装了提升效果/可用性, 不装降级标准库实现
+# (compat_layer.py try-import, 零硬依赖底线不破, 离线最小安装不受影响):
+#   psutil   系统信息采集(CPU/内存/磁盘/进程), 替代脆弱的 /proc 手工解析
+#   requests 告警 webhook 发送(连接池/超时/SSL 处理更健壮)
+#   PyYAML   告警/策略配置支持 YAML(人读友好, 向后兼容 JSON)
+#   rich     终端美化(表格/进度/彩色, 预留; 现有 cprint/cli_style 已稳定)
+Recommends:     python3-psutil
+Recommends:     python3-requests
+Recommends:     python3-PyYAML
+Recommends:     python3-rich
 
 %description improve
 增强功能包(运维强化)。
