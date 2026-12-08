@@ -331,8 +331,8 @@ def export_items_to_dir(items, keys, out_dir):
             "checks": checks if checks else [{"type": "shell_ok", "command": "true"}],
         }
         out_file = os.path.join(out_dir, "builtin_%d.json" % key)
-        with open(out_file, "w", encoding="utf-8") as f:
-            json.dump(tpl, f, ensure_ascii=False, indent=2)
+        from file_utils import atomic_json_dump
+        atomic_json_dump(tpl, out_file)
         files.append(out_file)
         exported += 1
     return exported, skipped, files
@@ -1517,8 +1517,8 @@ def run(items, config):
                     "failed_ids": failed_ids,
                     "results": {str(k): v for k, v in check_results.items()},
                 }
-                with open(state_file, "w", encoding="utf-8") as f:
-                    json.dump(state, f, ensure_ascii=False, indent=2)
+                from file_utils import atomic_json_dump
+                atomic_json_dump(state, state_file)
                 cprint("状态已保存: %s" % state_file, "green")
             except (OSError, IOError) as e:
                 # 写失败不中断 check 流程, 仅警告(检测结果不受影响)
