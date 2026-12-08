@@ -563,18 +563,35 @@ _DANGEROUS_CMD_PATTERNS = (
 )
 
 # 只读命令白名单(安全的系统信息查看命令前缀)
+# 注意: "w" 必须是 "w "(带空格), 裸 "w" 会误匹配 wget/wall/wipefs;
+# "awk"/"find"/"env"/"ip"/"route"/"ifconfig" 不在此前缀列表——它们有
+# 执行外部命令或改系统状态的能力(awk system()/find -exec/env bash/
+# ip addr add/route add/ifconfig down), 由下方 _is_safe_prefix_command
+# 单独严格校验
 _SAFE_READONLY_PREFIXES = (
-    "cat ", "less ", "more ", "head ", "tail ", "grep ", "find ",
+    "cat ", "less ", "more ", "head ", "tail ", "grep ",
     "ls", "ll", "pwd", "cd ", "echo ", "df", "du ", "free", "top -b",
-    "ps ", "netstat", "ss ", "ip ", "ifconfig", "route", "ping ",
-    "uptime", "uname", "hostname", "date", "whoami", "id", "w", "who",
+    "ps ", "netstat", "ss ", "ping ",
+    "uptime", "uname", "hostname", "date", "whoami", "id", "who",
     "systemctl status", "systemctl list-units", "systemctl is-active",
     "systemctl is-enabled", "journalctl", "dmesg", "rpm -q", "dpkg -l",
-    "env", "printenv", "history", "alias", "type ", "which ", "whereis ",
-    "stat ", "file ", "wc ", "sort", "uniq", "awk", "sed -n", "cut",
+    "printenv", "history", "alias", "type ", "which ", "whereis ",
+    "stat ", "file ", "wc ", "sort", "uniq", "sed -n", "cut",
     "tr ", "xargs echo", "basename", "dirname", "realpath", "readlink",
-    "mount | ", "lsblk", "lscpu", "lsmem", "lspci", "lsusb", "lsmod",
+    "lsblk", "lscpu", "lsmem", "lspci", "lsusb", "lsmod",
     "fdisk -l", "blkid", "parted -l", "vgdisplay", "lvdisplay", "pvdisplay",
+)
+
+# 需要参数级严格校验的前缀(工具本身可读, 但特定参数能执行命令/改状态):
+# 命中前缀后, 命令中不得出现危险片段
+_STRICT_PREFIX_DENY = (
+    ("awk", ("system(", "getline", "|&", "/inet/", "printf >", "print >")),
+    ("find", ("-exec", "-delete", "-ok", "-fprint")),
+    ("env", (" bash", " sh", " python", " perl", " ruby", " php", " awk", " sed")),
+    # 片段带尾随空格防子串误伤: "add" 会误匹配 "addr"(ip addr show 误拒)
+    ("ip", (" add ", " del ", " set ", " change ", " replace ", " flush ", " save ", " restore ")),
+    ("route", (" add ", " del ", " delete ", " change ")),
+    ("ifconfig", (" add ", " del ", " down", " up ", " mtu ", " netmask ", " hw ")),
 )
 
 
@@ -591,15 +608,33 @@ def is_safe_command(cmd):
     for pattern in _DANGEROUS_CMD_PATTERNS:
         if re.search(pattern, cmd):
             return False, "危险命令被禁止(防误操作系统故障): %s" % cmd[:50]
+    # 元字符检查(命令拼接防护, 修复前缀匹配绕过漏洞):
+    # 管道/分号/重定向/后台符可在前缀合法命令后拼接任意命令
+    # (如 'cat /etc/passwd; rm -rf /x' 以 'cat ' 开头命中白名单直接放行,
+    # 分号后的命令以 root 权限执行); 命中任何拼接元字符直接拒绝
+    if any(c in cmd for c in ("|", ";", ">", "<", "&")):
+        return False, "危险命令被禁止(命令拼接管道/分号/重定向): %s" % cmd[:50]
     # 白名单: 只读/受控命令允许
     cmd_lower = cmd.lower()
     for prefix in _SAFE_READONLY_PREFIXES:
         if cmd_lower.startswith(prefix.lower()):
             return True, ""
+    # 严格前缀: awk/find/env/ip/route/ifconfig 参数级危险片段检查
+    # 前缀匹配按 first_word 精确(防 "env" 误匹配 "environ"), 再查参数片段
+    first_word = cmd_lower.split()[0] if cmd_lower.split() else ""
+    for prefix, deny_fragments in _STRICT_PREFIX_DENY:
+        if first_word == prefix.strip():
+            for fragment in deny_fragments:
+                if fragment in cmd_lower:
+                    return False, "危险命令被禁止(%s 含危险参数 %s): %s" % (
+                        prefix.strip(), fragment.strip(), cmd[:50])
+            return True, ""
     # 单命令(无管道/重定向/分号)且是安全二进制
-    if not any(c in cmd for c in ("|", ">", "<", ";", "&", "`", "$(")):
+    # w/id 也放这里: 裸命令无空格时精确匹配 first_word, 避免 "w " 带空格
+    # 前缀匹配不上裸 "w" 的误拒(修复前缀表误伤)
+    if not any(c in cmd for c in ("`", "$(")):
         first_word = cmd.split()[0] if cmd.split() else ""
-        safe_bins = ("ls", "pwd", "date", "whoami", "hostname", "uptime", "df", "free")
+        safe_bins = ("ls", "pwd", "date", "whoami", "hostname", "uptime", "df", "free", "w", "id")
         if first_word in safe_bins:
             return True, ""
     return False, "命令不在白名单(仅允许只读系统管理命令): %s" % cmd[:50]
