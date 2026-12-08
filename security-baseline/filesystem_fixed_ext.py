@@ -315,7 +315,11 @@ class DISABLE_USB_STORAGE(BaseFix):  # 禁用 USB 存储
             marker = os.path.join(Initial_dir, ".created_%s" % hashlib.md5(self.path.encode()).hexdigest()[:12])
             with open(marker, "w") as f:
                 f.write(self.path)
-            run_shell("mkdir -p /etc/modprobe.d && echo '%s' > %s" % (line, self.path), False)
+            # 原子写(modprobe 配置, 中断留半个配置会导致内核模块加载异常;
+            # 且替代 echo > path 走 shell(非原子 + 注入面))
+            from file_utils import atomic_write_text
+            os.makedirs("/etc/modprobe.d", exist_ok=True)
+            atomic_write_text(self.path, line + "\n")
         else:
             backup_file(Initial_dir, self.path)
             flags = grep_find("usb-storage", self.path)
