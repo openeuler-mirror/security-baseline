@@ -729,7 +729,8 @@ def list_processes(sort_by="cpu", limit=100):
                 "tty": parts[6],
                 "stat": parts[7],
                 "start": parts[8],
-                "command": parts[10],
+                # command 长度截断(防超长命令撑爆响应, 取前 200 字符)
+                "command": parts[10][:200] + "... (命令超过 200 字符, 已截断)" if len(parts[10]) > 200 else parts[10],
             })
     # 排序
     if sort_by == "mem":
