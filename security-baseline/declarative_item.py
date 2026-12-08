@@ -60,7 +60,12 @@ class DeclarativeFix(BaseFix):
         return satisfied
 
     def recovery(self, backup_path=None):
-        """执行模板 recover 原语(若有); 否则提示走快照/备份还原。"""
+        """执行模板 recover 原语(若有); 否则回退基类 reset_file 从备份还原。
+
+        与内置项行为一致(修复功能缺口): 模板未定义 recover 时,
+        不应只打印提示不还原(声明式项 fix 后无法通过 recovery() 还原,
+        与内置项 recovery() 默认 reset_file 还原行为不一致)。
+        """
         if self._recover:
             changed, errors = execute_actions(self.path, self._recover)
             if changed:
@@ -68,11 +73,18 @@ class DeclarativeFix(BaseFix):
             for err in errors:
                 print("  [错误] %s" % err)
         else:
-            # 无 recover 原语: 依赖基类 reset() 走备份/CAS 还原
-            print(
-                "声明式恢复 %s: 模板未定义 recover, 请用 --mode restore 走快照/备份还原"
-                % self.template_name
-            )
+            # 无 recover 原语: 回退基类 reset_file 从 backup/CAS 还原
+            # (与内置项 recovery() 默认行为一致, 而非只打印提示)
+            from base_function import reset_file, Initial_dir
+            bp = backup_path or Initial_dir
+            if reset_file(bp, self.path):
+                print("声明式恢复 %s: 已从备份还原 %s" % (self.template_name, self.path))
+            else:
+                print(
+                    "声明式恢复 %s: 无 recover 原语且无可用备份, "
+                    "请用 --mode restore 走快照还原"
+                    % self.template_name
+                )
 
     def current_config(self):
         """返回逐项检测状态摘要(✓/✗), 展示差在哪个检测上。"""
