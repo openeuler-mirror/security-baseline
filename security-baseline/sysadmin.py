@@ -1810,8 +1810,8 @@ def get_certificate_detail(cert_path):
     if not shutil.which("openssl"):
         return {"error": "openssl 不可用(无法解析证书)"}
     result = {"path": cert_path}
-    # openssl x509 -text 提取完整信息
-    rc, out = _run("openssl x509 -in %s -noout -text 2>/dev/null" % cert_path, timeout=15)
+    # openssl x509 -text 提取完整信息(超时 8s 减少阻塞)
+    rc, out = _run("openssl x509 -in %s -noout -text 2>/dev/null" % cert_path, timeout=8)
     if not out or rc != 0:
         return {"error": "证书解析失败(非有效证书文件): %s" % cert_path}
     now = time.time()
