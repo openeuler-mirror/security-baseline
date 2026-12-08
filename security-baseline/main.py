@@ -2099,12 +2099,20 @@ def run(items, config):
             if run_at is None:
                 cprint("错误: 无法解析时间 '%s', 支持: +3600/+1h/+30m 或 '2026-12-03 15:00:00'" % at_str, "red")
                 sys.exit(2)
+            # repeat 范围防护(0~86400 秒, 非法值友好拒绝):
+            # 负数会在 schedule_store.add_job 抛 ValueError 崩(用户体验差),
+            # 超大值会让重复间隔失效(等于不重复), CLI 层提前友好提示
+            repeat = getattr(config, "repeat", 0)
+            if isinstance(repeat, bool) or not isinstance(repeat, (int, float)) or repeat < 0:
+                cprint("错误: --repeat 必须 >= 0(0 表示一次性), 实际: %r" % repeat, "red")
+                sys.exit(2)
+            repeat = min(int(repeat), 86400)  # 上限 24 小时(重复任务本就该高频)
             job = store.add_job(
                 action,
                 fix_things or [],
                 run_at,
                 snapshot=getattr(config, "snapshot", None),
-                repeat=getattr(config, "repeat", 0),
+                repeat=repeat,
             )
             cprint("定时任务已创建: %s" % job["job_id"], "green")
             print("  动作: %s, 执行时间: %s" % (job["action"], time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(job["run_at"]))))
