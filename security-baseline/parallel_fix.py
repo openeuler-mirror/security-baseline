@@ -125,8 +125,23 @@ def parallel_fix(items, to_fix, max_workers=4, dangerous_ids=None,
 
     返回:
       ParallelFixResult: 执行结果(成功/失败/耗时)
+
+    模块层防护(防御纵深, 与 CLI/API 层钳制同口径):
+      CLI 层钳制 max_workers 1~16 / item_timeout 0~3600, API 层同口径,
+      但模块层被其他调用方(daemon/restore-fix/其他代码路径)直接调用时,
+      负数/0 会崩 ThreadPoolExecutor(ValueError), 超大值(如 1000)会创建
+      过多线程耗尽内存/句柄, item_timeout 负数会让超时保护失效;
+      模块层独立钳制防误伤(任何调用方都有安全行为)。
     """
     global _last_progress
+    # max_workers 模块层钳制(1~16, 非法值回退默认 4)
+    if isinstance(max_workers, bool) or not isinstance(max_workers, (int, float)):
+        max_workers = 4
+    max_workers = max(1, min(int(max_workers), 16))
+    # item_timeout 模块层钳制(0~3600, 非法值回退 0=不限制)
+    if isinstance(item_timeout, bool) or not isinstance(item_timeout, (int, float)):
+        item_timeout = 0
+    item_timeout = max(0, min(int(item_timeout), 3600))
     if dangerous_ids is None:
         dangerous_ids = {22, 23}
     result = ParallelFixResult()
