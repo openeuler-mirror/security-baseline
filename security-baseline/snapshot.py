@@ -236,7 +236,25 @@ def rotate_snapshots(max_keep=DEFAULT_MAX_SNAPSHOTS, max_age_days=None):
     保留规则:
       带 "baseline" 标签的快照永远不被轮转删除(供 fix-history-diff
       历史对比保留基线), 其余按 max_keep/max_age_days 清理。
+
+    模块层防护(防御纵深, 与 CLI 层钳制同口径):
+      CLI 层已钳制 max_keep 1~1000 / max_age_days 1~3650, 但模块层
+      被其他调用方(daemon/Web API/其他代码路径)直接调用时,
+      max_keep=0 会删掉所有普通快照、max_age_days<=0 会删掉所有
+      非 baseline 快照(备份全失); 模块层独立钳制防误伤。
     """
+    # max_keep 模块层钳制(1~1000, 非法值回退默认): 0 删全部, 负数逻辑异常
+    if isinstance(max_keep, bool) or not isinstance(max_keep, (int, float)) or max_keep <= 0:
+        max_keep = DEFAULT_MAX_SNAPSHOTS
+    max_keep = max(1, min(int(max_keep), 1000))
+    # max_age_days 模块层钳制(1~3650, 非法值回退 None=不按时间清理):
+    # 负数/0 会把所有快照当成"超过 N 天"删掉(备份全失)
+    if max_age_days is not None:
+        if isinstance(max_age_days, bool) or not isinstance(max_age_days, (int, float)) \
+                or max_age_days <= 0 or max_age_days > 3650:
+            max_age_days = None
+        else:
+            max_age_days = int(max_age_days)
     if not os.path.exists(SNAPSHOT_ROOT):
         return []
     all_ids = [
