@@ -1217,6 +1217,24 @@ def run(items, config):
             output = getattr(config, "output", None)
             if not output:
                 output = "security-baseline-fix-report." + report_fmt
+            else:
+                # --output 路径卫生校验(与 check 分支同口径, 防报告写到系统关键目录):
+                # '--output /etc/cron.d/evil' 会让 export_report 的 _atomic_write
+                # 往系统关键目录写报告文件(os.replace 可能覆盖真实配置)
+                import os as _os
+                output = _os.path.normpath(str(output))
+                if ".." in output.split(_os.sep):
+                    cprint("错误: --output 不允许包含 ..(路径穿越)", "red")
+                    sys.exit(2)
+                if _os.path.isabs(output):
+                    _SYS_CRITICAL = ("/etc", "/bin", "/sbin", "/usr/bin", "/usr/sbin",
+                                     "/boot", "/lib", "/lib64", "/usr/lib", "/usr/lib64",
+                                     "/proc", "/sys", "/dev", "/run")
+                    for _crit in _SYS_CRITICAL:
+                        if output == _crit or output.startswith(_crit + _os.sep):
+                            cprint("错误: --output 不允许系统关键目录 %s(防覆盖真实配置), "
+                                   "实际: %s" % (_crit, output), "red")
+                            sys.exit(2)
             post_check = {}
             for key in done_ids:
                 try:
