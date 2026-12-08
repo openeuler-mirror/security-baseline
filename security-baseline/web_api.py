@@ -1019,8 +1019,15 @@ def api_login(request):
             "must_change_password": must_change,
             "message": msg,
         }, ensure_ascii=False), "application/json; charset=utf-8")
-        # HttpOnly Cookie(防 XSS 窃取), 8h 与 session TTL 一致
-        resp.set_cookie("sb_token", token, max_age=8 * 3600, http_only=True)
+        # HttpOnly Cookie(防 XSS 窃取), 8h 与 session TTL 一致;
+        # 条件 Secure: 面板经反向代理以 HTTPS 暴露时(X-Forwarded-Proto: https)
+        # 附加 Secure 属性(仅 HTTPS 传输, 防中间人窃取会话 token);
+        # 纯 HTTP 部署(默认绑 127.0.0.1)不加, 否则浏览器拒绝存储 cookie
+        forwarded_proto = ""
+        if hasattr(request, "headers") and request.headers:
+            forwarded_proto = (request.headers.get("X-Forwarded-Proto") or "").strip().lower()
+        resp.set_cookie("sb_token", token, max_age=8 * 3600, http_only=True,
+                        secure=(forwarded_proto == "https"))
         return resp
     except Exception as e:
         return _error("登录失败: %s" % e, 500)

@@ -161,14 +161,21 @@ class Response:
         # 额外响应头(如 Set-Cookie 登录 token, Cache-Control 等)
         self.headers = headers or {}
 
-    def set_cookie(self, name, value, max_age=None, http_only=True, path="/"):
-        """设置 Set-Cookie 响应头(登录会话 token 用, HttpOnly 防 XSS 窃取)。"""
+    def set_cookie(self, name, value, max_age=None, http_only=True, path="/", secure=False):
+        """设置 Set-Cookie 响应头(登录会话 token 用, HttpOnly 防 XSS 窃取)。
+
+        secure=True 时附加 Secure 属性(仅 HTTPS 传输, 防中间人窃取);
+        仅当面板经反向代理以 HTTPS 暴露时使用(纯 HTTP 部署下 Secure
+        会让浏览器完全拒绝存储 cookie, 比不加更糟)。
+        """
         parts = ["%s=%s" % (name, value), "Path=%s" % path]
         if max_age is not None:
             parts.append("Max-Age=%d" % max_age)
         if http_only:
             parts.append("HttpOnly")
         parts.append("SameSite=Strict")  # 防 CSRF(跨站请求不带 Cookie)
+        if secure:
+            parts.append("Secure")  # 仅 HTTPS 传输(经反代暴露时启用)
         existing = self.headers.get("Set-Cookie")
         cookie_str = "; ".join(parts)
         if existing:
