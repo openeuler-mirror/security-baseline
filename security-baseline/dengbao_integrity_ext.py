@@ -256,8 +256,9 @@ class CRITICAL_FILE_PERMS(BaseFix):  # 等保 8.1.4.6 关键文件属主
         import json
         owner_file = os.path.join(Initial_dir, "critical_file_owners.json")
         os.makedirs(Initial_dir, exist_ok=True)
-        with open(owner_file, "w", encoding="utf-8") as f:
-            json.dump({p: list(ug) for p, ug in self._orig_owners.items()}, f)
+        # 原子写: 原始属主记录是 recovery 精确还原依据, 损坏会一律回滚成 root:root
+        from file_utils import atomic_json_dump
+        atomic_json_dump({p: list(ug) for p, ug in self._orig_owners.items()}, owner_file)
 
     def recovery(self, backup_path=Initial_dir):
         # 从持久化记录恢复原始属主(而非一律 root)
@@ -296,8 +297,9 @@ class SUDOERS_PERMS(BaseFix):  # 等保 8.1.4.6 sudoers 权限
         os.makedirs(Initial_dir, exist_ok=True)
         if _file_exists("/etc/sudoers"):
             state = {"mode": format(os.stat("/etc/sudoers").st_mode & 0o777, "o")}
-            with open(state_file, "w", encoding="utf-8") as f:
-                json.dump(state, f)
+            # 原子写: sudoers 原始权限是 recovery 依据, 损坏会导致权限还错
+            from file_utils import atomic_json_dump
+            atomic_json_dump(state, state_file)
             run_shell("chmod 440 /etc/sudoers", False)
 
     def recovery(self, backup_path=Initial_dir):
