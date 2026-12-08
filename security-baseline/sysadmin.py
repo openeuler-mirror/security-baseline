@@ -907,6 +907,9 @@ def get_process_tree(pid):
                 continue
     except (IOError, OSError):
         pass
+    # 子进程数量截断(防超多子进程撑爆响应, 取前 100 个)
+    if len(result["children"]) > 100:
+        result["children"] = result["children"][:100]
     return result
 
 
