@@ -131,6 +131,38 @@ def set_policy(path, value):
     with file_lock(POLICY_FILE):
         policy = load_policy(refresh=True)  # 已是深拷贝, 修改不污染 DEFAULT_POLICY
         parts = path.split(".")
+        # 类型校验(防策略污染): 已知键在 DEFAULT_POLICY 中有类型,
+        # 写入类型不匹配的 value 会让加固项运行期类型比较崩掉
+        # (如 password.min_length 写 "abc", int 比较直接 TypeError)。
+        # 规则: 仅对 DEFAULT_POLICY 已存在的键校验, 未知键(自定义扩展)放行;
+        # bool 是 int 子类需单独处理(True 不能写 int 键, 1 不能写 bool 键);
+        # 默认值 None 的键(grub.password/lean.items)允许任意类型。
+        _node = DEFAULT_POLICY
+        _known = True
+        for _part in parts:
+            if not isinstance(_node, dict) or _part not in _node:
+                _known = False
+                break
+            _node = _node[_part]
+        if _known and _node is not None:
+            expected = type(_node)
+            if expected is bool:
+                if not isinstance(value, bool):
+                    return False, "策略 %s 需要布尔值, 实际: %r" % (path, value)
+            elif expected is int:
+                if isinstance(value, bool) or not isinstance(value, int):
+                    return False, "策略 %s 需要整数, 实际: %r" % (path, value)
+            elif expected is str:
+                if not isinstance(value, str):
+                    return False, "策略 %s 需要字符串, 实际: %r" % (path, value)
+            elif expected is list:
+                if not isinstance(value, list):
+                    return False, "策略 %s 需要列表, 实际: %r" % (path, value)
+            elif expected is dict:
+                if not isinstance(value, dict):
+                    return False, "策略 %s 需要字典, 实际: %r" % (path, value)
+            elif not isinstance(value, expected):
+                return False, "策略 %s 需要 %s 类型, 实际: %r" % (path, expected.__name__, type(value).__name__)
         node = policy
         for part in parts[:-1]:
             if part not in node or not isinstance(node[part], dict):
