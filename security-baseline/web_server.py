@@ -202,9 +202,19 @@ def _make_handler():
             parsed = urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
             query = parse_qs(parsed.query)
-            # 读请求体
+            # 读请求体(大小上限防 DoS): 无限制读取会在 json.loads/解析处
+            # 耗内存和 CPU(超大 body 直接撑爆内存); 报告验证上限 10MB,
+            # 全局 body 上限取 32MB(覆盖所有端点, 远大于正常 API 请求)
             body = ""
-            content_length = int(self.headers.get("Content-Length", 0) or 0)
+            try:
+                content_length = int(self.headers.get("Content-Length", 0) or 0)
+            except (ValueError, TypeError):
+                content_length = 0
+            if content_length > 32 * 1024 * 1024:
+                self._send(Response(413, _json_dumps({
+                    "error": "请求体过大(最大 32MB, 实际 %d 字节)" % content_length}),
+                    "application/json; charset=utf-8"))
+                return
             if content_length > 0:
                 body = self.rfile.read(content_length).decode("utf-8", errors="replace")
             request = Request(method, path, query, body, self.headers)
