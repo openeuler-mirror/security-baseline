@@ -62,6 +62,11 @@ def create_sandbox(ttl=DEFAULT_TTL, mirror_dirs=None):
       (sandbox_id, root_path): 隔离环境 ID 与根路径
     """
     _cleanup_expired()
+    # ttl 范围防护: 非数字/负数/超大值会永久驻留沙箱占磁盘
+    # (字符串 ttl 在 _cleanup_expired 比较时 TypeError 崩清理)
+    if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or ttl <= 0:
+        ttl = DEFAULT_TTL
+    ttl = min(int(ttl), 24 * 3600)  # 上限 24 小时(隔离环境本就该短命)
     os.makedirs(SANDBOX_ROOT, exist_ok=True)
     sandbox_id = "sb-%d-%04x" % (int(time.time()), os.getpid())
     root = _sandbox_dir(sandbox_id)
@@ -69,8 +74,22 @@ def create_sandbox(ttl=DEFAULT_TTL, mirror_dirs=None):
 
     # 复制系统关键目录到隔离环境
     mirror_dirs = mirror_dirs or DEFAULT_MIRROR_DIRS
+    # mirror_dirs 路径卫生: 只允许绝对路径, 规范化后拒绝 .. 穿越段;
+    # 敏感目录(/root/.ssh /var/lib/security-baseline 快照)不镜像
+    # (API 当前未暴露此参数, 属防御纵深)
+    _SENSITIVE_DIRS = ("/root/.ssh", "/var/lib/security-baseline", "/etc/._initialbak")
+    clean_dirs = []
+    for d in mirror_dirs:
+        if not isinstance(d, str) or not d.startswith("/"):
+            continue
+        d = os.path.normpath(d)
+        if ".." in d.split(os.sep):
+            continue
+        if any(d == s or d.startswith(s + os.sep) for s in _SENSITIVE_DIRS):
+            continue
+        clean_dirs.append(d)
     mirrored = []
-    for src_dir in mirror_dirs:
+    for src_dir in clean_dirs:
         if not os.path.exists(src_dir):
             continue
         dest_dir = os.path.join(root, src_dir.lstrip("/"))
