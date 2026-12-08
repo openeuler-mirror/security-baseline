@@ -83,25 +83,26 @@ def read_log(limit=100, action=None, item_id=None):
     """
     if not os.path.exists(AUDIT_FILE):
         return []
+    # 流式读 + deque 保留最近 limit 个匹配项: readlines() 全量加载在
+    # 日志长期运行达数百 MB 时有 OOM 风险, 而调用方只要最新 N 条;
+    # deque(maxlen) 内存恒定, 语义与全量读+倒序取前 N 完全等价
+    from collections import deque
+    matches = deque(maxlen=limit)
     with open(AUDIT_FILE, encoding="utf-8") as f:
-        lines = f.readlines()
-    result = []
-    for line in reversed(lines):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            entry = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if action and entry.get("action") != action:
-            continue
-        if item_id is not None and entry.get("item_id") != item_id:
-            continue
-        result.append(entry)
-        if len(result) >= limit:
-            break
-    return result
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if action and entry.get("action") != action:
+                continue
+            if item_id is not None and entry.get("item_id") != item_id:
+                continue
+            matches.append(entry)
+    return list(reversed(matches))
 
 
 def log_size():
