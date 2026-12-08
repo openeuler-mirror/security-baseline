@@ -756,6 +756,42 @@ def cprint(string, color):
         print("\033[36;1m" + string + "\033[0m")
 
 
+def _atomic_rewrite_lines(f, transform):
+    """原子重写文件行(先写同目录临时文件再 os.replace 改名, 保留原权限)。
+
+    修复非原子写缺陷: 直接 open(f, 'w') 写入中断(磁盘满/进程被杀/断电)
+    会留半个损坏配置文件(加固项的目标配置文件如 /etc/ssh/sshd_config,
+    损坏后服务起不来/管理通道断开); 临时文件与目标同目录(保证同一文件
+    系统), os.replace 同文件系统下原子, 异常时清理临时文件。
+
+    参数:
+      f          目标文件路径
+      transform  行转换函数(lines -> new_lines), 返回要写入的行列表
+    """
+    import shutil as _shutil
+    import tempfile as _tempfile
+    with open(f, encoding="utf-8", errors="replace") as fp:
+        lines = fp.readlines()
+    new_lines = transform(lines)
+    dir_name = os.path.dirname(os.path.abspath(f))
+    fd, tmp_path = _tempfile.mkstemp(prefix=".rewrite-", dir=dir_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+            fp.writelines(new_lines)
+        # 保留原文件权限(临时文件默认 600, 需同步原权限)
+        try:
+            _shutil.copystat(f, tmp_path)
+        except OSError:
+            pass
+        os.replace(tmp_path, f)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
 def replace_line(f, s, new_line):
     """把文件中以 s 开头的行替换为 new_line, 无匹配则追加。
 
@@ -765,22 +801,26 @@ def replace_line(f, s, new_line):
       - 备份写 f+".bak" 与正式备份体系(_initialbak/CAS)不一致,
         改为复用 backup_file(Initial_dir, f)(幂等, 不打断现有备份流)。
       - 编码用 utf-8+errors=replace, 避免非 UTF-8 配置文件读写崩。
+      - 写入非原子(磁盘满/进程被杀/断电留半个损坏配置), 改原子重写。
     """
     if not os.path.exists(f):
         return
     backup_file(Initial_dir, f)
-    with open(f, encoding="utf-8", errors="replace") as fp:
-        lines = fp.readlines()
-    is_find = False
-    with open(f, "w", encoding="utf-8") as fp:
+
+    def _transform(lines):
+        is_find = False
+        result = []
         for line in lines:
             if line.find(s) == 0:
                 is_find = True
-                fp.write(new_line + "\n")
+                result.append(new_line + "\n")
             else:
-                fp.write(line)
-        if is_find is False:
-            fp.write(new_line + "\n")
+                result.append(line)
+        if not is_find:
+            result.append(new_line + "\n")
+        return result
+
+    _atomic_rewrite_lines(f, _transform)
 
 
 def comment_out_line(f, s, comment_str):
@@ -790,17 +830,18 @@ def comment_out_line(f, s, comment_str):
       - 旧实现改文件权限为 0o755 再写, 中间窗口期配置文件变可执行
         (安全隐患), 且写失败权限残留 755; 现保留原权限不改动。
       - 编码用 utf-8+errors=replace, 避免非 UTF-8 配置文件读写崩。
+      - 写入非原子(磁盘满/进程被杀/断电留半个损坏配置), 改原子重写。
     """
     if not os.path.exists(f):
         return
-    with open(f, encoding="utf-8", errors="replace") as fp:
-        lines = fp.readlines()
-    with open(f, "w", encoding="utf-8") as fp:
-        for line in lines:
-            if line.find(s) == 0:
-                fp.write(comment_str + line)
-            else:
-                fp.write(line)
+
+    def _transform(lines):
+        return [
+            (comment_str + line) if line.find(s) == 0 else line
+            for line in lines
+        ]
+
+    _atomic_rewrite_lines(f, _transform)
 
 
 def check_file_permission(file_path, mode_code="644"):
