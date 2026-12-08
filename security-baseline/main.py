@@ -682,24 +682,32 @@ def run(items, config):
     # backup_path 路径卫生校验(防备份写到系统关键目录):
     # '--backup_path /etc' 会让 backup_file 往 /etc 直接写备份文件
     # (makedirs + copy2 可能覆盖真实配置), 相对路径语义混乱;
-    # 必须是绝对路径, 规范化后拒绝 .. 穿越段, 拒绝系统关键目录
+    # 必须是绝对路径, 规范化后拒绝 .. 穿越段, 拒绝系统关键目录。
+    # 修复默认值自伤 bug: argparse 默认值 /etc/._initialbak 在 /etc 下,
+    # 一刀切拒 /etc 前缀会让所有模式(含只读 list/templates 等)启动即崩;
+    # 默认值豁免(只对用户显式指定的非默认值校验系统关键目录)
+    _DEFAULT_BACKUP_PATH = "/etc/._initialbak"
     if backup_path:
         import os as _os
         backup_path = _os.path.normpath(str(backup_path))
-        if not _os.path.isabs(backup_path):
-            cprint("错误: --backup_path 必须是绝对路径, 实际: %s" % backup_path, "red")
-            sys.exit(2)
-        if ".." in backup_path.split(_os.sep):
-            cprint("错误: --backup_path 不允许包含 ..(路径穿越)", "red")
-            sys.exit(2)
-        _SYS_CRITICAL = ("/etc", "/bin", "/sbin", "/usr/bin", "/usr/sbin",
-                         "/boot", "/lib", "/lib64", "/usr/lib", "/usr/lib64",
-                         "/proc", "/sys", "/dev", "/run")
-        for _crit in _SYS_CRITICAL:
-            if backup_path == _crit or backup_path.startswith(_crit + _os.sep):
-                cprint("错误: --backup_path 不允许系统关键目录 %s(防覆盖真实配置), "
-                       "实际: %s" % (_crit, backup_path), "red")
+        # 默认值豁免: /etc/._initialbak 是项目默认备份目录(历史设计,
+        # 备份文件写到该目录内而非覆盖 /etc 本身), 跳过系统关键目录校验
+        _is_default = backup_path.rstrip(_os.sep) == _DEFAULT_BACKUP_PATH
+        if not _is_default:
+            if not _os.path.isabs(backup_path):
+                cprint("错误: --backup_path 必须是绝对路径, 实际: %s" % backup_path, "red")
                 sys.exit(2)
+            if ".." in backup_path.split(_os.sep):
+                cprint("错误: --backup_path 不允许包含 ..(路径穿越)", "red")
+                sys.exit(2)
+            _SYS_CRITICAL = ("/etc", "/bin", "/sbin", "/usr/bin", "/usr/sbin",
+                             "/boot", "/lib", "/lib64", "/usr/lib", "/usr/lib64",
+                             "/proc", "/sys", "/dev", "/run")
+            for _crit in _SYS_CRITICAL:
+                if backup_path == _crit or backup_path.startswith(_crit + _os.sep):
+                    cprint("错误: --backup_path 不允许系统关键目录 %s(防覆盖真实配置), "
+                           "实际: %s" % (_crit, backup_path), "red")
+                    sys.exit(2)
     daemon = config.daemon
     # interval 范围防护(1~86400 秒, 超范围回退默认 3600):
     # 负数/0 会让 daemon 循环 range(interval) 变空(每轮后立即下一轮,
