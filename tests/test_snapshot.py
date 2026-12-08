@@ -173,3 +173,80 @@ def test_diff_rejects_snapshot_file_outside_shared():
                 assert "/etc/hostname" not in str(line)
     finally:
         shutil.rmtree(tmp)
+
+
+def _make_snapshot_with_file(tmp, sid, content):
+    """辅助: 构造一个含一个文件引用的快照(meta + _shared 文件)。"""
+    import json as _json
+    shared_dir = ss._shared_dir()
+    os.makedirs(shared_dir, exist_ok=True)
+    os.makedirs(ss._snapshot_dir(sid), exist_ok=True)
+    sf = os.path.join(shared_dir, "f-%s.conf" % sid)
+    with open(sf, "w") as f:
+        f.write(content)
+    meta = {
+        "snapshot_id": sid,
+        "created_at": "2026-01-01 00:00:00",
+        "files": [{"path": "/etc/x-%s.conf" % sid, "snapshot_file": sf}],
+        "tags": [],
+    }
+    with open(ss._meta_path(sid), "w") as f:
+        _json.dump(meta, f)
+    return sf
+
+
+def test_gc_removes_true_orphan():
+    """GC 删除不被任何快照引用的孤儿文件(且文件足够旧)。"""
+    tmp = _setup()
+    try:
+        sf = _make_snapshot_with_file(tmp, "s1", "v1\n")
+        orphan = os.path.join(ss._shared_dir(), "orphan.conf")
+        with open(orphan, "w") as f:
+            f.write("orphan\n")
+        # 把孤儿文件 mtime 改旧(>60s 窗口), 否则被创建窗口保护跳过
+        old = time.time() - 120
+        os.utime(orphan, (old, old))
+        removed = ss._gc_shared_files()
+        assert removed == 1, "应删除 1 个孤儿文件, 实际 %d" % removed
+        assert not os.path.exists(orphan)
+        assert os.path.exists(sf), "被引用文件不应被删"
+    finally:
+        shutil.rmtree(tmp)
+
+
+def test_gc_skips_young_files():
+    """创建窗口(60s)内的文件不删(防 create_snapshot 并发窗口误删)。"""
+    tmp = _setup()
+    try:
+        os.makedirs(ss._shared_dir(), exist_ok=True)
+        orphan = os.path.join(ss._shared_dir(), "young.conf")
+        with open(orphan, "w") as f:
+            f.write("young\n")
+        removed = ss._gc_shared_files()
+        assert removed == 0, "新文件在窗口期内不应被删, 实际删除 %d" % removed
+        assert os.path.exists(orphan)
+    finally:
+        shutil.rmtree(tmp)
+
+
+def test_gc_aborts_on_corrupt_meta():
+    """meta 损坏时放弃整个 GC(防引用集不完整导致连锁删除)。"""
+    tmp = _setup()
+    try:
+        sf = _make_snapshot_with_file(tmp, "s1", "v1\n")
+        orphan = os.path.join(ss._shared_dir(), "orphan2.conf")
+        with open(orphan, "w") as f:
+            f.write("orphan\n")
+        old = time.time() - 120
+        os.utime(orphan, (old, old))
+        # 制造一个损坏 meta 的快照目录
+        bad_dir = ss._snapshot_dir("s-bad")
+        os.makedirs(bad_dir, exist_ok=True)
+        with open(ss._meta_path("s-bad"), "w") as f:
+            f.write("{corrupted json,,")
+        removed = ss._gc_shared_files()
+        assert removed == 0, "meta 损坏时应放弃 GC, 实际删除 %d" % removed
+        assert os.path.exists(orphan), "放弃 GC 时孤儿文件也保留(保守)"
+        assert os.path.exists(sf)
+    finally:
+        shutil.rmtree(tmp)
