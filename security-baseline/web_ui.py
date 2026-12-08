@@ -736,6 +736,9 @@ function api(path, opts) {
   opts = opts || {};
   // 统一带凭证(同源 Cookie sb_token 登录会话)
   opts.credentials = 'same-origin';
+  // CSRF 防护头(服务端校验写操作必须带): 跨站请求无法附加自定义头
+  opts.headers = opts.headers || {};
+  opts.headers['X-Requested-With'] = 'XMLHttpRequest';
   return fetch(path, opts).then(r => {
     // 401 未登录: 显示登录覆盖层, 登录成功后重试当前请求
     if (r.status === 401) {

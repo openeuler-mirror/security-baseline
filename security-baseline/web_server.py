@@ -226,6 +226,15 @@ def _make_handler():
             if auth_resp is not None:
                 self._send(auth_resp)
                 return
+            # CSRF 防护(写操作校验自定义头): 跨站 form/fetch 不带凭证时
+            # 无法附加自定义请求头(浏览器同源策略限制), 面板 api() 统一带
+            # X-Requested-With: XMLHttpRequest; GET/HEAD 读操作不校验
+            if method in ("POST", "PUT", "DELETE", "PATCH"):
+                if (self.headers.get("X-Requested-With") or "") != "XMLHttpRequest":
+                    self._send(Response(403, _json_dumps({
+                        "error": "CSRF 校验失败: 写操作必须带 X-Requested-With 头"}),
+                        "application/json; charset=utf-8"))
+                    return
             try:
                 result = handler(request)
                 if isinstance(result, Response):
@@ -247,7 +256,8 @@ def _make_handler():
             self.send_response(response.status)
             self.send_header("Content-Type", response.content_type)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Access-Control-Allow-Origin", "*")  # 便于调试
+            # CORS: 面板同源部署, 不开跨域通配(防跨站带凭证读 API);
+            # 无 Access-Control-Allow-Origin 头 = 浏览器默认拒绝跨域读取响应
             # 额外响应头(Set-Cookie 登录 token, Cache-Control 等)
             extra = getattr(response, "headers", None) or {}
             for name, value in extra.items():
