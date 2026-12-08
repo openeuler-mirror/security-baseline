@@ -153,14 +153,21 @@ class SECURE_CONSOLE(BaseFix):  # 限制 root 仅在安全终端登录
     def run(self):
         # 备份后只保留 tty1
         cp_file(self.path, self.path + ".bak", False)
-        run_shell("echo 'tty1' > %s" % self.path, False)
+        # 原子写(securetty 配置, 中断留半个配置会导致 root 无法登录控制台;
+        # 且替代 echo > path 走 shell(非原子 + 注入面))
+        from file_utils import atomic_write_text
+        atomic_write_text(self.path, "tty1\n")
 
     def recovery(self, backup_path=Initial_dir):
         if reset_file(backup_path, self.path):
             pass
         else:
             # 恢复常见终端
-            run_shell("printf 'tty1\\ntty2\\ntty3\\ntty4\\ntty5\\ntty6\\n' > %s" % self.path, False)
+            # 恢复常见终端
+            # 原子写(recovery 恢复的配置文件, 中断留半个配置会导致 root 无法登录控制台;
+            # 且替代 printf > path 走 shell(非原子 + 注入面))
+            from file_utils import atomic_write_text
+            atomic_write_text(self.path, "tty1\ntty2\ntty3\ntty4\ntty5\ntty6\n")
 
     def check(self):
         content = run_shell_first("cat %s | grep -v '^#' | grep -v '^$' | wc -l" % self.path, default="0")
