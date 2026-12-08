@@ -1848,7 +1848,7 @@ def get_certificate_detail(cert_path):
         else:
             result["status"] = "valid"
     # 指纹(单独提取)
-    rc, out = _run("openssl x509 -in %s -noout -fingerprint -sha256 2>/dev/null" % cert_path, timeout=10)
+    rc, out = _run("openssl x509 -in %s -noout -fingerprint -sha256 2>/dev/null" % cert_path, timeout=8)
     if out:
         for line in out:
             if "Fingerprint=" in line:
