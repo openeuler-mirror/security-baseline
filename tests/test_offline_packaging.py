@@ -107,3 +107,52 @@ print("PASS %d modes" % len(modes))
     out = proc.stdout + proc.stderr
     assert proc.returncode == 0 and "PASS" in out, \
         "无库环境 CLI 只读模式有失败:\n%s" % out[-800:]
+
+
+def test_offline_web_mode_startup():
+    """无库环境 web 模式可启动并监听端口(用户最关心'能跑'的场景)。"""
+    launcher = os.path.join(_REPO_ROOT, "security-baseline", "security-baseline-launcher")
+    env = dict(os.environ)
+    env["SECURITY_BASELINE_USERPASS"] = "test-web-pass"
+    env.pop("PYTHONPATH", None)
+
+    # 无库环境探测器(屏蔽 site-packages 后启动 web 模式探测端口)
+    probe = r'''
+import sys, os, subprocess, time, signal, socket
+sys.path = [p for p in sys.path if "site-packages" not in p and "dist-packages" not in p]
+launcher = os.environ["SB_LAUNCHER"]
+env = dict(os.environ)
+env["SECURITY_BASELINE_USERPASS"] = "test-web-pass"
+env.pop("PYTHONPATH", None)
+proc = subprocess.Popen(
+    ["python3", launcher, "--mode", "web", "--web-port", "18992"],
+    stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, text=True)
+time.sleep(5)
+alive = proc.poll() is None
+listening = False
+if alive:
+    try:
+        s = socket.socket()
+        s.settimeout(2)
+        listening = (s.connect_ex(("127.0.0.1", 18992)) == 0)
+        s.close()
+    except Exception:
+        pass
+if alive:
+    proc.send_signal(signal.SIGTERM)
+    try:
+        proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+if alive and listening:
+    print("PASS web startup")
+else:
+    print("FAIL alive=%s listening=%s" % (alive, listening))
+    sys.exit(1)
+'''
+    env["SB_LAUNCHER"] = launcher
+    proc = subprocess.run([sys.executable, "-c", probe],
+                          capture_output=True, text=True, env=env, timeout=30)
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0 and "PASS" in out, \
+        "无库环境 web 模式启动失败:\n%s" % out[-500:]
