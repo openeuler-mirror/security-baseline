@@ -526,7 +526,14 @@ def api_fix(request):
     if use_parallel and len(targets) > 1:
         try:
             from parallel_fix import parallel_fix
-            pf_result = parallel_fix(items, targets, max_workers=body.get("workers", 4))
+            # workers 范围防护(1~16, 超范围回退默认 4):
+            # 负数/0 会让 ThreadPoolExecutor 直接 ValueError 崩,
+            # 超大值(如 1000)会创建过多线程耗尽内存/句柄
+            raw_workers = body.get("workers", 4)
+            if isinstance(raw_workers, bool) or not isinstance(raw_workers, (int, float)):
+                raw_workers = 4
+            workers = max(1, min(int(raw_workers), 16))
+            pf_result = parallel_fix(items, targets, max_workers=workers)
             done = len(pf_result.done)
             failed_items = [{"id": fid, "error": err} for fid, err, _ in pf_result.failed]
             return _json({
