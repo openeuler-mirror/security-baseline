@@ -397,8 +397,13 @@ def get_snapshot(snapshot_id):
     meta_file = _meta_path(snapshot_id)
     if not os.path.exists(meta_file):
         return None
-    with open(meta_file) as f:
-        return json.load(f)
+    # meta 文件损坏时返回 None(与文件不存在行为一致),
+    # 防止 JSONDecodeError 崩掉 restore_snapshot/diff_snapshots 等调用方
+    try:
+        with open(meta_file) as f:
+            return json.load(f)
+    except (json.JSONDecodeError, IOError, OSError):
+        return None
 
 
 def restore_snapshot(snapshot_id, dry_run=False):
