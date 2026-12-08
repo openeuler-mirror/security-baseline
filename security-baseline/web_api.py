@@ -2892,8 +2892,20 @@ def api_system_status_summary(request):
     """
     try:
         import sysadmin
-        info = sysadmin.get_system_info()
-        services = sysadmin.list_services(limit=500)
+        # 单项数据源容错(修复一路异常崩掉整个看板): 系统信息/服务/网络/
+        # 连接四路独立容错, 一路失败只标记该路 error, 其余正常展示
+        # (与 run_all_alert_checks 单项容错同口径)
+        errors = {}
+        try:
+            info = sysadmin.get_system_info()
+        except Exception as e:
+            info = {}
+            errors["system"] = str(e)[:80]
+        try:
+            services = sysadmin.list_services(limit=500)
+        except Exception as e:
+            services = []
+            errors["services"] = str(e)[:80]
         svc_stat = {"active": 0, "inactive": 0, "failed": 0, "total": len(services)}
         for s in services:
             st = s.get("status", "")
@@ -2903,9 +2915,17 @@ def api_system_status_summary(request):
                 svc_stat["failed"] += 1
             else:
                 svc_stat["inactive"] += 1
-        net = sysadmin.get_network_info()
-        conn = sysadmin.get_network_connections(limit=200)
-        return _json({
+        try:
+            net = sysadmin.get_network_info()
+        except Exception as e:
+            net = {}
+            errors["network"] = str(e)[:80]
+        try:
+            conn = sysadmin.get_network_connections(limit=200)
+        except Exception as e:
+            conn = {}
+            errors["connections"] = str(e)[:80]
+        result = {
             "system": {
                 "hostname": info.get("hostname", ""),
                 "os": info.get("os", ""),
@@ -2923,7 +2943,10 @@ def api_system_status_summary(request):
                 "established": conn.get("established_count", 0),
             },
             "ts": info.get("ts", ""),
-        })
+        }
+        if errors:
+            result["partial_errors"] = errors
+        return _json(result)
     except Exception as e:
         return _error("获取系统状态摘要失败: %s" % e, 500)
 
