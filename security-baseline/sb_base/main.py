@@ -101,7 +101,7 @@ def items_all_ids():
 
 # 版本号与 security-baseline.spec 的 Version/Release 保持同步;
 # 发布新版时两处必须同时改, spec 头部也有同样注释提醒。
-VERSION = "0.1.1-9"
+VERSION = "0.1.1-10"
 
 
 def _run_hook(script, hook_name, item_ids):
