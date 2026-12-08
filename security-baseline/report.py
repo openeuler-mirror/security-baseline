@@ -9,8 +9,30 @@ Authors:
 # 基线扫描报告导出: 支持 html(内置模板) 与 xlsx(依赖 openpyxl, 可选)
 import html
 import os
+import tempfile
 import time
 import socket
+
+
+def _atomic_write(path, content, encoding="utf-8", newline=None):
+    """原子写入文本文件: 先写同目录临时文件再 os.replace 改名。
+
+    防止报告写入过程中断(磁盘满/进程被杀/断电)留下半个损坏报告文件;
+    os.replace 同文件系统下原子, 要么完整新文件要么保留旧文件。
+    临时文件与目标同目录(保证同一文件系统), 异常时清理临时文件。
+    """
+    dir_name = os.path.dirname(os.path.abspath(path))
+    fd, tmp_path = tempfile.mkstemp(prefix=".report-", dir=dir_name)
+    try:
+        with os.fdopen(fd, "w", encoding=encoding, newline=newline) as f:
+            f.write(content)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def _severity_of(item):
@@ -386,8 +408,7 @@ def export_report(rows, fmt, path, title="安全基线扫描报告"):
             content = report_sign.sign_report(content, fmt="html")
         except Exception:
             pass  # 签名失败不影响报告生成(向后兼容)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(content)
+        _atomic_write(path, content)
         return True, path
     if fmt == "json":
         content = render_json(rows, title)
@@ -397,14 +418,12 @@ def export_report(rows, fmt, path, title="安全基线扫描报告"):
             content = report_sign.sign_report(content, fmt="json")
         except Exception:
             pass  # 签名失败不影响报告生成(向后兼容)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(content)
+        _atomic_write(path, content)
         return True, path
     if fmt == "csv":
         content = render_csv(rows)
         # utf-8-sig 让 Excel 正确识别中文编码
-        with open(path, "w", encoding="utf-8-sig", newline="") as f:
-            f.write(content)
+        _atomic_write(path, content, encoding="utf-8-sig", newline="")
         return True, path
     if fmt == "xlsx":
         ok = render_xlsx(rows, path, title)
