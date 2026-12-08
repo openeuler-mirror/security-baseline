@@ -2239,6 +2239,9 @@ def get_disk_io_stats():
                 total_write_mb += write_mb
     except (IOError, OSError):
         return {"error": "读取 /proc/diskstats 失败"}
+    # 磁盘数量截断(防超多磁盘撑爆响应, 取前 50 个磁盘)
+    if len(disks) > 50:
+        disks = disks[:50]
     return {
         "disks": disks,
         "total_reads": total_reads,
