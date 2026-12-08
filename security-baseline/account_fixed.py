@@ -93,8 +93,9 @@ class LOCKING_INVAILD_USER(BaseFix):  # 锁定无效账号
             out = run_shell(command, False)
             if out:
                 lock_state[Lock_user] = out[0].split(" ")[1]  # LK/PS/NP
-        with open(state_file, "w", encoding="utf-8") as f:
-            json.dump(lock_state, f)
+        # 原子写: 锁定初始状态是 recovery 还原依据, 损坏会导致回滚状态错误
+        from file_utils import atomic_json_dump
+        atomic_json_dump(lock_state, state_file)
         for Lock_user in Lock_users:
             command = "id " + Lock_user + " 2>/dev/null | wc -l"
             num = run_shell_first(command, default="0")
@@ -672,8 +673,9 @@ class ADD_SECURE(BaseFix):  # 添加安全账户,用于系统安全管理
         os.makedirs(Initial_dir, exist_ok=True)
         backup_file(Initial_dir, self.path)
         SecureNum = int(run_shell_first("id " + UserName + " 2>/dev/null|wc -l", default="0"))
-        with open(state_file, "w", encoding="utf-8") as f:
-            json.dump({"user_existed": SecureNum == 1, "username": UserName}, f)
+        # 原子写: 账户初始存在状态是 recovery 精确还原依据, 损坏会导致回滚不一致
+        from file_utils import atomic_json_dump
+        atomic_json_dump({"user_existed": SecureNum == 1, "username": UserName}, state_file)
         if SecureNum != 1:
             run_shell("useradd " + UserName)
         # 无论账户是否新建, 都统一重置密码确保符合基线预期

@@ -194,8 +194,9 @@ class RESTRICT_CRON(BaseFix):  # 等保 8.1.4.2 限制 cron 使用
             "allow_content": _read_file_safe("/etc/cron.allow"),
             "deny_content": _read_file_safe("/etc/cron.deny"),
         }
-        with open(state_file, "w", encoding="utf-8") as f:
-            json.dump(state, f)
+        # 原子写: cron.allow/deny 初始状态是 recovery 精确还原依据, 损坏会导致回滚不一致
+        from file_utils import atomic_json_dump
+        atomic_json_dump(state, state_file)
         # 建立白名单(默认 root), 删除 deny 使白名单生效
         if not _file_exists("/etc/cron.allow"):
             with open("/etc/cron.allow", "w", encoding="utf-8") as f:
@@ -248,8 +249,9 @@ class RESTRICT_AT(BaseFix):  # 等保 8.1.4.2 限制 at 使用
             "allow_content": _read_file_safe("/etc/at.allow"),
             "deny_content": _read_file_safe("/etc/at.deny"),
         }
-        with open(state_file, "w", encoding="utf-8") as f:
-            json.dump(state, f)
+        # 原子写: at.allow/deny 初始状态是 recovery 依据, 损坏会导致回滚错误
+        from file_utils import atomic_json_dump
+        atomic_json_dump(state, state_file)
         if not _file_exists("/etc/at.allow"):
             with open("/etc/at.allow", "w", encoding="utf-8") as f:
                 f.write("root\n")
@@ -693,8 +695,9 @@ class LOG_PERMISSIONS(BaseFix):  # 等保 8.1.4.3 c) 日志文件权限
                 # 存纯八进制字符串("644"), chmod 直接可用;
                 # 不能用 oct() 的 "0o644"(chmod 不认 0o 前缀, 静默失败)
                 state[path] = format(os.stat(path).st_mode & 0o777, "o")
-        with open(state_file, "w", encoding="utf-8") as f:
-            json.dump(state, f)
+        # 原子写: 日志文件原始权限是 recovery 依据, 损坏会导致权限还错
+        from file_utils import atomic_json_dump
+        atomic_json_dump(state, state_file)
         for path in self._LOG_FILES:
             if _file_exists(path):
                 run_shell("chmod 640 %s" % path, False)
@@ -962,8 +965,9 @@ class WORLD_WRITABLE_STICKY(BaseFix):  # 等保 8.1.4.2 全局可写目录粘性
             d = d.strip()
             if d and _file_exists(d):
                 state[d] = format(os.stat(d).st_mode & 0o7777, "o")
-        with open(state_file, "w", encoding="utf-8") as f:
-            json.dump(state, f)
+        # 原子写: 目录原始权限是 recovery 依据, 损坏会导致权限还错
+        from file_utils import atomic_json_dump
+        atomic_json_dump(state, state_file)
         for d in ("/tmp", "/var/tmp", "/dev/shm"):
             if _file_exists(d):
                 run_shell("chmod +t %s" % d, False)
