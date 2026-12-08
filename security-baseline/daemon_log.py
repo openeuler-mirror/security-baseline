@@ -11,6 +11,8 @@ import json
 import os
 import time
 
+from file_utils import atomic_json_dump
+
 LOG_DIR = "/var/log/security-baseline"
 LOG_FILE = os.path.join(LOG_DIR, "daemon.log")
 STATE_FILE = os.path.join(LOG_DIR, "last_run.json")
@@ -30,8 +32,9 @@ def write_state(checked, fixed, failed, maintained_ids):
         "failed": failed,
         "maintained_ids": maintained_ids,
     }
-    with open(STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(state, f, ensure_ascii=False, indent=2)
+    # 原子写: 防止巡检写状态中断留下半个损坏 JSON,
+    # 外部监控/脚本读 read_state() 时拿到 None 误判为从未运行
+    atomic_json_dump(state, STATE_FILE)
     return state
 
 
