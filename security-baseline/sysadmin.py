@@ -1170,7 +1170,7 @@ def delete_cron_job(schedule, command, user=None):
     if user:
         safe_user = re.sub(r"[^a-zA-Z0-9_-]", "", user)
         cmd = "crontab -l -u %s 2>/dev/null" % safe_user
-    rc, out = _run(cmd, timeout=10)
+    rc, out = _run(cmd, timeout=8)
     for line in out:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
