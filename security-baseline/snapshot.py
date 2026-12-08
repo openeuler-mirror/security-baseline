@@ -439,11 +439,22 @@ def restore_snapshot(snapshot_id, dry_run=False):
     if meta is None:
         return 0, 0, None
 
+    shared_root = os.path.realpath(os.path.join(SNAPSHOT_ROOT, "_shared"))
     restored = 0
     skipped = 0
     for entry in meta.get("files", []):
         src = entry["snapshot_file"]
         dest = entry["path"]
+        # 路径安全校验(防 meta 被篡改导致任意文件读/写):
+        # 1. src 必须在快照 _shared 目录内(防读任意系统文件)
+        # 2. dest 必须为绝对路径且不含 .. 穿越(防写任意位置)
+        src_real = os.path.realpath(src)
+        if not (src_real == shared_root or src_real.startswith(shared_root + os.sep)):
+            skipped += 1
+            continue
+        if not os.path.isabs(dest) or ".." in dest.split(os.sep):
+            skipped += 1
+            continue
         if not os.path.exists(src):
             skipped += 1
             continue
