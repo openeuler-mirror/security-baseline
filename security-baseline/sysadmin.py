@@ -327,7 +327,7 @@ def service_action(name, action):
         audit_log.record("service_%s" % action, 0, "pending", detail="服务: %s" % name)
     except Exception:
         pass
-    rc, out = _run("systemctl %s %s 2>&1" % (action, name), timeout=30)
+    rc, out = _run("systemctl %s %s 2>&1" % (action, name), timeout=25)
     success = rc == 0
     msg = "%s %s: %s" % (action, name, "成功" if success else "失败")
     if out:
