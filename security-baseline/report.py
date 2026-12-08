@@ -175,7 +175,8 @@ def render_html(rows, title="安全基线扫描报告"):
             trs.append(
                 '<tr class="%s" data-search="%s">'
                 "<td>%d</td><td>%s</td><td>%s</td><td>%s</td>"
-                "<td>%s</td><td>%s</td><td><code>%s</code></td>"
+                "<td>%s</td><td>%s</td><td><code>%s</code>"
+                "<span class=\"cmd-copy\" onclick=\"copyCmd(this)\">复制</span></td>"
                 "</tr>" % (
                     "row-fail" if not r["satisfied"] else "row-ok",
                     esc(("%d %s %s" % (r["id"], r["description"], cfg)).lower()),
@@ -242,6 +243,19 @@ code{background:#f4f4f4;padding:1px 4px;border-radius:3px;font-size:12px;word-br
 .cfg-inline{background:transparent;padding:0;margin:0;white-space:pre-wrap;word-break:break-all;font-size:12px;font-family:inherit}
 #top{position:fixed;right:1.5em;bottom:1.5em;background:#3498db;color:#fff;border:none;border-radius:50%%;width:44px;height:44px;font-size:20px;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.2);display:none}
 .empty{text-align:center;color:#7f8c8d;padding:2em}
+.btn{display:inline-block;padding:6px 14px;border:none;border-radius:6px;background:#3498db;color:#fff;font-size:13px;cursor:pointer}
+.btn:active{transform:translateY(1px)}
+.cmd-copy{cursor:pointer;color:#3498db;margin-left:4px;font-size:11px;user-select:none}
+.cmd-copy:hover{text-decoration:underline}
+@media print{
+  body{background:#fff}
+  .toolbar,#top,.cmd-copy{display:none!important}
+  .sev-group{box-shadow:none;border:1px solid #ddd;break-inside:avoid}
+  .sev-group>summary{cursor:default}
+  .sev-group:not([open])>table{display:block!important}
+  .card{box-shadow:none;border:1px solid #ddd}
+  tr.row-fail{break-inside:avoid}
+}
 </style></head><body>
 <div class="wrap">
 <h1>%s</h1>
@@ -256,6 +270,8 @@ code{background:#f4f4f4;padding:1px 4px;border-radius:3px;font-size:12px;word-br
 <div class="toolbar">
 <input type="search" id="q" placeholder="搜索: 编号/描述/当前配置..." oninput="filterRows()">
 <label><input type="checkbox" id="onlyFail" onchange="filterRows()"> 只看未通过</label>
+<button class="btn" onclick="exportFilteredCSV()">导出过滤结果为 CSV</button>
+<button class="btn" onclick="window.print()" style="background:#7f8c8d">打印</button>
 </div>
 %s
 <div class="empty hidden" id="emptyTip">无匹配项</div>
@@ -282,6 +298,45 @@ function filterRows(){
 addEventListener("scroll",function(){
   document.getElementById("top").style.display=scrollY>400?"block":"none";
 });
+// #7 交互增强: 一键复制命令建议(点击命令旁的复制链接)
+function copyCmd(btn){
+  var code=btn.previousElementSibling;
+  var text=code?code.textContent:"";
+  function done(){btn.textContent="已复制";setTimeout(function(){btn.textContent="复制"},1500);}
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(done).catch(function(){fallbackCopy(text,done);});
+  }else{fallbackCopy(text,done);}
+}
+function fallbackCopy(text,cb){
+  var ta=document.createElement("textarea");
+  ta.value=text;ta.style.position="fixed";ta.style.opacity="0";
+  document.body.appendChild(ta);ta.select();
+  try{document.execCommand("copy");cb&&cb();}catch(e){}
+  document.body.removeChild(ta);
+}
+// #7: 导出当前过滤出的行为 CSV(与搜索/只看未通过联动, 便于离线二次处理)
+function exportFilteredCSV(){
+  var rows=[["编号","加固项","状态","危害","当前配置","加固建议","命令建议"]];
+  document.querySelectorAll("tbody tr:not(.hidden)").forEach(function(tr){
+    var cells=tr.querySelectorAll("td");
+    if(cells.length<7)return;
+    var row=[];
+    for(var i=0;i<7;i++){row.push(cells[i].textContent.trim());}
+    rows.push(row);
+  });
+  var csv=rows.map(function(r){
+    return r.map(function(c){
+      c=String(c).replace(/"/g,'""');
+      return /[",\n]/.test(c)?'"'+c+'"':c;
+    }).join(",");
+  }).join("\n");
+  var blob=new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"});
+  var a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="security-baseline-report-filtered.csv";
+  document.body.appendChild(a);a.click();
+  document.body.removeChild(a);URL.revokeObjectURL(a.href);
+}
 </script>
 </body></html>""" % (
         esc(title), esc(title), now, esc(host),
