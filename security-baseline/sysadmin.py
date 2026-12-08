@@ -2306,6 +2306,9 @@ def get_disk_io_rates(interval_ms=500):
         total_write_iops += write_iops
     # 按总速率排序(读写速率之和降序)
     rates.sort(key=lambda d: d["read_mb_s"] + d["write_mb_s"], reverse=True)
+    # 磁盘数量截断(防超多磁盘撑爆响应, 取前 50 个磁盘)
+    if len(rates) > 50:
+        rates = rates[:50]
     return {
         "disks": rates,
         "total_read_mb_s": round(total_read_mb_s, 2),
