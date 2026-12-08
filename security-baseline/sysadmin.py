@@ -218,7 +218,7 @@ def list_services(unit_type="service", limit=200):
     services = []
     rc, out = _run(
         "systemctl list-units --type=%s --all --no-pager --no-legend 2>/dev/null | head -%d"
-        % (unit_type, limit), timeout=15)
+        % (unit_type, limit), timeout=12)
     for line in out:
         parts = line.split(None, 4)
         if len(parts) >= 4:
@@ -701,7 +701,7 @@ def set_hostname(new_hostname):
         audit_log.record("set_hostname", 0, "pending", detail="新主机名: %s" % new_hostname)
     except Exception:
         pass
-    rc, out = _run("hostnamectl set-hostname %s 2>&1" % new_hostname, timeout=15)
+    rc, out = _run("hostnamectl set-hostname %s 2>&1" % new_hostname, timeout=12)
     success = rc == 0
     msg = "主机名已设置为 %s" % new_hostname if success else "设置失败: %s" % "; ".join(out[:2])
     try:
