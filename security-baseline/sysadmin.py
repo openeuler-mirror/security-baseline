@@ -290,8 +290,8 @@ def get_service_status(name):
                 result["started_at"] = val.strip()
             elif key == "Description":
                 result["description"] = val.strip()
-    # 最近日志(最近 10 行, 超时 10s 减少阻塞)
-    rc, out = _run("journalctl -u %s -n 10 --no-pager 2>/dev/null" % name, timeout=10)
+    # 最近日志(最近 10 行, 超时 8s 减少阻塞)
+    rc, out = _run("journalctl -u %s -n 10 --no-pager 2>/dev/null" % name, timeout=8)
     # logs 输出截断(防超大日志撑爆响应, 取前 2000 字符)
     if out:
         log_text = "\n".join(out)
