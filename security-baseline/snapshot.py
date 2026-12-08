@@ -142,11 +142,23 @@ def create_snapshot(items, fix_ids, snapshot_id=None, tags=None):
     """
     if snapshot_id is None:
         snapshot_id = new_snapshot_id()
+    # snapshot_id 路径卫生(防御纵深, 与 _snapshot_dir 校验配套):
+    # 自定义 snapshot_id 含路径分隔符/穿越段时, _snapshot_dir 会抛
+    # ValueError 崩(用户体验差), 提前友好提示
+    sid_str = str(snapshot_id)
+    if not sid_str or sid_str in (".", "..") or "/" in sid_str or "\\" in sid_str \
+            or sid_str.startswith("/"):
+        raise ValueError("非法快照 ID(含路径分隔符或穿越段): %r" % snapshot_id)
     os.makedirs(_snapshot_dir(snapshot_id), exist_ok=True)
     os.makedirs(_shared_dir(), exist_ok=True)
 
+    # fix_ids 数据卫生(与 groups/schedule/templates 同款清洗):
+    # 字符串/None/负数/bool 元素会静默跳过(快照不完整却报告成功),
+    # 只保留正整数(去重排序), 其他类型静默丢弃
+    clean_fix_ids = sorted({i for i in (fix_ids or [])
+                            if not isinstance(i, bool) and isinstance(i, int) and i > 0})
     backed_files = []
-    for fid in fix_ids:
+    for fid in clean_fix_ids:
         if fid not in items:
             continue
         path = items[fid][0].path
