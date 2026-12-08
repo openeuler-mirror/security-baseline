@@ -533,11 +533,11 @@ def get_system_logs(source="journal", lines=100, unit=None, priority=None):
         cmd += " 2>/dev/null"
         rc, logs = _run(cmd, timeout=15)
     elif source == "dmesg":
-        rc, logs = _run("dmesg 2>/dev/null | tail -%d" % lines, timeout=15)
+        rc, logs = _run("dmesg 2>/dev/null | tail -%d" % lines, timeout=12)
     elif source == "file":
         for path in ("/var/log/messages", "/var/log/syslog"):
             if os.path.exists(path):
-                rc, logs = _run("tail -%d %s 2>/dev/null" % (lines, path), timeout=15)
+                rc, logs = _run("tail -%d %s 2>/dev/null" % (lines, path), timeout=12)
                 break
         else:
             logs = ["(无 /var/log/messages 或 /var/log/syslog 文件)"]
