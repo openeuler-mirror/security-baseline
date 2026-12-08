@@ -39,8 +39,9 @@ def _write_state(pid, host, port, mode, duration, started_at):
             "duration": duration,
             "started_at": started_at,
         }
-        with open(STATE_FILE, "w", encoding="utf-8") as f:
-            json.dump(state, f, ensure_ascii=False, indent=2)
+        # 原子写: 跨进程共享的 Web 状态文件, 损坏会导致状态查询误判服务未运行
+        from file_utils import atomic_json_dump
+        atomic_json_dump(state, STATE_FILE)
     except (IOError, OSError):
         pass
 
