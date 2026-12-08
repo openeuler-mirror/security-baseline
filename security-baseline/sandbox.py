@@ -11,6 +11,29 @@ Authors:
 import os
 import shutil
 
+# diff 读取行数上限(与 snapshot._read_text 同款内存防护):
+# 目标文件可能是数百 MB 的日志, readlines() 全量读有 OOM 风险;
+# diff 语义上展示前 N 行差异足够(超出部分标注截断)
+_DIFF_MAX_LINES = 50000
+
+
+def _read_lines_capped(path, max_lines=_DIFF_MAX_LINES):
+    """读取文件行列表(带行数上限), 不存在返回空列表。
+
+    超出上限时截断并在末尾追加标注行(让 diff 仍能显示前 N 行差异
+    而非 OOM 崩溃)。
+    """
+    if not os.path.exists(path):
+        return []
+    lines = []
+    with open(path, errors="replace") as f:
+        for i, line in enumerate(f):
+            if i >= max_lines:
+                lines.append("... (文件超过 %d 行, 已截断防止内存溢出)\n" % max_lines)
+                break
+            lines.append(line)
+    return lines
+
 
 class Sandbox:
     """sandbox 路径管理: 真实路径 <-> sandbox 路径映射与文件初始化。
@@ -60,14 +83,8 @@ class Sandbox:
         real = self.mapping.get(fid_sb_path)
         if real is None:
             return ["(非 sandbox 管理文件: %s)" % fid_sb_path]
-        sb_content = []
-        real_content = []
-        if os.path.exists(fid_sb_path):
-            with open(fid_sb_path, errors="replace") as f:
-                sb_content = f.readlines()
-        if os.path.exists(real):
-            with open(real, errors="replace") as f:
-                real_content = f.readlines()
+        sb_content = _read_lines_capped(fid_sb_path)
+        real_content = _read_lines_capped(real)
         return list(difflib.unified_diff(
             real_content, sb_content,
             fromfile="真实:" + real, tofile="模拟:" + fid_sb_path, lineterm="",
