@@ -1624,7 +1624,7 @@ def get_update_history(limit=50):
     # yum history(RHEL 系, 超时 15s 减少阻塞)
     if shutil.which("yum"):
         source = "yum"
-        rc, out = _run("yum history --quiet 2>/dev/null | head -%d" % (limit * 2), timeout=15)
+        rc, out = _run("yum history --quiet 2>/dev/null | head -%d" % (limit * 2), timeout=12)
         for line in out:
             line = line.strip()
             if not line or line.startswith(("ID", "===")):
@@ -2360,7 +2360,7 @@ def get_sysctl_params(filter_prefix=None, limit=100):
             safe_prefix = re.sub(r"[^a-zA-Z0-9_.]", "", filter_prefix)
             cmd += " | grep '^%s'" % safe_prefix.replace(".", "\\.")
         cmd += " | head -%d" % limit
-        rc, out = _run(cmd, timeout=15)
+        rc, out = _run(cmd, timeout=12)
         for line in out:
             if "=" in line:
                 parts = line.split("=", 1)
