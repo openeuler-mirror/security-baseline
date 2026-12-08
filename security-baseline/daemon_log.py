@@ -67,8 +67,11 @@ def log_fix(item_id, description, result, detail=""):
         "result": result,
         "detail": detail,
     }
-    with open(LOG_FILE, "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    # 排他锁保护追加: daemon 与 CLI/Web 并发写时防行交错
+    from base_function import file_lock
+    with file_lock(LOG_FILE):
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 def log_round(checked, fixed, failed):
@@ -81,8 +84,10 @@ def log_round(checked, fixed, failed):
         "fixed": fixed,
         "failed": failed,
     }
-    with open(LOG_FILE, "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    from base_function import file_lock
+    with file_lock(LOG_FILE):
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 def clear_log():
