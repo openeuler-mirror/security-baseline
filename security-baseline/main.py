@@ -1775,7 +1775,16 @@ def run(items, config):
         if duration_mode not in DURATIONS:
             cprint("错误: --web-duration 必须是 %s 之一" % "/".join(DURATIONS), "red")
             sys.exit(2)
+        # web_port 范围防护(1024~65535, 非法值回退默认 8080):
+        # 负数/0/超 65535 会让 ThreadingHTTPServer 直接 OverflowError/OSError 崩,
+        # 特权端口(<1024)在非 root 下 Permission denied,
+        # 0 会让系统分配随机端口(用户不知道面板在哪)
         port = getattr(config, "web_port", 8080)
+        if isinstance(port, bool) or not isinstance(port, (int, float)) \
+                or port < 1024 or port > 65535:
+            cprint("警告: --web-port %r 非法(需 1024~65535), 已回退默认 8080" % port, "yellow")
+            port = 8080
+        port = int(port)
 
         # 注册 Web 路由(导入即注册)
         import web_api  # noqa: F401
