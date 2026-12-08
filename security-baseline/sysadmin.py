@@ -1384,9 +1384,9 @@ def get_selinux_status():
         result["enabled"] = False
         return result
     result["enabled"] = True
-    # getenforce 模式
+    # getenforce 模式(超时 4s 减少阻塞)
     if shutil.which("getenforce"):
-        rc, out = _run("getenforce 2>/dev/null", timeout=5)
+        rc, out = _run("getenforce 2>/dev/null", timeout=4)
         if out:
             mode = out[0].strip().lower()
             result["mode"] = mode if mode in ("enforcing", "permissive", "disabled") else "unknown"
