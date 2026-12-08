@@ -77,8 +77,11 @@ def record_command(item_id, command, rollback=None, result="success"):
             "rollback": rollback,
             "result": result,
         }
-        with open(TRACK_FILE, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        # 排他锁保护追加: web 多线程并发执行加固时防行交错(与 audit_log 同款防护)
+        from base_function import file_lock
+        with file_lock(TRACK_FILE):
+            with open(TRACK_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except (IOError, OSError):
         pass
 
