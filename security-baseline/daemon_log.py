@@ -16,6 +16,8 @@ from file_utils import atomic_json_dump
 LOG_DIR = "/var/log/security-baseline"
 LOG_FILE = os.path.join(LOG_DIR, "daemon.log")
 STATE_FILE = os.path.join(LOG_DIR, "last_run.json")
+# daemon 日志轮转上限(防长期运行无限增长): 保留最近 N 条
+_LOG_MAX = 5000
 
 
 def _ensure_dir():
@@ -49,6 +51,26 @@ def read_state():
         return None
 
 
+def _rotate_log():
+    """轮转 daemon 日志(保留最近 _LOG_MAX 条, 原子写回)。
+
+    调用方必须已持有 file_lock(在 log_fix/log_round 的锁内调用)。
+    daemon 日志长期运行会无限增长, 不裁剪最终 OOM。
+    """
+    if not os.path.exists(LOG_FILE):
+        return
+    try:
+        with open(LOG_FILE, encoding="utf-8") as f:
+            lines = f.readlines()
+        if len(lines) <= _LOG_MAX:
+            return
+        keep = lines[-_LOG_MAX:]
+        from file_utils import atomic_write
+        atomic_write(LOG_FILE, "".join(keep))
+    except (IOError, OSError):
+        pass
+
+
 def log_fix(item_id, description, result, detail=""):
     """记录一次 daemon 自动加固。
 
@@ -72,6 +94,7 @@ def log_fix(item_id, description, result, detail=""):
     with file_lock(LOG_FILE):
         with open(LOG_FILE, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        _rotate_log()
 
 
 def log_round(checked, fixed, failed):
@@ -88,6 +111,7 @@ def log_round(checked, fixed, failed):
     with file_lock(LOG_FILE):
         with open(LOG_FILE, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        _rotate_log()
 
 
 def clear_log():

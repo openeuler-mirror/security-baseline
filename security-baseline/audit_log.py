@@ -28,6 +28,8 @@ import socket
 
 AUDIT_DIR = "/var/log/security-baseline"
 AUDIT_FILE = os.path.join(AUDIT_DIR, "audit.log")
+# 审计日志轮转上限(防长期运行无限增长): 保留最近 N 条
+_AUDIT_MAX = 5000
 
 
 def _ensure_dir():
@@ -38,6 +40,26 @@ def _operator():
     """获取操作者标识: 用户名@主机名。"""
     user = os.environ.get("SUDO_USER") or os.environ.get("USER") or "unknown"
     return "%s@%s" % (user, socket.gethostname())
+
+
+def _rotate_audit_log():
+    """轮转审计日志(保留最近 _AUDIT_MAX 条, 原子写回)。
+
+    调用方必须已持有 file_lock(在 record() 的锁内调用), 防轮转竞态。
+    审计日志长期运行会无限增长(每次追加+全量读), 不裁剪最终 OOM。
+    """
+    if not os.path.exists(AUDIT_FILE):
+        return
+    try:
+        with open(AUDIT_FILE, encoding="utf-8") as f:
+            lines = f.readlines()
+        if len(lines) <= _AUDIT_MAX:
+            return
+        keep = lines[-_AUDIT_MAX:]
+        from file_utils import atomic_write
+        atomic_write(AUDIT_FILE, "".join(keep))
+    except (IOError, OSError):
+        pass
 
 
 def record(action, item_id=0, result="success", snapshot=None, detail=""):
@@ -67,6 +89,7 @@ def record(action, item_id=0, result="success", snapshot=None, detail=""):
         with file_lock(AUDIT_FILE):
             with open(AUDIT_FILE, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            _rotate_audit_log()
     except (IOError, OSError):
         pass  # 审计日志写失败不阻断主流程
 
