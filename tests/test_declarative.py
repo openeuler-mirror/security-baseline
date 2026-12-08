@@ -128,3 +128,42 @@ def test_declarative_item_lifecycle():
         assert "✓" in cc
     finally:
         shutil.rmtree(tmp)
+
+
+def test_build_declarative_items_conflict_first_wins():
+    """重复 id 时保留先加载者, 跳过后者并回调上报。"""
+    from declarative_item import build_declarative_items
+    tpl_a = {"name": "tpl-a", "path": "/a.json",
+             "data": {"id": 100, "description": "A", "severity": "high", "path": "/etc/a",
+                      "actions": [], "checks": [{"type": "shell_ok", "command": "true"}]}}
+    tpl_b = {"name": "tpl-b", "path": "/b.json",
+             "data": {"id": 100, "description": "B", "severity": "low", "path": "/etc/b",
+                      "actions": [], "checks": [{"type": "shell_ok", "command": "true"}]}}
+    conflicts = []
+    items = build_declarative_items(
+        [tpl_a, tpl_b],
+        on_conflict=lambda iid, old, new: conflicts.append((iid, old, new)))
+    assert len(items) == 1, "冲突 id 应只剩一项: %s" % list(items)
+    assert items[100][1] == "tpl-a", "应保留先加载的 tpl-a: %s" % items[100][1]
+    assert items[100][0].description == "A"
+    assert conflicts == [(100, "tpl-a", "tpl-b")], "应上报一次冲突: %s" % conflicts
+
+
+def test_build_declarative_items_no_conflict_no_callback():
+    """无冲突时不回调; 不传回调也能正常构建(向后兼容)。"""
+    from declarative_item import build_declarative_items
+    tpl_a = {"name": "tpl-a", "path": "/a.json",
+             "data": {"id": 100, "description": "A", "severity": "high", "path": "/etc/a",
+                      "actions": [], "checks": [{"type": "shell_ok", "command": "true"}]}}
+    tpl_b = {"name": "tpl-b", "path": "/b.json",
+             "data": {"id": 101, "description": "B", "severity": "low", "path": "/etc/b",
+                      "actions": [], "checks": [{"type": "shell_ok", "command": "true"}]}}
+    fired = []
+    items = build_declarative_items(
+        [tpl_a, tpl_b],
+        on_conflict=lambda iid, old, new: fired.append((iid, old, new)))
+    assert len(items) == 2
+    assert fired == [], "无冲突不应回调: %s" % fired
+    # 不传 on_conflict 也正常(默认 None)
+    items2 = build_declarative_items([tpl_a, tpl_b])
+    assert len(items2) == 2
