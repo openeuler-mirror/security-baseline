@@ -1287,7 +1287,7 @@ def get_firewall_status():
     result = {"firewalld": {}, "iptables": {}, "nftables": {}}
     # firewalld 状态
     if shutil.which("firewall-cmd"):
-        rc, out = _run("firewall-cmd --state 2>/dev/null", timeout=10)
+        rc, out = _run("firewall-cmd --state 2>/dev/null", timeout=8)
         result["firewalld"]["active"] = out and out[0].strip() == "running"
         rc, out = _run("systemctl is-enabled firewalld 2>/dev/null", timeout=5)
         result["firewalld"]["enabled"] = out[0].strip() if out and rc == 0 else "unknown"
@@ -1297,7 +1297,7 @@ def get_firewall_status():
             result["firewalld"]["default_zone"] = out[0].strip()
         # 活动 zone 与规则摘要
         if result["firewalld"]["active"]:
-            rc, out = _run("firewall-cmd --get-active-zones 2>/dev/null", timeout=10)
+            rc, out = _run("firewall-cmd --get-active-zones 2>/dev/null", timeout=8)
             zones = {}
             current_zone = None
             for line in out:
@@ -1314,7 +1314,7 @@ def get_firewall_status():
                         zones[current_zone]["sources"] = val.strip().split()
             result["firewalld"]["zones"] = zones
             # 各 zone 规则摘要(services/ports)
-            rc, out = _run("firewall-cmd --list-all 2>/dev/null", timeout=10)
+            rc, out = _run("firewall-cmd --list-all 2>/dev/null", timeout=8)
             services = []
             ports = []
             for line in out:
