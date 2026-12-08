@@ -43,7 +43,12 @@ def _ck_mode_equals(item_path, entry):
     """mode_equals: 文件权限等于指定值(八进制字符串)。"""
     if not os.path.exists(item_path):
         return False
-    target = int(str(entry["mode"]), 8)
+    # 八进制格式校验(与 action_executor._do_chmod 同款): 非法值(999/abc)
+    # 应明确报格式错误而非笼统的求值异常
+    try:
+        target = int(str(entry["mode"]), 8)
+    except (ValueError, TypeError):
+        return False
     current = stat.S_IMODE(os.stat(item_path).st_mode)
     return current == target
 
