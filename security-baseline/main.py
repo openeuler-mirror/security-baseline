@@ -911,7 +911,13 @@ def run(items, config):
                 "green",
             )
             # 快照轮转: 数量维度保留最近 N 个, 时间维度可选按天清理
+            # snapshot_max 范围防护(1~1000, 超范围回退默认 10):
+            # 0 会让 rotate_snapshots(0) 删掉所有快照(备份全失),
+            # 负数会让轮转逻辑异常, 超大值会让轮转永远不触发(快照无限堆积)
             max_snaps = getattr(config, "snapshot_max", 10)
+            if isinstance(max_snaps, bool) or not isinstance(max_snaps, (int, float)):
+                max_snaps = 10
+            max_snaps = max(1, min(int(max_snaps), 1000))
             max_age = getattr(config, "snapshot_max_age", None)
             deleted = rotate_snapshots(max_keep=max_snaps, max_age_days=max_age)
             if deleted:
