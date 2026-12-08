@@ -725,8 +725,8 @@ def list_processes(sort_by="cpu", limit=100):
     """
     limit = max(1, min(int(limit or 100), 500))
     processes = []
-    # ps aux 输出: USER PID %CPU %MEM VSZ RSS TTY STAT START TIME COMMAND
-    rc, out = _run("ps aux --no-headers 2>/dev/null | head -%d" % (limit * 2), timeout=15)
+    # ps aux 输出: USER PID %CPU %MEM VSZ RSS TTY STAT START TIME COMMAND(超时 12s 减少阻塞)
+    rc, out = _run("ps aux --no-headers 2>/dev/null | head -%d" % (limit * 2), timeout=12)
     for line in out:
         parts = line.split(None, 10)
         if len(parts) >= 11:
