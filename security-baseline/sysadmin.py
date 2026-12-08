@@ -1196,7 +1196,7 @@ def delete_cron_job(schedule, command, user=None):
     try:
         proc = subprocess.run(
             ["crontab", "-"] if not user else ["crontab", "-u", re.sub(r"[^a-zA-Z0-9_-]", "", user), "-"],
-            input=new_content, text=True, capture_output=True, timeout=15)
+            input=new_content, text=True, capture_output=True, timeout=12)
         success = proc.returncode == 0
     except (OSError, subprocess.TimeoutExpired) as e:
         return False, "写回 crontab 失败: %s" % e
