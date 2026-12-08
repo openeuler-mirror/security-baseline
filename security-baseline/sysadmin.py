@@ -531,7 +531,7 @@ def get_system_logs(source="journal", lines=100, unit=None, priority=None):
         if priority in ("emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"):
             cmd += " -p %s" % priority
         cmd += " 2>/dev/null"
-        rc, logs = _run(cmd, timeout=15)
+        rc, logs = _run(cmd, timeout=12)
     elif source == "dmesg":
         rc, logs = _run("dmesg 2>/dev/null | tail -%d" % lines, timeout=12)
     elif source == "file":
