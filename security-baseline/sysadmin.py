@@ -265,11 +265,11 @@ def get_service_status(name):
     if not name.endswith(".service"):
         name = name + ".service"
     result = {"name": name}
-    # is-active
-    rc, out = _run("systemctl is-active %s 2>/dev/null" % name)
+    # is-active(超时 8s 减少阻塞)
+    rc, out = _run("systemctl is-active %s 2>/dev/null" % name, timeout=8)
     result["status"] = out[0].strip() if out else "unknown"
-    # is-enabled
-    rc, out = _run("systemctl is-enabled %s 2>/dev/null" % name)
+    # is-enabled(超时 8s 减少阻塞)
+    rc, out = _run("systemctl is-enabled %s 2>/dev/null" % name, timeout=8)
     result["enabled"] = out[0].strip() if out and rc == 0 else "unknown"
     # 详细信息(PID/内存/启动时间, 超时 8s 减少阻塞)
     rc, out = _run(
