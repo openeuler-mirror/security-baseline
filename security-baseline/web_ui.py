@@ -1356,19 +1356,19 @@ function loadLogs() {
     if (d.entries.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6">暂无日志</td></tr>';
     d.entries.forEach(e => {
       if (type === 'daemon') {
-        html += '<tr><td>' + e.ts + '</td><td>' + (e.type === 'auto_fix' ? '自动加固' : '巡检摘要') + '</td>' +
-          '<td>' + (e.item_id || '-') + '</td><td>' + (e.description || '-') + '</td>' +
-          '<td><span class="badge ' + (e.result === 'success' ? 'ok' : 'fail') + '">' + (e.result || '-') + '</span></td>' +
-          '<td>' + (e.detail || '') + '</td></tr>';
+        html += '<tr><td>' + esc(e.ts) + '</td><td>' + (e.type === 'auto_fix' ? '自动加固' : '巡检摘要') + '</td>' +
+          '<td>' + esc(e.item_id || '-') + '</td><td>' + esc(e.description || '-') + '</td>' +
+          '<td><span class="badge ' + (e.result === 'success' ? 'ok' : 'fail') + '">' + esc(e.result || '-') + '</span></td>' +
+          '<td>' + esc(e.detail || '') + '</td></tr>';
       } else if (type === 'audit') {
-        html += '<tr><td>' + e.ts + '</td><td>' + e.action + '</td>' +
-          '<td>' + (e.item_id || '全部') + '</td><td>' + e.operator + '</td>' +
-          '<td><span class="badge ' + (e.result === 'success' ? 'ok' : 'fail') + '">' + e.result + '</span></td>' +
-          '<td>' + (e.snapshot || '-') + '</td></tr>';
+        html += '<tr><td>' + esc(e.ts) + '</td><td>' + esc(e.action) + '</td>' +
+          '<td>' + esc(e.item_id || '全部') + '</td><td>' + esc(e.operator) + '</td>' +
+          '<td><span class="badge ' + (e.result === 'success' ? 'ok' : 'fail') + '">' + esc(e.result) + '</span></td>' +
+          '<td>' + esc(e.snapshot || '-') + '</td></tr>';
       } else {
-        html += '<tr><td>' + e.ts + '</td><td>' + e.item_id + '</td>' +
-          '<td><code>' + e.command + '</code></td><td><code>' + (e.rollback || '-') + '</code></td>' +
-          '<td><span class="badge ' + (e.result === 'success' ? 'ok' : 'fail') + '">' + e.result + '</span></td></tr>';
+        html += '<tr><td>' + esc(e.ts) + '</td><td>' + esc(e.item_id) + '</td>' +
+          '<td><code>' + esc(e.command) + '</code></td><td><code>' + esc(e.rollback || '-') + '</code></td>' +
+          '<td><span class="badge ' + (e.result === 'success' ? 'ok' : 'fail') + '">' + esc(e.result) + '</span></td></tr>';
       }
     });
     html += '</tbody></table>';
@@ -1712,7 +1712,7 @@ function loadSysNetwork() {
     });
     html += '</tbody></table>';
     if ((net.dns || []).length > 0) {
-      html += '<h4 style="margin-top:16px">DNS 服务器</h4><p><code>' + net.dns.join('</code>, <code>') + '</code></p>';
+      html += '<h4 style="margin-top:16px">DNS 服务器</h4><p><code>' + (net.dns || []).map(esc).join('</code>, <code>') + '</code></p>';
     }
     if ((net.routes || []).length > 0) {
       html += '<h4 style="margin-top:16px">路由表(前10条)</h4><pre class="log-view">' + net.routes.slice(0, 10).join('\n') + '</pre>';
@@ -2045,7 +2045,7 @@ function loadIntegrity() {
     api('/api/system/integrity/watch-files'),
   ]).then(([integrity, watchFiles]) => {
     if (integrity.error) {
-      document.getElementById('integrityTable').innerHTML = '<div class="error">' + integrity.error +
+      document.getElementById('integrityTable').innerHTML = '<div class="error">' + esc(integrity.error) +
         '<br><button class="btn btn-primary" onclick="buildIntegrityBaseline()" style="margin-top:10px">📸 建立基线</button></div>';
       document.getElementById('integrityBadge').style.display = 'none';
       return;
@@ -2365,8 +2365,8 @@ function loadFirewall() {
     const fwActive = fw.firewalld && fw.firewalld.active;
     const fwBadge = fwActive ? '<span class="badge ok">运行中</span>' : '<span class="badge medium">未运行</span>';
     html += '<p><b>firewalld:</b> ' + fwBadge +
-      (fw.firewalld.default_zone ? ' 默认 zone: <code>' + fw.firewalld.default_zone + '</code>' : '') +
-      (fw.firewalld.enabled ? ' (自启: ' + fw.firewalld.enabled + ')' : '') + '</p>';
+      (fw.firewalld.default_zone ? ' 默认 zone: <code>' + esc(fw.firewalld.default_zone) + '</code>' : '') +
+      (fw.firewalld.enabled ? ' (自启: ' + esc(fw.firewalld.enabled) + ')' : '') + '</p>';
     // firewalld 放行策略
     if (fwActive) {
       const services = fw.firewalld.services || [];
@@ -3121,7 +3121,7 @@ function viewProcessDetail(pid) {
     if (tree.tree && tree.tree.length > 0) {
       html += '<h4>进程树(祖先链):</h4><div style="font-size:12px">';
       tree.tree.forEach((node, idx) => {
-        html += '<div style="margin-left:' + (idx * 16) + 'px">└─ ' + node.name + ' (PID ' + node.pid + ')' +
+        html += '<div style="margin-left:' + (idx * 16) + 'px">└─ ' + esc(node.name) + ' (PID ' + node.pid + ')' +
           (node.pid === detail.pid ? ' <span class="badge ok">当前</span>' : '') + '</div>';
       });
       html += '</div>';
@@ -3130,7 +3130,7 @@ function viewProcessDetail(pid) {
     if (tree.children && tree.children.length > 0) {
       html += '<h4 style="margin-top:12px">子进程(' + tree.children.length + ' 个):</h4><div style="font-size:12px">';
       tree.children.slice(0, 20).forEach(child => {
-        html += '<div>├─ ' + child.name + ' (PID ' + child.pid + ')</div>';
+        html += '<div>├─ ' + esc(child.name) + ' (PID ' + child.pid + ')</div>';
       });
       if (tree.children.length > 20) html += '<div>... 共 ' + tree.children.length + ' 个</div>';
       html += '</div>';
@@ -3206,10 +3206,10 @@ function loadSysNetConfig() {
     if (d.error) { document.getElementById('sysNetConfig').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     let html = '<p><b>当前主机名:</b> <code>' + (d.hostname || '-') + '</code></p>';
     if ((d.dns || []).length > 0) {
-      html += '<p><b>DNS 服务器:</b> <code>' + d.dns.join('</code>, <code>') + '</code></p>';
+      html += '<p><b>DNS 服务器:</b> <code>' + (d.dns || []).map(esc).join('</code>, <code>') + '</code></p>';
     }
     if ((d.resolv_conf || []).length > 0) {
-      html += '<h4 style="margin-top:12px">/etc/resolv.conf</h4><pre class="log-view">' + d.resolv_conf.join('\n') + '</pre>';
+      html += '<h4 style="margin-top:12px">/etc/resolv.conf</h4><pre class="log-view">' + esc(d.resolv_conf.join('\n')) + '</pre>';
     }
     if ((d.hosts || []).length > 0) {
       html += '<h4 style="margin-top:12px">/etc/hosts(前20行)</h4><pre class="log-view">' + d.hosts.slice(0, 20).join('\n') + '</pre>';
