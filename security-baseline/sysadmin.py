@@ -1704,8 +1704,8 @@ def list_certificates(paths=None, warn_days=30):
         elif os.path.isdir(path):
             try:
                 for root, _, files in os.walk(path):
-                    # 限制递归深度(防大目录扫描慢)
-                    if root.count(os.sep) - path.count(os.sep) > 3:
+                    # 限制递归深度(防大目录扫描慢, 从 3 层降到 2 层减少扫描时间)
+                    if root.count(os.sep) - path.count(os.sep) > 2:
                         continue
                     for fname in files:
                         if fname.lower().endswith((".crt", ".pem", ".cer", ".cert")):
