@@ -5,7 +5,7 @@ FROM centos:7
 # 维护者信息
 LABEL maintainer="security-baseline@ctyun.cn"
 LABEL description="security-baseline: Linux 系统安全基线加固工具"
-LABEL version="0.1.1-8"
+LABEL version="0.1.1-10"
 
 # 安装依赖(Python 3.6+ 与必要工具)
 RUN yum install -y \
@@ -51,8 +51,8 @@ RUN mkdir -p /etc/security-baseline \
 # 暴露端口(Web 面板默认 8080)
 EXPOSE 8080
 
-# 环境变量
-ENV PYTHONPATH=/opt/security-baseline/security-baseline
+# 环境变量(包结构拆分后模块在 4 个子包目录, PYTHONPATH 全部加入)
+ENV PYTHONPATH=/opt/security-baseline/security-baseline/sb_base:/opt/security-baseline/security-baseline/sb_extra:/opt/security-baseline/security-baseline/sb_improve:/opt/security-baseline/security-baseline/sb_site
 ENV SECURITY_BASELINE_CONFIG=/etc/security-baseline/security-baseline.cfg
 ENV SECURITY_BASELINE_LOG=/var/log/security-baseline
 ENV SECURITY_BASELINE_DATA=/var/lib/security-baseline
@@ -62,4 +62,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:8080/api/health || exit 1
 
 # 启动命令(Web 面板守护进程模式)
-CMD ["security-baseline", "--mode", "web", "--daemon", "--port", "8080"]
+# 用源码树里的 launcher 完整路径: launcher 靠 os.path.dirname(__file__) 定位
+# sb_base 等子包目录, 源码树路径下 dirname 恰为源码根(子包在其下), 可正常工作;
+# 若用 setup.py 装到 /usr/local/bin 的副本, dirname 下无子包会 exit(1)。
+CMD ["python3", "/opt/security-baseline/security-baseline/security-baseline-launcher", "--mode", "web", "--daemon", "--port", "8080"]
