@@ -11,11 +11,16 @@ security-baseline是天翼云科技有限公司孵化的自主创新项目，旨
 #### 快速开始
 
 ```bash
-# 安装(RPM 包)
+# 构建 RPM(产出 4 个子包: base/extra/improve/site)
 rpmbuild -ba security-baseline.spec
-yum install security-baseline-*.rpm
 
-# 启动 Web 面板
+# 按需安装(0.1.1-10 起拆分为 4 个子包, 详见 docs/PACKAGING.md):
+#   最小化(只要基础加固):     yum install security-baseline-0*.rpm
+#   全功能(含 Web 面板, 推荐): yum install security-baseline-site-0*.rpm
+#     (site 依赖 base+extra+improve, 自动带齐)
+yum install security-baseline-*.rpm   # 或一次装全部 4 个
+
+# 启动 Web 面板(需已装 security-baseline-site)
 security-baseline --mode web
 
 # 访问 Web 面板
@@ -56,11 +61,23 @@ security-baseline --mode web
 └─────────────────────────────────────────────────────────────┘
 ```
 
+**源码分包（0.1.1-10 起）**：代码按功能拆为 4 个子包目录，对应 4 个可独立安装的 RPM 子包：
+
+```
+security-baseline/
+├── sb_base/     # 基础包: 核心 CLI + 内置 22 加固项(其他包都依赖它)
+├── sb_extra/    # 扩展包: 等保 2.0/ID 200+ 共 170 扩展加固项(依赖 base)
+├── sb_improve/  # 增强包: 快照/定时/告警/审计/系统管理(依赖 base)
+└── sb_site/     # Web 包: HTTP 服务/118 API/面板/认证/沙箱(依赖 base+extra+improve)
+```
+
+> 按需安装，缺包优雅降级；详见 [docs/PACKAGING.md](docs/PACKAGING.md)。
+
 #### 功能特性
 
 - **192 个加固项**：22 个内置项 + 170 个扩展项（89 个等保 2.0 项 ID 340~428）
 - **118 个 API 端点**：RESTful 风格，JSON 响应，Bearer Token / Cookie 认证
-- **180 个单元测试**：覆盖 sysadmin 核心功能，100% 通过率，零依赖测试运行器
+- **277 个单元测试**：覆盖核心功能与安全回归，100% 通过率，零依赖测试运行器
 - **Web 面板**：加固项/快照/报告/策略/系统管理/告警通知/审计日志
 - **系统管理**：服务/进程/网络/日志/cron/防火墙/SELinux/软件包/更新/证书/完整性/性能/sysctl/终端/磁盘 IO/网络连接
 - **告警通知**：3 个渠道（企业微信/webhook/脚本）+ 7 个规则（加固失败/检测失败高危/完整性变更/证书到期/安全更新/磁盘满/服务失败）
@@ -107,12 +124,27 @@ security-baseline --mode web
 
 
 #### 安装教程
-##### rpm包安装
-1.  rpmbuild -ba *.spec
-2.  yum install security-baseline*.rpm
+##### rpm包安装(拆分为 4 个子包, 按需安装)
 
-#### 二进制安装
-make install
+1.  rpmbuild -ba *.spec   # 产出 base/extra/improve/site 4 个 RPM
+2.  按需安装:
+
+| 需求 | 安装命令 | 包含内容 |
+|------|----------|----------|
+| 最小化(基础加固) | `yum install security-baseline-0*.rpm` | 核心 CLI + 内置 ~22 项 |
+| 等保/扩展项 | `yum install security-baseline-extra-0*.rpm` | +等保 2.0/ID 200+ 共 170 项 |
+| 快照/告警/定时 | `yum install security-baseline-improve-0*.rpm` | +快照/告警/定时/审计 |
+| Web 面板(全功能) | `yum install security-baseline-site-0*.rpm` | 全部(自动带齐其他三包) |
+
+> 子包依赖: extra/improve 依赖 base; site 依赖 base+extra+improve。
+> 缺包优雅降级(如未装 extra 自动只用内置 22 项)。详见 [docs/PACKAGING.md](docs/PACKAGING.md)。
+
+#### 从源码运行(开发/调试)
+```bash
+cd security-baseline/
+python3 security-baseline-launcher --mode list   # launcher 自动回退源码路径
+python3 ../tests/run_tests.py                    # 跑测试
+```
 
 #### 使用说明
 
