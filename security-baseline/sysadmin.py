@@ -393,10 +393,10 @@ def get_network_connections(limit=100):
     """
     limit = max(1, min(int(limit or 100), 500))
     result = {"listening": [], "established": [], "established_count": 0}
-    # 监听端口(ss -tlnp 或 netstat)
-    rc, out = _run("ss -tlnp 2>/dev/null | head -%d" % limit, timeout=15)
+    # 监听端口(ss -tlnp 或 netstat, 超时 12s 减少阻塞)
+    rc, out = _run("ss -tlnp 2>/dev/null | head -%d" % limit, timeout=12)
     if not out:
-        rc, out = _run("netstat -tlnp 2>/dev/null | head -%d" % limit, timeout=15)
+        rc, out = _run("netstat -tlnp 2>/dev/null | head -%d" % limit, timeout=12)
     for line in out:
         if line.startswith(("tcp", "udp", "LISTEN")):
             parts = line.split()
@@ -407,8 +407,8 @@ def get_network_connections(limit=100):
                     "state": parts[1] if parts[0] in ("tcp", "udp") else "LISTEN",
                     "process": parts[-1] if "/" in parts[-1] else "",
                 })
-    # ESTABLISHED 连接数与明细
-    rc, out = _run("ss -tn state established 2>/dev/null | head -%d" % limit, timeout=15)
+    # ESTABLISHED 连接数与明细(超时 12s 减少阻塞)
+    rc, out = _run("ss -tn state established 2>/dev/null | head -%d" % limit, timeout=12)
     established = [l for l in out if l.strip() and not l.startswith(("State", "Netid"))]
     result["established"] = established[:50]  # 明细限 50 条
     result["established_count"] = len(established)
