@@ -246,8 +246,9 @@ class ENABLE_TTY_AUDIT(BaseFix):  # 启用 TTY 审计(记录终端会话)
             "-a entry,always -F arch=b64 -S execve -k tty-cmd",
             "-a entry,always -F arch=b32 -S execve -k tty-cmd",
         ]
-        with open(self.path, "w") as f:
-            f.write("\n".join(rules) + "\n")
+        # 原子写(audit 规则文件, 中断留半个配置会导致 auditd 加载失败)
+        from file_utils import atomic_write_text
+        atomic_write_text(self.path, "\n".join(rules) + "\n")
         run_shell("augenrules --load >/dev/null 2>&1 || systemctl restart auditd >/dev/null 2>&1", False)
 
     def recovery(self, backup_path=Initial_dir):

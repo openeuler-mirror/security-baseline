@@ -53,8 +53,9 @@ def _write_file_tracked(path, content):
             f.write(path)
     else:
         backup_file(Initial_dir, path)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(content)
+    # 原子写(横幅/配置文件, 中断留半个配置会导致登录提示异常或服务报错)
+    from file_utils import atomic_write_text
+    atomic_write_text(path, content)
 
 
 def _remove_or_restore(path, backup_path=Initial_dir):
