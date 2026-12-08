@@ -1398,9 +1398,9 @@ def get_selinux_status():
             result["mode"] = "enforcing" if enforce == "1" else "permissive"
         except (IOError, OSError):
             result["mode"] = "unknown"
-    # sestatus 详细信息(策略类型)
+    # sestatus 详细信息(策略类型, 超时 8s 减少阻塞)
     if shutil.which("sestatus"):
-        rc, out = _run("sestatus 2>/dev/null", timeout=10)
+        rc, out = _run("sestatus 2>/dev/null", timeout=8)
         for line in out:
             if ":" in line:
                 key, val = line.split(":", 1)
