@@ -266,8 +266,11 @@ class DEL_DANGER_FILE(BaseFix):  # 删除对系统安全构成威胁的文件
                 safe_name = fpath.replace("/", "__")
                 run_shell("cp -p %s %s/%s 2>/dev/null" % (
                     shlex.quote(fpath), backup_dir, safe_name), False)
-        run_shell('find / -type f -name ".netrc"  2>/dev/null | xargs rm -f')
-        run_shell('find / -type f -name ".rhosts" 2>/dev/null | xargs rm -f')
+        # -print0 | xargs -0(NUL 分隔防文件名注入): 旧实现空格分隔,
+        # 文件名含空格/换行时 xargs 按空白拆分会误删其他文件
+        # (如 '/home/user/.netrc backup.txt' 会拆成两条, 误删 backup.txt)
+        run_shell('find / -type f -name ".netrc" -print0 2>/dev/null | xargs -0 rm -f')
+        run_shell('find / -type f -name ".rhosts" -print0 2>/dev/null | xargs -0 rm -f')
 
     def recovery(self, backup_path=Initial_dir):
         # 从备份恢复被删除的 .netrc/.rhosts 文件
