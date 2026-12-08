@@ -44,14 +44,13 @@ try:
         dengbao_data_ext,
     )
 except ImportError as _ext_import_err:
-    # 扩展模块导入失败: 打印明确警告而非静默降级, 避免
-    # pyinstaller 打包漏 hidden-import 时 _EXT_MODULES=() 静默丢 80+ 项
-    # 难以排查。打包环境(sys.frozen)下丢项后果更严重, 额外标注。
-    import sys as _sys
-    _frozen = getattr(_sys, "frozen", False)
-    print("[扩展加固项警告] 扩展模块导入失败, 扩展项不可用: %s%s" % (
-        _ext_import_err,
-        " (pyinstaller 打包环境, 检查 spec --hidden-import)" if _frozen else ""))
+    # 扩展模块导入失败: 打印明确警告而非静默降级。
+    # 分包安装场景(0.1.1-10 起纯源码运行, 不再 pyinstaller 打包二进制):
+    # 未安装 security-baseline-extra 子包时扩展模块文件不存在,
+    # _EXT_MODULES=() 优雅降级为内置 22 项, 属预期行为(非 bug);
+    # 但若是 base+extra 已装却仍导入失败(如文件损坏/语法错), 警告可快速定位。
+    print("[扩展加固项警告] 扩展模块导入失败, 扩展项不可用(若已装 security-baseline-extra 请检查文件完整性): %s" % (
+        _ext_import_err,))
     _EXT_MODULES = ()
 
 # catch_items 结果缓存: 加固项类在进程生命周期内不会变, 重复反射
