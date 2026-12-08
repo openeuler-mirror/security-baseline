@@ -232,10 +232,26 @@ def list_services(unit_type="service", limit=200):
                 "sub": parts[3] if len(parts) > 3 else "",
                 "description": parts[4] if len(parts) > 4 else "",
             })
-    # 补充 enabled 状态(批量查询, 性能考虑只查前 50 个)
-    for svc in services[:50]:
-        rc, out = _run("systemctl is-enabled %s 2>/dev/null" % svc["name"], timeout=5)
-        svc["enabled"] = out[0].strip() if out and rc == 0 else "unknown"
+    # 补充 enabled 状态(批量查询优化: 单次 systemctl is-enabled 多个服务名,
+    # 替代前 50 个服务逐个查询(50 次 systemctl 调用), 性能提升 ~50x)
+    if services:
+        # 只查前 50 个(防响应过大与超时)
+        query_services = services[:50]
+        names = [svc["name"] for svc in query_services]
+        # 批量查询: systemctl is-enabled svc1 svc2 svc3...(单次调用, 输出逐行对应)
+        rc, out = _run("systemctl is-enabled %s 2>/dev/null" % " ".join(names), timeout=15)
+        enabled_map = {}
+        if rc == 0 and out:
+            # 输出逐行对应输入顺序(成功行=enabled/disabled/static, 失败行=错误信息)
+            lines = [l.strip() for l in out]
+            for i, name in enumerate(names):
+                if i < len(lines) and lines[i] in ("enabled", "disabled", "static", "indirect", "generated", "transient"):
+                    enabled_map[name] = lines[i]
+                else:
+                    enabled_map[name] = "unknown"
+        # 填充 enabled 状态(未查到默认 unknown)
+        for svc in query_services:
+            svc["enabled"] = enabled_map.get(svc["name"], "unknown")
     return services
 
 
