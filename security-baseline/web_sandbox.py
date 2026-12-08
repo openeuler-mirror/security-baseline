@@ -131,9 +131,15 @@ def _shallow_copy(src, dest, max_depth=2, _depth=0):
 
 
 def _validate_path(root, path):
-    """校验路径是否在隔离环境内(防逃逸到真实系统)。"""
-    abs_path = os.path.abspath(os.path.join(root, path.lstrip("/")))
-    if not abs_path.startswith(os.path.abspath(root)):
+    """校验路径是否在隔离环境内(防逃逸到真实系统)。
+
+    修复符号链接绕过: abspath 只做字符串规范化不解析软链,
+    沙箱内若有指向 /etc 的软链, /link/passwd 能通过前缀校验
+    但实际读写真实 /etc/passwd; 改用 realpath 解析软链后校验。
+    """
+    root_real = os.path.realpath(root)
+    abs_path = os.path.realpath(os.path.join(root_real, path.lstrip("/")))
+    if abs_path != root_real and not abs_path.startswith(root_real + os.sep):
         raise SandboxError("路径逃逸: %s 不在隔离环境内" % path)
     return abs_path
 
@@ -153,6 +159,12 @@ def exec_command(sandbox_id, command, timeout=30):
     if sandbox_id not in _active_sandboxes:
         raise SandboxError("隔离环境 '%s' 不存在或已超时销毁" % sandbox_id)
     root = _active_sandboxes[sandbox_id]["root"]
+
+    # timeout 范围防护(与 sysadmin.exec_terminal 同款): 负数抛 ValueError,
+    # 0 立即超时无意义, 超大值长时间占用 worker 线程; 钳制到 1~300 秒
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        timeout = 30
+    timeout = max(1, min(int(timeout), 300))
 
     # 安全约束: 命令在隔离环境根目录执行, PATH 限制在隔离环境
     env = {
