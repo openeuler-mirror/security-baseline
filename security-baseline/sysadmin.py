@@ -1527,8 +1527,8 @@ def list_updates(limit=100, security_only=False):
                     for token in line.split():
                         if token and not token.startswith(("RHSA", "CTSA", "CVE", "Important", "Moderate", "Low")):
                             security_pkgs.add(token.split(".")[0].split("-")[0])
-        # yum check-update 可更新列表
-        rc, out = _run("yum check-update --quiet 2>/dev/null | head -%d" % (limit * 2), timeout=60)
+        # yum check-update 可更新列表(超时 45s 减少阻塞)
+        rc, out = _run("yum check-update --quiet 2>/dev/null | head -%d" % (limit * 2), timeout=45)
         for line in out:
             line = line.strip()
             if not line or line.startswith(("Loaded", "Loading", "Last", "Obsoleting", "Security", "updateinfo")):
@@ -1555,7 +1555,7 @@ def list_updates(limit=100, security_only=False):
     # apt(Debian/Ubuntu)
     elif shutil.which("apt"):
         pm = "apt"
-        rc, out = _run("apt list --upgradable 2>/dev/null | grep -v '^Listing' | head -%d" % (limit * 2), timeout=30)
+        rc, out = _run("apt list --upgradable 2>/dev/null | grep -v '^Listing' | head -%d" % (limit * 2), timeout=25)
         for line in out:
             line = line.strip()
             if not line:
