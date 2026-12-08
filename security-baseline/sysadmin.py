@@ -2123,6 +2123,14 @@ def add_watch_file(path):
     """
     if not path or not path.startswith("/"):
         return False, "非法路径(必须是绝对路径): %s" % path
+    # 路径规范化与穿越防护: /etc/../proc/1/environ 这类含 .. 段的路径
+    # 能通过 startswith('/') 校验但语义混乱, 且规范化后与已有监控项
+    # 去重一致(同文件不会因写法不同被重复监控)
+    path = os.path.normpath(path)
+    if ".." in path.split(os.sep):
+        return False, "非法路径(不允许 .. 穿越段): %s" % path
+    if not path.startswith("/"):
+        return False, "非法路径(规范化后非绝对路径): %s" % path
     baseline = _load_baseline()
     if path in baseline:
         return False, "文件已在监控列表: %s" % path
