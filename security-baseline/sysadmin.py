@@ -1357,9 +1357,9 @@ def get_firewall_status():
     else:
         result["iptables"]["rules_count"] = 0
         result["iptables"]["chains"] = []
-    # nftables 状态
+    # nftables 状态(超时 8s 减少阻塞)
     if shutil.which("nft"):
-        rc, out = _run("nft list tables 2>/dev/null", timeout=10)
+        rc, out = _run("nft list tables 2>/dev/null", timeout=8)
         tables = [l.strip() for l in out if l.strip()]
         result["nftables"]["active"] = len(tables) > 0
         result["nftables"]["tables_count"] = len(tables)
