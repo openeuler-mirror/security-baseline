@@ -922,7 +922,13 @@ def run(items, config):
         # 危险项强制串行放最后; 非 dry-run 且非 sandbox 且多于 1 项时启用。
         # 默认: 超过 parallel_auto_threshold(默认 4) 项时自动并行,
         # --parallel 强制开启, --no-parallel 强制关闭
+        # parallel_auto_threshold 范围防护(1~100, 超范围回退默认 4):
+        # 负数/0 会让所有项(含单一项)恒自动并行(阈值判断恒真, 语义失效),
+        # 超大值会让并行永远不触发(阈值失效), 都不是用户预期
         parallel_threshold = getattr(config, "parallel_auto_threshold", 4)
+        if isinstance(parallel_threshold, bool) or not isinstance(parallel_threshold, (int, float)):
+            parallel_threshold = 4
+        parallel_threshold = max(1, min(int(parallel_threshold), 100))
         use_parallel = (
             (getattr(config, "parallel", False) or total_fix > parallel_threshold)
             and not getattr(config, "no_parallel", False)
