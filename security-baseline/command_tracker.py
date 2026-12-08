@@ -87,26 +87,29 @@ def record_command(item_id, command, rollback=None, result="success"):
 
 
 def get_commands(item_id=None, limit=100):
-    """读取命令记录, 支持按 item_id 过滤(倒序, 最新在前)。"""
+    """读取命令记录, 支持按 item_id 过滤(倒序, 最新在前)。
+
+    流式读 + deque 保留最近 limit 个匹配项(修复 readlines 全量读 OOM
+    风险): 记录文件为追加型 JSONL, 长期运行可积累很大, 而调用方只要
+    最新 N 条匹配; deque(maxlen) 内存恒定, 与全量读+倒序取前 N 等价。
+    """
     if not os.path.exists(TRACK_FILE):
         return []
+    from collections import deque
+    matches = deque(maxlen=limit)
     with open(TRACK_FILE, encoding="utf-8") as f:
-        lines = f.readlines()
-    result = []
-    for line in reversed(lines):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            entry = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if item_id is not None and entry.get("item_id") != item_id:
-            continue
-        result.append(entry)
-        if len(result) >= limit:
-            break
-    return result
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if item_id is not None and entry.get("item_id") != item_id:
+                continue
+            matches.append(entry)
+    return list(reversed(matches))
 
 
 def rollback_item(item_id, dry_run=False):

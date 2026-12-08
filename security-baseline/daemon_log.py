@@ -99,13 +99,21 @@ def clear_log():
 
 
 def read_log(limit=50):
-    """读取最近 limit 条日志(倒序)。"""
+    """读取最近 limit 条日志(倒序)。
+
+    流式读 + deque 保留最后 limit 行(修复 readlines 全量读 OOM 风险):
+    日志为追加型 JSONL, 长期运行可达数百 MB, 而只要尾部 N 条;
+    deque(maxlen) 内存恒定, 与全量读+取尾 N 行语义完全等价。
+    """
     if not os.path.exists(LOG_FILE):
         return []
+    from collections import deque
+    tail = deque(maxlen=limit)
     with open(LOG_FILE, encoding="utf-8") as f:
-        lines = f.readlines()
+        for line in f:
+            tail.append(line)
     result = []
-    for line in reversed(lines[-limit:]):
+    for line in reversed(tail):
         line = line.strip()
         if not line:
             continue
