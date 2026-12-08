@@ -75,6 +75,20 @@ def save_jobs(jobs):
     os.replace(tmp, SCHEDULE_FILE)
 
 
+def _sanitize_item_ids(item_ids):
+    """清洗加固项 ID 列表: 只保留正整数, 其他类型静默丢弃。
+
+    与 groups._sanitize_item_ids 同款数据卫生: 字符串/None/负数/bool
+    元素原样持久化后与 items 字典(int 键)永不匹配, 任务执行时找不到项。
+    """
+    result = set()
+    for iid in item_ids or []:
+        if isinstance(iid, bool) or not isinstance(iid, int) or iid <= 0:
+            continue
+        result.add(iid)
+    return sorted(result)
+
+
 def add_job(action, item_ids, run_at, snapshot=None, repeat=0):
     """新增一个任务, 返回 job dict。
 
@@ -84,15 +98,25 @@ def add_job(action, item_ids, run_at, snapshot=None, repeat=0):
       run_at    执行时间(epoch 秒)
       snapshot  cancel 动作专用快照 ID
       repeat    重复间隔秒数, 0 表示一次性
+
+    输入校验(修复校验缺口):
+      run_at  必须为数字且 > 0(字符串 epoch 会在调度比较时 TypeError 崩调度器);
+      repeat  必须为数字且 >= 0(负数间隔语义混乱, 会每轮疯转执行);
+      item_ids 经 _sanitize_item_ids 清洗(防脏元素持久化后任务找不到项)。
+    非法输入抛 ValueError(API 层已捕获转 400/500, CLI 层直接报错)。
     """
+    if isinstance(run_at, bool) or not isinstance(run_at, (int, float)) or run_at <= 0:
+        raise ValueError("非法 run_at: %r(必须为正数 epoch 秒)" % (run_at,))
+    if isinstance(repeat, bool) or not isinstance(repeat, (int, float)) or repeat < 0:
+        raise ValueError("非法 repeat: %r(必须为 >= 0 的秒数)" % (repeat,))
     jobs = load_jobs()
     job = {
         "job_id": _new_job_id(),
         "action": action,
-        "item_ids": list(item_ids),
+        "item_ids": _sanitize_item_ids(item_ids),
         "run_at": run_at,
         "snapshot": snapshot,
-        "repeat": repeat,
+        "repeat": int(repeat),
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "status": STATUS_PENDING,
         "result": "",
