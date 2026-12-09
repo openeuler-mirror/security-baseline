@@ -491,6 +491,7 @@ tr:hover { background: #f8f9fa; }
           <button class="btn btn-sm btn-warning" onclick="showMaintenanceModal()" title="维护窗口: 指定时长内抑制所有告警发送(运维变更/批量加固防告警风暴)" style="margin-left:8px">🛠️ 维护窗口</button>
         </div>
         <div id="maintenanceBanner" style="display:none"></div>
+        <div id="alertStatsCards" style="margin-bottom:14px"></div>
         <div id="alertChannelsTable"><div class="loading">加载中...</div></div>
         <div id="alertCheckResult" style="display:none;margin-top:14px"></div>
         <div id="alertRulesTable" style="margin-top:16px"><div class="loading">加载中...</div></div>
@@ -3712,11 +3713,61 @@ function _handleAlertConfigFile(input) {
 
 let alertConfigData = null;
 
+// 告警统计看板(0.1.1-12 功能拓展): 级别分布/发送率/24h 趋势迷你柱图
+// 失败不阻断(catch 清空容器), 历史为空时显示引导提示
+function loadAlertStats() {
+  const container = document.getElementById('alertStatsCards');
+  if (!container) return;
+  api('/api/system/alerts/stats?hours=24').then(d => {
+    if (d.error) { container.innerHTML = ''; return; }
+    if (!d.total) {
+      container.innerHTML = '<div style="background:#f8f9fa;border:1px dashed #dfe4ea;border-radius:6px;padding:14px;text-align:center;color:#95a5a6;font-size:13px">最近 24 小时无告警记录 ✓ 系统运行平稳</div>';
+      return;
+    }
+    const bl = d.by_level || {};
+    const levelColors = {critical: '#c0392b', high: '#e67e22', medium: '#3498db', low: '#95a5a6'};
+    const levelNames = {critical: '严重', high: '高危', medium: '中等', low: '低'};
+    // 级别分布卡片(有色块 + 计数)
+    let levelCards = '';
+    ['critical', 'high', 'medium', 'low'].forEach(lv => {
+      const n = bl[lv] || 0;
+      if (n <= 0) return;
+      levelCards += '<div style="flex:1;min-width:90px;background:#fff;border:1px solid #ecf0f1;border-left:4px solid ' + levelColors[lv] + ';border-radius:6px;padding:10px 12px">' +
+        '<div style="font-size:22px;font-weight:700;color:' + levelColors[lv] + '">' + n + '</div>' +
+        '<div style="font-size:12px;color:#7f8c8d">' + levelNames[lv] + '</div></div>';
+    });
+    // 发送率卡片
+    const rateColor = d.send_rate >= 80 ? '#27ae60' : (d.send_rate >= 50 ? '#e67e22' : '#95a5a6');
+    const rateCard = '<div style="flex:1;min-width:110px;background:#fff;border:1px solid #ecf0f1;border-left:4px solid ' + rateColor + ';border-radius:6px;padding:10px 12px">' +
+      '<div style="font-size:22px;font-weight:700;color:' + rateColor + '">' + d.send_rate + '%</div>' +
+      '<div style="font-size:12px;color:#7f8c8d">发送率(' + d.sent + '/' + d.total + ')</div></div>';
+    // 24h 趋势迷你柱图(SVG, 复用现有风格; 峰值着色)
+    const hourly = d.hourly || [];
+    const maxCount = Math.max(1, Math.max.apply(null, hourly));
+    const chartW = 560, chartH = 56, barGap = 2;
+    const barW = Math.max(2, Math.floor((chartW - barGap * (hourly.length - 1)) / Math.max(1, hourly.length)));
+    let bars = '';
+    hourly.forEach((c, i) => {
+      const h = c <= 0 ? 1 : Math.max(2, Math.round((c / maxCount) * (chartH - 14)));
+      const x = i * (barW + barGap);
+      const y = chartH - h;
+      const color = c >= maxCount * 0.7 ? '#e74c3c' : (c > 0 ? '#3498db' : '#ecf0f1');
+      bars += '<rect x="' + x + '" y="' + y + '" width="' + barW + '" height="' + h + '" fill="' + color + '" rx="1"><title>' + i + 'h 前: ' + c + ' 条</title></rect>';
+    });
+    const trend = '<div style="background:#fff;border:1px solid #ecf0f1;border-radius:6px;padding:10px 12px;margin-top:10px">' +
+      '<div style="font-size:12px;color:#7f8c8d;margin-bottom:6px">24 小时告警趋势(左旧右新, 共 ' + d.total + ' 条, 已发送 ' + d.sent + ' / 抑制 ' + d.suppressed + ')</div>' +
+      '<svg width="100%" height="' + chartH + '" viewBox="0 0 ' + chartW + ' ' + chartH + '" style="display:block">' + bars + '</svg></div>';
+    container.innerHTML = '<div style="display:flex;gap:10px;flex-wrap:wrap">' + levelCards + rateCard + '</div>' + trend;
+  }).catch(() => { container.innerHTML = ''; });
+}
+
 function loadAlertConfig() {
   api('/api/system/alerts/config').then(d => {
     if (d.error) { document.getElementById('alertChannelsTable').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     alertConfigData = d;
     renderAlertChannels(d.channels || {});
+    // 统计看板(0.1.1-12): 并行加载, 失败不阻断
+    loadAlertStats();
     // 并行拉静默+升级状态(任一失败不阻断规则表渲染, 徽章缺失可接受)
     const silP = api('/api/system/alerts/silence').catch(() => ({}));
     const escP = api('/api/system/alerts/escalation').catch(() => ({}));
