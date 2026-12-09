@@ -2964,6 +2964,135 @@ def restore_alert_config_backup():
         return False, "恢复备份失败: %s" % e
 
 
+def export_alert_config():
+    """导出告警配置为 JSON 字符串(多机同步/备份, 0.1.1-12 功能拓展)。
+
+    返回 (success, json_str_or_error)。导出内容 = 当前生效配置(深合并默认后),
+    附 _meta 元信息(版本/导出时间/主机名)便于追溯; 不含冷却/维护等运行时状态。
+    """
+    try:
+        config = _load_alert_config()
+        import platform
+        payload = {
+            "_meta": {
+                "type": "security-baseline-alert-config",
+                "version": 1,
+                "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "hostname": platform.node(),
+            },
+            "channels": config.get("channels", {}),
+            "rules": config.get("rules", {}),
+        }
+        # 顶层标量键(如 maintenance_until/cooldown_seconds)一并导出(运行时态的除外)
+        for k, v in config.items():
+            if k in ("channels", "rules"):
+                continue
+            if isinstance(v, (int, float, str, bool)) or v is None:
+                payload[k] = v
+        return True, json.dumps(payload, ensure_ascii=False, indent=2)
+    except Exception as e:
+        return False, "导出告警配置失败: %s" % e
+
+
+def import_alert_config(json_str):
+    """从 JSON 字符串导入告警配置(多机同步/还原, 0.1.1-12 功能拓展)。
+
+    安全校验(防导入恶意/损坏配置导致告警失联):
+      1. 必须是合法 JSON 且为 dict;
+      2. channels/rules 必须是 dict, 渠道名/规则名限已知集合;
+      3. 渠道字段走与 update_alert_channel 相同的白名单 + 启用时格式校验;
+      4. 规则仅允许 enabled/level/cooldown_seconds 字段, level 限枚举值;
+      5. 导入前自动备份(.bak), 失败可用 restore_alert_config_backup 回滚。
+    返回 (success, message)。高危操作记录审计日志。
+    """
+    try:
+        data = json.loads(json_str)
+    except (json.JSONDecodeError, ValueError) as e:
+        return False, "导入内容不是合法 JSON: %s" % e
+    if not isinstance(data, dict):
+        return False, "导入内容必须是 JSON 对象"
+    # 兼容两种格式: 带 _meta 包装(export 产出) 或 纯 channels/rules 对象
+    channels = data.get("channels")
+    rules = data.get("rules")
+    if channels is None and rules is None:
+        return False, "导入内容缺少 channels/rules 字段(不是有效的告警配置导出)"
+    if channels is not None and not isinstance(channels, dict):
+        return False, "channels 必须是对象"
+    if rules is not None and not isinstance(rules, dict):
+        return False, "rules 必须是对象"
+
+    config = _load_alert_config()
+    changed = []  # 记录实际变更项(审计详情)
+
+    # 导入渠道配置(白名单字段 + 启用格式校验, 与 update_alert_channel 一致)
+    if channels:
+        valid_channels = ("wecom", "webhook", "script")
+        allowed_fields = {
+            "wecom": ("enabled", "webhook_keys"),
+            "webhook": ("enabled", "url"),
+            "script": ("enabled", "path"),
+        }
+        for ch, settings in channels.items():
+            if ch not in valid_channels:
+                return False, "非法通知渠道: %s(支持 %s)" % (ch, "/".join(valid_channels))
+            if not isinstance(settings, dict):
+                return False, "渠道 %s 配置必须是对象" % ch
+            if ch not in config["channels"]:
+                config["channels"][ch] = dict(DEFAULT_ALERT_CONFIG["channels"].get(ch, {}))
+            # 启用时格式校验(防导入坏 URL 导致告警失联)
+            merged = dict(config["channels"][ch])
+            for key, val in settings.items():
+                if key in allowed_fields.get(ch, ()):
+                    merged[key] = val
+            if merged.get("enabled"):
+                valid, verr = _validate_alert_channel_config(ch, merged, config["channels"][ch])
+                if not valid:
+                    return False, "渠道 %s 配置格式错误: %s" % (ch, verr)
+            for key, val in settings.items():
+                if key in allowed_fields.get(ch, ()):
+                    config["channels"][ch][key] = val
+            changed.append("渠道:%s" % ch)
+
+    # 导入规则配置(字段白名单 + level 枚举校验)
+    if rules:
+        valid_levels = ("critical", "high", "medium", "low")
+        for name, rule in rules.items():
+            if name not in config["rules"]:
+                return False, "非法告警规则: %s" % name
+            if not isinstance(rule, dict):
+                return False, "规则 %s 配置必须是对象" % name
+            if "enabled" in rule:
+                config["rules"][name]["enabled"] = bool(rule["enabled"])
+            if "level" in rule:
+                if rule["level"] not in valid_levels:
+                    return False, "规则 %s 非法级别: %s(支持 %s)" % (
+                        name, rule["level"], "/".join(valid_levels))
+                config["rules"][name]["level"] = rule["level"]
+            if "cooldown_seconds" in rule:
+                try:
+                    cd = int(rule["cooldown_seconds"])
+                    config["rules"][name]["cooldown_seconds"] = max(0, min(cd, 86400))
+                except (TypeError, ValueError):
+                    return False, "规则 %s 冷却秒数非法: %r" % (name, rule["cooldown_seconds"])
+            changed.append("规则:%s" % name)
+
+    ok, msg = _save_alert_config(config)
+    if not ok:
+        return False, msg
+    # 审计日志(高危操作, 记录变更项与来源主机)
+    try:
+        import audit_log
+        meta_host = ""
+        if isinstance(data.get("_meta"), dict):
+            meta_host = "(来源主机: %s)" % data["_meta"].get("hostname", "?")
+        audit_log.record("import_alert_config", 0, "success",
+                         detail="导入告警配置%s, 变更: %s" % (meta_host, ", ".join(changed) or "无"))
+    except Exception:
+        pass
+    return True, "告警配置导入成功(变更 %d 项: %s), 已自动备份" % (
+        len(changed), ", ".join(changed) or "无")
+
+
 def _ssrf_blocked_host(url):
     """检测 URL 是否指向云元数据端点(SSRF 主要危害源)。
 
