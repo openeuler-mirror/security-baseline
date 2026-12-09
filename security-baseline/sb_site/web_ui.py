@@ -3444,6 +3444,18 @@ function showRuleEditor(ruleName) {
   levels.forEach(function(lv) {
     optionsHtml += '<option value="' + lv[0] + '" ' + (lv[0] === currentLevel ? 'selected' : '') + '>' + lv[1] + '</option>';
   });
+  // 阈值编辑(0.1.1-11 功能优化): disk_full/cert_expiring 规则暴露阈值配置
+  // (阈值存 policy alert.*, 与后端告警检查共用同一阈值源)
+  let thresholdHtml = '';
+  if (ruleName === 'disk_full') {
+    const curThreshold = (policyData && policyData.policy && policyData.policy.alert && policyData.policy.alert.disk_percent) || 90;
+    thresholdHtml = '<div class="form-group"><label>磁盘使用率告警阈值(%, 50~99)</label>' +
+      '<input id="reThreshold" type="number" min="50" max="99" value="' + curThreshold + '" style="width:100px"></div>';
+  } else if (ruleName === 'cert_expiring') {
+    const curThreshold = (policyData && policyData.policy && policyData.policy.alert && policyData.policy.alert.cert_days) || 30;
+    thresholdHtml = '<div class="form-group"><label>证书到期告警阈值(天, 1~365)</label>' +
+      '<input id="reThreshold" type="number" min="1" max="365" value="' + curThreshold + '" style="width:100px"></div>';
+  }
   const html = '<h3>编辑告警规则</h3>' +
     '<p style="margin-bottom:4px"><code style="font-size:13px;background:#f0f0f0;padding:2px 8px;border-radius:3px">' + esc(ruleName) + '</code></p>' +
     '<p style="color:#7f8c8d;font-size:13px;margin-bottom:12px">' + (rule.description || '-') + '</p>' +
@@ -3451,6 +3463,7 @@ function showRuleEditor(ruleName) {
       '<b>触发条件:</b> ' + (triggerHints[ruleName] || '满足该规则定义的检测条件时触发') + '</div>' +
     '<div class="form-group"><label style="font-weight:normal"><input type="checkbox" id="reEnabled" ' + (enabled ? 'checked' : '') + '> 启用该规则(禁用后不再发送此类告警)</label></div>' +
     '<div class="form-group"><label>告警级别(决定推送优先级与展示颜色)</label><select id="reLevel">' + optionsHtml + '</select></div>' +
+    thresholdHtml +
     '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">' +
     '<button class="btn" onclick="hideModal()">取消</button>' +
     '<button class="btn btn-primary" onclick="saveRuleEditor(\'' + ruleName + '\')">保存</button></div>';
@@ -3460,15 +3473,38 @@ function showRuleEditor(ruleName) {
 function saveRuleEditor(ruleName) {
   const enabled = document.getElementById('reEnabled').checked;
   const level = document.getElementById('reLevel').value;
-  // 一次请求同时保存启用状态+级别(后端 update_alert_rule 支持多字段 settings)
-  api('/api/system/alerts/rule', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({rule: ruleName, settings: {enabled: enabled, level: level}})}).then(d => {
-    showToast(d.message || d.error, d.error ? 'error' : 'success');
-    if (!d.error) {
-      hideModal();
-      loadAlertConfig();
-    }
-  });
+  // 阈值保存(0.1.1-11 功能优化): disk_full/cert_expiring 先同步 policy alert.*
+  const thresholdEl = document.getElementById('reThreshold');
+  const doSaveRule = () => {
+    // 一次请求同时保存启用状态+级别(后端 update_alert_rule 支持多字段 settings)
+    api('/api/system/alerts/rule', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({rule: ruleName, settings: {enabled: enabled, level: level}})}).then(d => {
+      showToast(d.message || d.error, d.error ? 'error' : 'success');
+      if (!d.error) {
+        hideModal();
+        loadAlertConfig();
+      }
+    });
+  };
+  if (thresholdEl) {
+    const thresholdVal = parseInt(thresholdEl.value);
+    const policyKey = ruleName === 'disk_full' ? 'alert.disk_percent' : 'alert.cert_days';
+    // 先保存阈值到 policy(与后端告警检查共用阈值源), 再保存规则启用/级别
+    api('/api/policy', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({key: policyKey, value: thresholdVal})}).then(d => {
+      if (d.error) {
+        showToast('阈值保存失败: ' + d.error, 'error');
+        return;
+      }
+      // 阈值保存成功后同步 policyData 缓存(下次编辑读到新值)
+      if (policyData && policyData.policy && policyData.policy.alert) {
+        policyData.policy.alert[policyKey.split('.')[1]] = thresholdVal;
+      }
+      doSaveRule();
+    });
+  } else {
+    doSaveRule();
+  }
 }
 
 // 告警规则级别设置弹窗(critical/high/medium/low)
