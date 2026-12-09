@@ -231,6 +231,15 @@ def api_item_detail(request):
                 })
     except Exception:
         pass
+    # 负面影响提示(0.1.1-12 功能拓展): 修改可能造成的负面影响,
+    # 供详情弹窗"⚠️ 潜在影响"折叠区展示, 加固前知晓风险;
+    # 软依赖 item_impacts 缺失时返回通用提示(不阻断详情接口)
+    impact = ""
+    try:
+        from item_impacts import get_item_impact
+        impact = get_item_impact(fid, item)
+    except Exception:
+        impact = "修改系统配置可能存在风险, 加固前已自动创建快照可回滚(--mode restore)。"
     return _json({
         "id": fid,
         "name": items[fid][1],
@@ -242,6 +251,7 @@ def api_item_detail(request):
         "current_config": _safe_current_config(item),
         "change_plan": change_plan,
         "policy_keys": policy_keys,
+        "impact": impact,
     })
 
 
