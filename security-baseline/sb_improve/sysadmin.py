@@ -3087,11 +3087,20 @@ def update_alert_rule(rule_name, settings):
     config = _load_alert_config()
     if rule_name not in config["rules"]:
         return False, "告警规则不存在: %s(支持 %s)" % (rule_name, "/".join(config["rules"].keys()))
-    # 更新字段(仅允许 enabled/level, 防注入)
+    # 更新字段(仅允许 enabled/level/cooldown_seconds, 防注入)
     if "enabled" in settings:
         config["rules"][rule_name]["enabled"] = bool(settings["enabled"])
     if "level" in settings and settings["level"] in ("critical", "high", "medium", "low"):
         config["rules"][rule_name]["level"] = settings["level"]
+    # 冷却秒数(0.1.1-12): 类型守卫 bool 先于 int + 范围钳制 0~86400
+    if "cooldown_seconds" in settings:
+        cd = settings["cooldown_seconds"]
+        if isinstance(cd, bool) or not isinstance(cd, int):
+            try:
+                cd = int(cd)
+            except (TypeError, ValueError):
+                cd = 0
+        config["rules"][rule_name]["cooldown_seconds"] = max(0, min(cd, 86400))
     ok, msg = _save_alert_config(config)
     if ok:
         try:
