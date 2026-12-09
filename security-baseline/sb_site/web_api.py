@@ -1602,6 +1602,16 @@ def api_users_delete(request):
         import auth
         ok, msg = auth.delete_user(username)
         if ok:
+            # 高危操作告警(0.1.1-12 功能拓展): 用户被删除(移除系统访问账户)立即通知运维;
+            # 告警失败不阻断删除结果(删除已完成); 软依赖 sysadmin 缺失时不告警
+            try:
+                import sysadmin
+                sysadmin.trigger_alert("user_change",
+                                       "用户已删除: %s" % username,
+                                       "Web 面板用户 %s 已被删除(所有会话已注销)。\n\n用户账户是系统访问凭证, 删除后该账户无法再登录。若非本人操作请立即排查。" % username,
+                                       source="user")
+            except Exception:
+                pass
             return _json({"success": True, "message": msg})
         return _error(msg, 400)
     except Exception as e:
@@ -3385,7 +3395,7 @@ def api_system_alerts_rule(request):
     # rule 白名单校验(防无效规则名传入 sysadmin 层, 快速失败)
     VALID_RULES = ("fix_failed", "check_failed_high", "integrity_change",
                    "cert_expiring", "security_update", "disk_full", "inode_full", "service_failed",
-                   "cpu_high", "mem_high", "snapshot_change")
+                   "cpu_high", "mem_high", "snapshot_change", "user_change")
     if rule_name not in VALID_RULES:
         return _error("非法 rule 值: %s(支持 %s)" % (rule_name, "/".join(VALID_RULES)), 400)
     try:
