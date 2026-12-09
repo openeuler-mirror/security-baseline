@@ -58,7 +58,7 @@ body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
             border-bottom: 2px solid #ecf0f1; }
 .actions { display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap; }
 .btn { padding: 8px 16px; border: none; border-radius: 5px; cursor: pointer;
-       font-size: 14px; transition: all 0.2s; }
+       font-size: 14px; transition: all 0.2s; white-space: nowrap; display: inline-block; }
 .btn-primary { background: #3498db; color: #fff; }
 .btn-primary:hover { background: #2980b9; }
 .btn-success { background: #27ae60; color: #fff; }
@@ -67,13 +67,16 @@ body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
 .btn-warning:hover { background: #d35400; }
 .btn-danger { background: #c0392b; color: #fff; }
 .btn-danger:hover { background: #a93226; }
-.btn-sm { padding: 4px 10px; font-size: 12px; }
+.btn-sm { padding: 4px 10px; font-size: 12px; white-space: nowrap; display: inline-block; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 10px; text-align: left; border-bottom: 1px solid #ecf0f1; }
 th { background: #f8f9fa; font-weight: 600; font-size: 13px; }
 tr:hover { background: #f8f9fa; }
-.badge { padding: 3px 8px; border-radius: 3px; font-size: 12px; color: #fff; }
+/* 徽章禁止换行(0.1.1-12 缺陷修复): 中文短文本(开机自启/内置/已启用)在窄空间
+   被强制换行导致汉字错开不在一行; 加 nowrap + inline-block 保证徽章始终一行显示 */
+.badge { padding: 3px 8px; border-radius: 3px; font-size: 12px; color: #fff;
+         white-space: nowrap; display: inline-block; }
 .badge.ok { background: #27ae60; }
 .badge.fail { background: #c0392b; }
 .badge.high { background: #c0392b; }
