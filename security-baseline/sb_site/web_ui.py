@@ -3894,6 +3894,7 @@ function showRuleEditor(ruleName) {
     cert_expiring: '证书到期检查触发(剩余天数低于阈值)',
     security_update: '检测到可安装的安全更新时触发',
     disk_full: '磁盘使用率超过阈值时触发',
+    inode_full: 'inode 使用率超过阈值时触发(海量小文件场景 inode 先尽于空间)',
     service_failed: '关键服务运行状态异常时触发(systemd is-active 非 active)',
   };
   const levels = [['critical', '严重(立即处理)'], ['high', '高(优先处理)'], ['medium', '中(常规关注)'], ['low', '低(信息提示)']];
@@ -3907,6 +3908,10 @@ function showRuleEditor(ruleName) {
   if (ruleName === 'disk_full') {
     const curThreshold = (policyData && policyData.policy && policyData.policy.alert && policyData.policy.alert.disk_percent) || 90;
     thresholdHtml = '<div class="form-group"><label>磁盘使用率告警阈值(%, 50~99)</label>' +
+      '<input id="reThreshold" type="number" min="50" max="99" value="' + curThreshold + '" style="width:100px"></div>';
+  } else if (ruleName === 'inode_full') {
+    const curThreshold = (policyData && policyData.policy && policyData.policy.alert && policyData.policy.alert.inode_percent) || 90;
+    thresholdHtml = '<div class="form-group"><label>inode 使用率告警阈值(%, 50~99)</label>' +
       '<input id="reThreshold" type="number" min="50" max="99" value="' + curThreshold + '" style="width:100px"></div>';
   } else if (ruleName === 'cert_expiring') {
     const curThreshold = (policyData && policyData.policy && policyData.policy.alert && policyData.policy.alert.cert_days) || 30;
@@ -3959,7 +3964,7 @@ function saveRuleEditor(ruleName) {
   };
   if (thresholdEl) {
     const thresholdVal = parseInt(thresholdEl.value);
-    const policyKey = ruleName === 'disk_full' ? 'alert.disk_percent' : 'alert.cert_days';
+    const policyKey = ruleName === 'disk_full' ? 'alert.disk_percent' : ruleName === 'inode_full' ? 'alert.inode_percent' : 'alert.cert_days';
     // 先保存阈值到 policy(与后端告警检查共用阈值源), 再保存规则启用/级别
     api('/api/policy', {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({key: policyKey, value: thresholdVal})}).then(d => {

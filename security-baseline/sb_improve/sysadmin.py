@@ -2841,6 +2841,7 @@ DEFAULT_ALERT_CONFIG = {
         "cert_expiring": {"enabled": True, "level": "high", "description": "证书即将到期时告警(30 天内)"},
         "security_update": {"enabled": True, "level": "medium", "description": "有安全更新时告警"},
         "disk_full": {"enabled": True, "level": "high", "description": "磁盘使用率超 90% 时告警"},
+        "inode_full": {"enabled": True, "level": "high", "description": "inode 使用率超 90% 时告警(0.1.1-12)"},
         "service_failed": {"enabled": True, "level": "high", "description": "关键服务失败时告警"},
     },
 }
@@ -3748,6 +3749,44 @@ def check_and_alert_disk_full(percent=None):
                 "message": "检测磁盘使用率失败: %s" % e}
 
 
+def check_and_alert_inode_full(percent=None):
+    """检测 inode 使用率并按规则触发告警(inode_full 规则, 0.1.1-12 功能拓展)。
+
+    参数 percent: 告警阈值(%, 缺省从 policy alert.inode_percent 读取, 默认 90)。
+    返回 {over, alerted, sent, threshold}: over 为超阈值挂载点数。
+    海量小文件场景 inode 先尽而空间有余, 与 disk_full 互补监控。软降级:
+    某挂载点无 inode 数据(statvfs 失败)则跳过不纳入检测。
+    """
+    if percent is None:
+        percent = _alert_threshold("inode_percent", 90, 50, 99)
+    try:
+        disk_info = _get_disk_info()
+        disks = disk_info if isinstance(disk_info, list) else disk_info.get("disks", [])
+        # 只统计有 inode 数据的挂载点(statvfs 软降级失败的跳过)
+        over = [d for d in disks if d.get("inode_percent") is not None and d.get("inode_percent", 0) >= percent]
+        if not over:
+            return {"over": 0, "alerted": False, "sent": 0, "threshold": percent,
+                    "message": "inode 使用率均低于 %d%%" % percent}
+        title = "inode 使用率告警(超 %d%%)" % percent
+        message = "检测到 %d 个挂载点 inode 使用率超 %d%%:\n" % (len(over), percent)
+        for d in over[:5]:
+            message += "- %s: %.1f%%(总 %d, 已用 %d)\n" % (
+                d.get("mount", "?"), d.get("inode_percent", 0),
+                d.get("inode_total", 0), d.get("inode_used", 0))
+        alert_result = trigger_alert("inode_full", title, message, source="inode")
+        return {
+            "over": len(over),
+            "alerted": alert_result["triggered"],
+            "sent": alert_result["sent"],
+            "channels": alert_result.get("channels", []),
+            "threshold": percent,
+            "message": alert_result["message"],
+        }
+    except Exception as e:
+        return {"over": 0, "alerted": False, "sent": 0, "threshold": percent,
+                "message": "检测 inode 使用率失败: %s" % e}
+
+
 def check_and_alert_cert_expiry(warn_days=None):
     """检测证书即将到期并按规则触发告警(cert_expiring 规则)。
 
@@ -3888,6 +3927,7 @@ def run_all_alert_checks():
         ("update", check_and_alert_security_update),
         ("service", check_and_alert_service_failed),
         ("disk", check_and_alert_disk_full),  # 0.1.1-11 功能优化: 补齐 disk_full 规则实现
+        ("inode", check_and_alert_inode_full),  # 0.1.1-12 功能拓展: inode_full 规则(inode 使用率监控)
     )
     results = {}
     for name, check_fn in checks:
