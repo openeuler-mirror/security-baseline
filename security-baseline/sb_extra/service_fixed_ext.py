@@ -105,6 +105,20 @@ def _ssh_int_policy(key, default, lo, hi):
         return default  # policy 读取失败回退默认(保证加固可用)
 
 
+def _ssh_int_policy_grace():
+    """读取 SSH 登录宽限秒数(policy session.login_grace_time, 默认 30, 范围 10~120)。
+    供 SSH_LOGIN_GRACE_TIME 参数化: run/check/suggestion 统一用同一参数。
+    与 _ssh_int_policy 分离因该键在 session 段而非 ssh 段(策略分组语义)。"""
+    try:
+        from policy_config import get_policy
+        val = get_policy("session.login_grace_time", 30)
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return 30
+        return max(10, min(int(val), 120))
+    except Exception:
+        return 30  # policy 读取失败回退默认(保证加固可用)
+
+
 class SSH_MAX_AUTH_TRIES(BaseFix):  # SSH 最大认证尝试次数
     def __init__(self):
         super().__init__()
@@ -308,12 +322,15 @@ class SSH_LOGIN_GRACE_TIME(BaseFix):  # SSH 登录宽限时间
         super().__init__()
         self.id = 248
         self.path = SSHD_CONF
-        self.description = "SSH 登录宽限时间(30 秒)"
+        # 参数化(0.1.1-11): 宽限秒数从 policy session.login_grace_time 读取(默认 30,
+        # 与 policy 默认对齐), run/check/suggestion 统一用同一参数
+        grace = _ssh_int_policy_grace()
+        self.description = "SSH 登录宽限时间(%d 秒)" % grace
         self.severity = "low"
-        self.suggestion = "LoginGraceTime 30, 限制登录宽限时间防资源占用"
+        self.suggestion = "LoginGraceTime %d, 限制登录宽限时间防资源占用" % grace
 
     def run(self):
-        _sshd_set("LoginGraceTime", "30")
+        _sshd_set("LoginGraceTime", str(_ssh_int_policy_grace()))
 
     def recovery(self, backup_path=Initial_dir):
         # 从备份恢复 sshd_config 原始内容(初始有行恢复行,初始无行回到无行;
@@ -322,7 +339,7 @@ class SSH_LOGIN_GRACE_TIME(BaseFix):  # SSH 登录宽限时间
         run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def check(self):
-        return _sshd_get("LoginGraceTime") == "30"
+        return _sshd_get("LoginGraceTime") == str(_ssh_int_policy_grace())
 
     def current_config(self):
         v = _sshd_get("LoginGraceTime")

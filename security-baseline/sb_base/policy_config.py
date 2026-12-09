@@ -41,7 +41,8 @@ DEFAULT_POLICY = {
     },
     "session": {
         "tmout": 300,             # 交互式会话空闲超时(秒)
-        "login_grace_time": 60,   # SSH 登录宽限期(秒)
+        "login_grace_time": 30,   # SSH 登录宽限期(秒; 默认 30 与 SSH_LOGIN_GRACE_TIME 硬编码对齐,
+                                  #  比 OpenSSH 默认 120 更严格, 防未授权连接长时间占用)
         "max_auth_tries": 4,      # SSH 单连接最大认证尝试
         "umask": "027",           # 默认文件权限掩码
     },
@@ -122,7 +123,7 @@ POLICY_ITEM_BINDING = {
         "id": 10, "name": "LOGIN_TMOUT", "desc": "会话空闲超时自动断开",
         "unit": "秒", "min": 60, "max": 3600, "type": "int"},
     "session.login_grace_time": {
-        "id": 22, "name": "SSH_CONFIG", "desc": "SSH 登录宽限期",
+        "id": 248, "name": "SSH_LOGIN_GRACE_TIME", "desc": "SSH 登录宽限期(LoginGraceTime)",
         "unit": "秒", "min": 10, "max": 120, "type": "int"},
     "session.max_auth_tries": {
         "id": 22, "name": "SSH_CONFIG", "desc": "SSH 单连接最大认证尝试",
