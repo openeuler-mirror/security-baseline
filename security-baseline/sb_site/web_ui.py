@@ -253,6 +253,8 @@ tr:hover { background: #f8f9fa; }
       <div class="actions">
         <button class="btn btn-primary" onclick="runCheck()">🔍 检测全部</button>
         <button class="btn btn-success" onclick="runFixSelected()">🛠️ 加固选中</button>
+        <button class="btn btn-primary" onclick="showSaveTemplateModal()" title="把当前勾选的加固项保存为自定义模板(供批量复用, 危险项 22/23 自动剔除)">💾 存为模板</button>
+        <button class="btn btn-warning" onclick="showTemplateManagerModal()" title="管理内置与自定义模板(查看/编辑/删除自定义模板, 点击应用勾选)">📋 模板管理</button>
         <button class="btn btn-success" onclick="runFixAllFailed()" title="一键加固当前过滤出的全部未通过项(自动跳过危险项 22/23)">⚡ 加固全部未通过</button>
         <label style="margin-left:10px;font-size:13px"><input type="checkbox" id="parallelFix"> 并行执行</label>
         <button class="btn btn-warning" onclick="loadItems()">🔄 刷新</button>
@@ -1449,6 +1451,163 @@ function renderCheckResults(results) {
   });
   html += '</tbody></table>';
   document.getElementById('itemsTable').innerHTML = html;
+}
+
+// ============ 自定义加固模板(0.1.1-12 功能拓展) ============
+// 勾选加固项 → 存为自定义模板; 模板管理(查看/编辑/删除/应用勾选)
+
+// 读取当前勾选的加固项 ID 列表
+function _getSelectedItemIds() {
+  const ids = [];
+  document.querySelectorAll('.item-check:checked').forEach(cb => {
+    const id = parseInt(cb.dataset.id);
+    if (id > 0) ids.push(id);
+  });
+  return ids;
+}
+
+// 存为模板弹窗: 列出选中项 + 输入模板名/描述
+function showSaveTemplateModal() {
+  const ids = _getSelectedItemIds();
+  if (ids.length === 0) { showToast('请先勾选要保存的加固项', 'error'); return; }
+  const idPreview = ids.slice(0, 12).join(', ') + (ids.length > 12 ? ' 等' : '');
+  const html = '<h3>存为自定义模板</h3>' +
+    '<p style="color:#7f8c8d;font-size:12px;margin-bottom:12px">已勾选 <b>' + ids.length + '</b> 个加固项(' + esc(idPreview) + '), 危险项 22/23 保存时自动剔除。模板可在"模板管理"中复用/编辑/删除。</p>' +
+    '<div class="form-group"><label>模板名(必填, ≤64 字符, 中英文/数字/横线/下划线/空格)</label>' +
+    '<input id="tplName" placeholder="例: 生产环境核心基线" style="width:100%" maxlength="64"></div>' +
+    '<div class="form-group"><label>模板说明(可选, ≤200 字符)</label>' +
+    '<input id="tplDesc" placeholder="例: 上线前必做的核心安全项" style="width:100%" maxlength="200"></div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">' +
+    '<button class="btn" onclick="hideModal()">取消</button>' +
+    '<button class="btn btn-primary" onclick="saveTemplate()">保存模板</button></div>';
+  showModal('存为自定义模板', html);
+}
+
+function saveTemplate() {
+  const ids = _getSelectedItemIds();
+  const name = (document.getElementById('tplName').value || '').trim();
+  const desc = (document.getElementById('tplDesc').value || '').trim();
+  if (!name) { showToast('请输入模板名', 'error'); return; }
+  if (ids.length === 0) { showToast('勾选项为空(可能在打开弹窗后被清除)', 'error'); return; }
+  api('/api/templates/save', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name: name, description: desc, items: ids})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) hideModal();
+  });
+}
+
+// 模板管理弹窗: 列出内置+自定义模板, 自定义可编辑/删除, 点"应用"勾选对应项
+function showTemplateManagerModal() {
+  showModal('模板管理', '<div class="loading">加载中...</div>');
+  api('/api/templates/custom').then(d => {
+    if (d.error) { showModal('模板管理', '<div class="error">' + esc(d.error) + '</div>'); return; }
+    const templates = d.templates || [];
+    let html = '<p style="font-size:12px;color:#7f8c8d;margin-bottom:10px">内置模板(minimal/standard/strict)不可删; 自定义模板可编辑/删除。点"应用"把模板包含的项勾到加固项列表。</p>';
+    if (templates.length === 0) {
+      html += '<p style="color:#95a5a6;padding:2em;text-align:center">(暂无模板)</p>';
+    } else {
+      html += '<div style="max-height:400px;overflow-y:auto">';
+      templates.forEach(t => {
+        const builtinBadge = t.builtin
+          ? '<span class="badge" style="background:#3498db;color:#fff;padding:2px 6px;border-radius:3px;font-size:11px">内置</span>'
+          : '<span class="badge" style="background:#27ae60;color:#fff;padding:2px 6px;border-radius:3px;font-size:11px">自定义</span>';
+        const editBtns = t.builtin ? '' :
+          '<button class="btn btn-warning btn-sm" onclick="editCustomTemplate(\'' + esc(t.name) + '\')" title="重命名/改描述(项列表在加固项页改后另存)">✏️ 编辑</button> ' +
+          '<button class="btn btn-danger btn-sm" onclick="deleteCustomTemplate(\'' + esc(t.name) + '\')" title="删除该自定义模板(不影响内置模板)">🗑️ 删除</button> ';
+        html += '<div style="border:1px solid #ecf0f1;border-radius:6px;padding:10px 12px;margin-bottom:10px">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
+          '<span><b>' + esc(t.name) + '</b> ' + builtinBadge + ' <span style="font-size:12px;color:#7f8c8d">' + t.item_count + ' 项</span></span>' +
+          '<span><button class="btn btn-primary btn-sm" onclick="applyTemplate(\'' + esc(t.name) + '\')" title="把该模板包含的加固项勾选到列表">▶️ 应用</button> ' + editBtns + '</span></div>' +
+          '<div style="font-size:12px;color:#555">' + esc(t.description || '(无说明)') + '</div>' +
+          '<div style="font-size:11px;color:#95a5a6;margin-top:4px">ID: ' + esc((t.items || []).slice(0, 20).join(', ') + ((t.items || []).length > 20 ? ' 等' : '')) + '</div>' +
+          '</div>';
+      });
+      html += '</div>';
+    }
+    html += '<div style="display:flex;justify-content:flex-end;margin-top:10px">' +
+      '<button class="btn" onclick="hideModal()">关闭</button></div>';
+    showModal('模板管理(共 ' + templates.length + ' 个)', html);
+  }).catch(() => {
+    showModal('模板管理', '<div class="error">加载模板列表失败</div>');
+  });
+}
+
+// 应用模板: 把模板包含的加固项勾选到列表(取消现有勾选, 勾选模板项)
+function applyTemplate(name) {
+  api('/api/templates/custom').then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const tpl = (d.templates || []).find(t => t.name === name);
+    if (!tpl) { showToast('模板不存在: ' + name, 'error'); return; }
+    const tplIds = new Set(tpl.items || []);
+    // 取消所有勾选, 勾选模板包含的项(只勾列表里实际存在的项)
+    let applied = 0;
+    document.querySelectorAll('.item-check').forEach(cb => {
+      const id = parseInt(cb.dataset.id);
+      const inTpl = tplIds.has(id);
+      cb.checked = inTpl;
+      if (inTpl) applied++;
+    });
+    hideModal();
+    showToast('模板 "' + name + '" 已应用: 勾选 ' + applied + ' 项' +
+      (tplIds.size > applied ? '(另 ' + (tplIds.size - applied) + ' 项不在当前过滤列表)' : ''), 'success');
+  });
+}
+
+// 编辑自定义模板(重命名/改描述; 项列表在加固项页改后用"存为模板"另存)
+function editCustomTemplate(oldName) {
+  api('/api/templates/custom').then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const tpl = (d.templates || []).find(t => t.name === oldName);
+    if (!tpl) { showToast('模板不存在: ' + oldName, 'error'); return; }
+    const html = '<h3>编辑自定义模板</h3>' +
+      '<p style="color:#7f8c8d;font-size:12px;margin-bottom:12px">当前模板含 ' + tpl.item_count + ' 项。改名会删除旧模板并新建(项列表不变); 改项列表请在加固项页勾选后用"存为模板"另存。</p>' +
+      '<div class="form-group"><label>模板名</label>' +
+      '<input id="editTplName" value="' + esc(tpl.name) + '" style="width:100%" maxlength="64"></div>' +
+      '<div class="form-group"><label>模板说明</label>' +
+      '<input id="editTplDesc" value="' + esc(tpl.description || '') + '" style="width:100%" maxlength="200"></div>' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">' +
+      '<button class="btn" onclick="hideModal()">取消</button>' +
+      '<button class="btn btn-primary" onclick="saveEditedTemplate(\'' + esc(oldName) + '\')">保存</button></div>';
+    showModal('编辑自定义模板', html);
+  });
+}
+
+function saveEditedTemplate(oldName) {
+  const newName = (document.getElementById('editTplName').value || '').trim();
+  const newDesc = (document.getElementById('editTplDesc').value || '').trim();
+  if (!newName) { showToast('模板名不能为空', 'error'); return; }
+  api('/api/templates/custom').then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const tpl = (d.templates || []).find(t => t.name === oldName);
+    if (!tpl) { showToast('模板不存在: ' + oldName, 'error'); return; }
+    // 保存新模板(同名覆盖=编辑描述; 改名=新建)
+    api('/api/templates/save', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: newName, description: newDesc, items: tpl.items})}).then(sd => {
+      if (sd.error) { showToast(sd.error, 'error'); return; }
+      // 改名了才删旧模板(同名不用删)
+      if (newName !== oldName) {
+        api('/api/templates/delete', {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({name: oldName})}).then(dd => {
+          showToast('模板已保存' + (dd.error ? '(旧模板删除失败: ' + dd.error + ')' : ''), dd.error ? 'error' : 'success');
+          if (!dd.error) { hideModal(); showTemplateManagerModal(); }
+        });
+      } else {
+        showToast('模板已保存', 'success');
+        hideModal();
+        showTemplateManagerModal();
+      }
+    });
+  });
+}
+
+// 删除自定义模板(二次确认)
+function deleteCustomTemplate(name) {
+  if (!confirm('确认删除自定义模板 "' + name + '"?\n(只删自定义模板, 内置模板不受影响; 此操作不可撤销)')) return;
+  api('/api/templates/delete', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name: name})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) showTemplateManagerModal();
+  });
 }
 
 function runFixSelected() {
