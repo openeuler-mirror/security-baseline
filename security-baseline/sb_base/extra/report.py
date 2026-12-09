@@ -141,7 +141,7 @@ def render_html(rows, title="安全基线扫描报告"):
         return html.escape(str(x))
 
     def sev_badge(sev):
-        label = {"high": "高", "medium": "中", "low": "低"}.get(sev, sev)
+        label = {"critical": "严重", "high": "高", "medium": "中", "low": "低"}.get(sev, sev)
         return '<span class="badge sev-%s">%s</span>' % (esc(sev), esc(label))
 
     def status_badge(ok):
@@ -151,9 +151,11 @@ def render_html(rows, title="安全基线扫描报告"):
 
     pass_rate = (s["passed"] * 100 // s["total"]) if s["total"] else 0
 
-    # 按危害分组, 组内未通过在前
+    # 按危害分组, 组内未通过在前(0.1.1-12 缺陷修复: critical 级也要渲染——
+    # 此前只分 high/medium/low 三组, critical 项在 HTML 报告里整个消失,
+    # 而 critical 恰恰是最重要的项; 由 test_report 发现并修复)
     groups_html = []
-    for sev, sev_name in (("high", "高危"), ("medium", "中危"), ("low", "低危")):
+    for sev, sev_name in (("critical", "严重"), ("high", "高危"), ("medium", "中危"), ("low", "低危")):
         group_rows = [r for r in rows if r["severity"] == sev]
         if not group_rows:
             continue
@@ -236,7 +238,7 @@ tr.row-ok:hover,tr.row-fail:hover{background:#eef6fd}
 tr.hidden{display:none}
 code{background:#f4f4f4;padding:1px 4px;border-radius:3px;font-size:12px;word-break:break-all}
 .badge{display:inline-block;padding:2px 8px;border-radius:3px;color:#fff;font-size:12px}
-.sev-high{background:#c0392b}.sev-medium{background:#e67e22}.sev-low{background:#27ae60}
+.sev-critical{background:#7b241c}.sev-high{background:#c0392b}.sev-medium{background:#e67e22}.sev-low{background:#27ae60}
 .st-ok{background:#27ae60}.st-fail{background:#c0392b}
 .cfg-more summary{color:#3498db;cursor:pointer;font-size:12px}
 .cfg-more pre{background:#f8f9fa;padding:8px;border-radius:4px;white-space:pre-wrap;word-break:break-all;font-size:12px;max-height:300px;overflow:auto}
