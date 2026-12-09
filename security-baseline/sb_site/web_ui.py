@@ -725,12 +725,13 @@ tr:hover { background: #f8f9fa; }
     </div>
     <div class="form-group">
       <label>延迟执行(秒, 0 表示立即)</label>
-      <input id="schedDelay" type="number" value="60">
+      <input id="schedDelay" type="number" value="60" oninput="_updateSchedulePreview()">
     </div>
     <div class="form-group">
       <label>重复间隔(秒, 0 表示一次性)</label>
-      <input id="schedRepeat" type="number" value="0">
+      <input id="schedRepeat" type="number" value="0" oninput="_updateSchedulePreview()">
     </div>
+    <div id="schedPreview" style="font-size:12px;color:#7f8c8d;margin:-6px 0 10px 2px"></div>
     <div style="display:flex;gap:10px;justify-content:flex-end">
       <button class="btn" onclick="hideScheduleModal()">取消</button>
       <button class="btn btn-primary" onclick="createSchedule()">创建</button>
@@ -2203,7 +2204,7 @@ function readSandboxFile() {
     showToast(d.error ? d.error : '文件读取成功', d.error ? 'error' : 'success');
   });
 }
-function showScheduleModal() { document.getElementById('scheduleModal').classList.add('show'); }
+function showScheduleModal() { document.getElementById('scheduleModal').classList.add('show'); _updateSchedulePreview(); }
 function hideScheduleModal() { document.getElementById('scheduleModal').classList.remove('show'); }
 
 // 定时任务快捷模板(0.1.1-11 功能优化): 一键填充常用场景的 action/delay/repeat
@@ -2230,6 +2231,7 @@ function applyScheduleTemplate(tpl) {
   document.getElementById('schedIds').value = t.ids;
   document.getElementById('schedDelay').value = t.delay;
   document.getElementById('schedRepeat').value = t.repeat;
+  _updateSchedulePreview();  // 模板填充后同步预览
   showToast('已填充模板: ' + t.action + '(延迟 ' + Math.round(t.delay / 60) + ' 分钟' + (t.repeat > 0 ? ', 每 ' + Math.round(t.repeat / 3600) + ' 小时重复' : ', 一次性') + ')', 'success');
 }
 
@@ -2249,6 +2251,25 @@ function _secondsUntilWeekday(weekday, hour) {
   if (daysAhead === 0 && target <= now) daysAhead = 7;  // 今天但该时刻已过, 取下周
   target.setDate(target.getDate() + daysAhead);
   return Math.round((target - now) / 1000);
+}
+
+// 下次执行时间实时预览(0.1.1-12 功能拓展): 填延迟/重复时即时显示何时执行, 防填错数量级
+function _updateSchedulePreview() {
+  const el = document.getElementById('schedPreview');
+  if (!el) return;
+  const delay = parseInt(document.getElementById('schedDelay').value) || 0;
+  const repeat = parseInt(document.getElementById('schedRepeat').value) || 0;
+  const first = new Date(Date.now() + delay * 1000);
+  const pad = n => (n < 10 ? '0' : '') + n;
+  const fmt = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  let text = '🕐 首次执行: ' + fmt(first);
+  if (repeat > 0) {
+    const rh = repeat >= 86400 ? (repeat / 86400) + ' 天' : repeat >= 3600 ? (repeat / 3600) + ' 小时' : (repeat / 60) + ' 分钟';
+    text += ' · 之后每 ' + rh + ' 重复';
+  } else {
+    text += ' · 一次性任务';
+  }
+  el.textContent = text;
 }
 
 function createSchedule() {
