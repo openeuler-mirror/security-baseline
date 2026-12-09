@@ -3223,6 +3223,82 @@ def set_maintenance_window(duration_minutes):
     return True, "维护窗口已关闭, 告警恢复正常发送", 0
 
 
+def silence_alert_rule(rule_name, duration_minutes):
+    """静默指定告警规则(0.1.1-12 功能拓展): 指定分钟数内抑制该规则的发送(仅记录历史)。
+
+    参数 rule_name: 规则名(须在 DEFAULT_ALERT_CONFIG["rules"] 中);
+    参数 duration_minutes: 静默时长(分钟), 1~10080(7 天)。传 0 表示立即取消静默。
+    返回 (success, message, until_ts)。until_ts 为静默截止 Unix 时间戳(0=已取消)。
+
+    与维护窗口(抑制全部规则)和规则禁用(永久关闭)互补: 用于单条规则误报/
+    已知晓时降噪(如磁盘满已介入处理中, 不想再每小时收一次)。到期自动恢复。
+    """
+    if rule_name not in DEFAULT_ALERT_CONFIG["rules"]:
+        return False, "非法告警规则: %s(支持 %s)" % (
+            rule_name, "/".join(DEFAULT_ALERT_CONFIG["rules"].keys())), 0
+    try:
+        mins = int(duration_minutes)
+    except (TypeError, ValueError):
+        return False, "静默时长必须是整数分钟", 0
+    mins = max(0, min(mins, 10080))
+    until_ts = int(time.time()) + mins * 60 if mins > 0 else 0
+    config = _load_alert_config()
+    config["rules"].setdefault(rule_name, dict(DEFAULT_ALERT_CONFIG["rules"][rule_name]))
+    if until_ts > 0:
+        config["rules"][rule_name]["silenced_until"] = until_ts
+    else:
+        config["rules"][rule_name].pop("silenced_until", None)
+    ok, msg = _save_alert_config(config)
+    if not ok:
+        return False, msg, 0
+    try:
+        import audit_log
+        if until_ts > 0:
+            audit_log.record("silence_alert_rule", 0, "success",
+                             detail="静默规则 %s %d 分钟(至 %s)" % (
+                                 rule_name, mins,
+                                 time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(until_ts))))
+        else:
+            audit_log.record("silence_alert_rule", 0, "success",
+                             detail="取消规则 %s 静默" % rule_name)
+    except Exception:
+        pass
+    if until_ts > 0:
+        return True, "规则 %s 已静默 %d 分钟(至 %s)" % (
+            rule_name, mins, time.strftime("%H:%M:%S", time.localtime(until_ts))), until_ts
+    return True, "规则 %s 静默已取消, 恢复正常告警" % rule_name, 0
+
+
+def get_alert_silence_status(rule_name=None):
+    """查询告警规则静默状态(0.1.1-12 功能拓展)。
+
+    参数 rule_name: 指定规则名时只查该规则; None 时返回所有规则中的静默清单。
+    返回 {silenced: [{rule, until, until_str, remaining_seconds}]}。
+    过期自动视为未激活(惰性失效, 无需清理任务)。
+    """
+    config = _load_alert_config()
+    now_ts = int(time.time())
+    items = []
+    for name, rule in config.get("rules", {}).items():
+        if rule_name is not None and name != rule_name:
+            continue
+        if not isinstance(rule, dict):
+            continue
+        until_ts = rule.get("silenced_until") or 0
+        try:
+            until_ts = int(until_ts)
+        except (TypeError, ValueError):
+            continue
+        if until_ts > now_ts:
+            items.append({
+                "rule": name,
+                "until": until_ts,
+                "until_str": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(until_ts)),
+                "remaining_seconds": until_ts - now_ts,
+            })
+    return {"silenced": items, "count": len(items)}
+
+
 def get_maintenance_status():
     """查询当前维护窗口状态(0.1.1-12 功能拓展)。
 
@@ -3713,6 +3789,29 @@ def trigger_alert(rule_name, title, message, source=""):
             "sent": 0,
             "channels": [],
             "message": "告警规则 '%s' 未启用, 仅记录历史" % rule_name,
+        }
+    # 规则静默检查(0.1.1-12 功能拓展): 单规则临时抑制发送(仅记录历史)。
+    # 与维护窗口(抑制全部规则)和规则禁用(永久)互补: 用于已知误报/已知晓
+    # 场景降噪; silenced_until 存规则对象内(Unix 时间戳), 到期惰性自动恢复。
+    silenced_until = rule.get("silenced_until") or 0
+    try:
+        silenced_until = int(silenced_until)
+    except (TypeError, ValueError):
+        silenced_until = 0
+    now_ts = int(time.time())
+    if silenced_until > now_ts:
+        left = silenced_until - now_ts
+        _record_alert_history(rule.get("level", "medium"), title, message,
+                              source=source, sent=False, channels=[],
+                              detail="规则静默中抑制发送(剩 %ds, 至 %s)" % (
+                                  left, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(silenced_until))))
+        return {
+            "triggered": False,
+            "sent": 0,
+            "channels": [],
+            "silenced": True,
+            "silenced_until": silenced_until,
+            "message": "规则 '%s' 静默中, 告警已抑制(剩 %ds)" % (rule_name, left),
         }
     # 维护窗口检查(0.1.1-12): 维护期间抑制所有告警发送(仅记录历史), 防变更风暴轰炸。
     # maintenance_until 存于告警配置(Unix 时间戳, 0=未开启); 过期自动失效。

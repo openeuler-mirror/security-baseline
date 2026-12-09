@@ -3438,6 +3438,51 @@ def api_system_alerts_maintenance_set(request):
         return _error("设置维护窗口失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/alerts/silence")
+def api_system_alerts_silence_status(request):
+    """查询告警规则静默状态(0.1.1-12 功能拓展)。
+
+    Query 参数 rule: 指定规则名时只查该规则; 缺省返回全部静默中的规则清单。
+    返回 {silenced: [{rule, until, until_str, remaining_seconds}], count}。
+    供前端告警页在规则行展示静默徽章与剩余时间。
+    """
+    try:
+        import sysadmin
+        qs = getattr(request, "query", {}) or {}
+        rule = qs.get("rule")
+        return _json(sysadmin.get_alert_silence_status(rule))
+    except Exception as e:
+        return _error("查询告警静默状态失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/alerts/silence")
+def api_system_alerts_silence_set(request):
+    """设置告警规则静默(0.1.1-12 功能拓展, 高危操作记录审计日志)。
+
+    请求体 {"rule": "disk_full", "duration_minutes": 60}: 静默该规则指定分钟数
+    (1~10080, 即 7 天), 期间该规则告警仅记录历史不发送; duration_minutes 传 0
+    立即取消静默。与维护窗口(全停)/规则禁用(永久)互补, 用于单规则误报降噪。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    rule = body.get("rule")
+    if not rule:
+        return _error("缺少必填参数 rule(告警规则名)", 400)
+    duration = body.get("duration_minutes")
+    if duration is None:
+        return _error("缺少必填参数 duration_minutes(分钟, 0=取消, 1~10080)", 400)
+    try:
+        import sysadmin
+        success, msg, until_ts = sysadmin.silence_alert_rule(rule, duration)
+        if success:
+            return _json({"success": True, "message": msg, "until": until_ts})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("设置告警静默失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/alerts/config/export")
 def api_system_alerts_config_export(request):
     """导出告警配置为 JSON 附件(多机同步/备份, 0.1.1-12 功能拓展)。
