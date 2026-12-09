@@ -483,6 +483,7 @@ tr:hover { background: #f8f9fa; }
           <button class="btn btn-primary" onclick="showTestAlertModal()">📤 发送测试告警</button>
           <button class="btn btn-warning" onclick="loadAlertHistory()">📜 告警历史</button>
           <button class="btn btn-success" onclick="runAlertChecks()">🔍 一键巡检</button>
+          <button class="btn btn-warning" onclick="testAllAlertRules()" title="批量试运行全部告警规则(真实读当前系统状态, 拦截实际发送), 一次看所有规则改完配置后会不会触发">▶️ 试运行全部</button>
           <button class="btn btn-primary" onclick="showDigestModal()" title="生成告警摘要报告(级别/来源分布+静默与持续触发规则), 可预览后一键发送到通知渠道">📋 告警摘要</button>
           <button class="btn btn-warning" onclick="restoreAlertConfigBackup()" title="恢复告警配置到上次保存前的备份(改错 webhook URL/脚本路径导致告警失联时救命)">↩️ 恢复备份</button>
           <button class="btn btn-primary" onclick="exportAlertConfig()" title="导出告警配置为 JSON 文件(多渠道+规则+阈值), 供多机同步或备份">📤 导出配置</button>
@@ -4303,6 +4304,35 @@ function showRuleEditor(ruleName) {
     '<button class="btn btn-warning" onclick="testAlertRule(\'' + ruleName + '\')" title="立即执行该规则的检测(真实读当前系统状态), 拦截实际发送, 验证配置改后会不会触发">▶️ 试运行</button>' +
     '<button class="btn btn-primary" onclick="saveRuleEditor(\'' + ruleName + '\')">保存</button></div>';
   showModal('编辑告警规则', html);
+}
+
+// 批量试运行全部规则(0.1.1-12 功能拓展): 一次看所有规则当前触发状态
+function testAllAlertRules() {
+  showToast('正在批量试运行全部规则…', 'info');
+  api('/api/system/alerts/rules/test-all', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const rules = d.rules || {};
+    // 按触发状态分组: 会触发的排前面
+    const entries = Object.entries(rules).sort((a, b) => (b[1].triggered ? 1 : 0) - (a[1].triggered ? 1 : 0));
+    let rowsHtml = '';
+    entries.forEach(([name, r]) => {
+      const badge = r.error
+        ? '<span class="badge medium">检测异常</span>'
+        : (r.triggered ? '<span class="badge fail">🔴 会触发</span>' : '<span class="badge ok">🟢 不会</span>');
+      rowsHtml += '<tr><td><code style="font-size:12px">' + esc(name) + '</code></td>' +
+        '<td>' + badge + '</td>' +
+        '<td style="font-size:12px;color:#7f8c8d">' + esc(r.error || r.detail || '-') + '</td></tr>';
+    });
+    const summaryColor = d.triggered_count > 0 ? '#fdf2f0' : '#eafaf1';
+    const summaryBorder = d.triggered_count > 0 ? '#e74c3c' : '#27ae60';
+    showModal('批量试运行全部规则',
+      '<div style="background:' + summaryColor + ';border-left:4px solid ' + summaryBorder + ';padding:10px 14px;border-radius:4px;font-size:13px;margin-bottom:12px">' +
+      esc(d.message || '') + '</div>' +
+      '<table><thead><tr><th>规则</th><th>状态</th><th>检测数据</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
+      '<div style="display:flex;justify-content:flex-end;margin-top:10px">' +
+      '<button class="btn" onclick="hideModal()">关闭</button></div>');
+  });
 }
 
 // 规则试运行(0.1.1-12 功能拓展): 立即检测该规则会不会触发, 拦截实际发送
