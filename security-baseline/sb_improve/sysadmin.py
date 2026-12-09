@@ -3973,3 +3973,64 @@ def get_audit_log_stats(hours=24, limit=500):
         })
     result["recent"] = recent_out
     return result
+
+
+# sysctl 安全基线目标值(0.1.1-11 功能优化: 一键恢复基线);
+# 与 kernel_fixed_ext/network_fixed_ext 加固项的目标值对齐
+_SYSCTL_BASELINE_VALUES = {
+    "net.ipv4.ip_forward": "0",
+    "net.ipv4.tcp_syncookies": "1",
+    "net.ipv4.icmp_echo_ignore_all": "1",
+    "net.ipv4.conf.all.accept_redirects": "0",
+    "net.ipv4.conf.all.accept_source_route": "0",
+    "net.ipv4.conf.all.rp_filter": "1",
+    "net.ipv4.tcp_max_syn_backlog": "4096",
+    "net.ipv4.tcp_syn_retries": "3",
+    "net.core.somaxconn": "4096",
+    "kernel.kexec_load_disabled": "1",
+    "kernel.randomize_va_space": "2",
+    "kernel.yama.ptrace_scope": "1",
+    "fs.suid_dumpable": "0",
+    "vm.swappiness": "10",
+    "kernel.sysrq": "0",
+}
+
+
+def restore_sysctl_baseline(keys=None, persist=True):
+    """批量恢复内核参数到安全基线目标值(0.1.1-11 功能优化)。
+
+    参数:
+      keys     要恢复的参数列表(None=全部基线参数)
+      persist  是否持久化到 /etc/sysctl.d/99-security-baseline.conf
+    返回 {success, restored: [{key, value, ok, msg}], restored_count, total}:
+    逐参数尝试, 单参数失败不影响其余(与巡检容错语义一致)。
+    高危操作记录审计日志。
+    """
+    targets = keys if keys else list(_SYSCTL_BASELINE_VALUES.keys())
+    restored = []
+    restored_count = 0
+    for key in targets:
+        if key not in _SYSCTL_BASELINE_VALUES:
+            restored.append({"key": key, "value": "", "ok": False,
+                             "msg": "非基线参数(白名单外)"})
+            continue
+        target_val = _SYSCTL_BASELINE_VALUES[key]
+        ok, msg = set_sysctl_param(key, target_val, persist=persist)
+        restored.append({"key": key, "value": target_val, "ok": ok, "msg": msg})
+        if ok:
+            restored_count += 1
+    # 审计日志
+    try:
+        import audit_log
+        audit_log.record("restore_sysctl_baseline", 0,
+                         "success" if restored_count == len(targets) else "failed",
+                         detail="恢复内核参数基线: 成功 %d/%d" % (restored_count, len(targets)))
+    except Exception:
+        pass
+    return {
+        "success": restored_count == len(targets),
+        "restored": restored,
+        "restored_count": restored_count,
+        "total": len(targets),
+        "persist": persist,
+    }

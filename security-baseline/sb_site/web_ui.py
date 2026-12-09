@@ -563,6 +563,7 @@ tr:hover { background: #f8f9fa; }
         <!-- 0.1.1-11 功能扩充 C: 内核参数可编辑表格(白名单安全基线参数) -->
         <div class="actions" style="margin:10px 0 6px">
           <button class="btn btn-primary" onclick="loadSysctlEditable()">✏️ 可编辑参数(白名单)</button>
+          <button class="btn btn-success" onclick="restoreSysctlBaseline()" title="一键恢复全部内核参数到安全基线目标值">🛡️ 恢复基线值</button>
           <span style="font-size:12px;color:#7f8c8d;margin-left:8px">仅安全基线相关内核参数可改, 防误改致内核不稳</span>
         </div>
         <div id="sysctlEditableTable" style="display:none"><div class="loading">加载中...</div></div>
@@ -2673,6 +2674,32 @@ function saveSysctlValue(name) {
       loadSysctlEditable();
       loadSysctl();  // 同步刷新只读列表
     }
+  });
+}
+
+// 一键恢复内核参数到安全基线目标值(0.1.1-11 功能优化)
+function restoreSysctlBaseline() {
+  if (!confirm('确定恢复全部内核参数到安全基线目标值吗?\n将覆盖当前自定义值并持久化到 /etc/sysctl.d/。')) return;
+  showToast('正在恢复内核参数基线...', 'info');
+  api('/api/system/sysctl/restore-baseline', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({persist: true})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const okCount = d.restored_count || 0;
+    const total = d.total || 0;
+    if (d.success) {
+      showToast('基线恢复完成: ' + okCount + '/' + total + ' 个内核参数已恢复', 'success');
+    } else {
+      // 部分失败: 显示失败项详情
+      const failed = (d.restored || []).filter(r => !r.ok);
+      let failMsg = '基线恢复部分失败: ' + okCount + '/' + total + ' 成功, ' + failed.length + ' 失败';
+      if (failed.length > 0) {
+        failMsg += '(' + failed.slice(0, 3).map(f => f.key.split('.').pop()).join(',') + (failed.length > 3 ? '...' : '') + ')';
+      }
+      showToast(failMsg, 'error');
+    }
+    // 刷新可编辑表格与只读列表(0.1.1-11 功能优化)
+    loadSysctlEditable();
+    loadSysctl();
   });
 }
 

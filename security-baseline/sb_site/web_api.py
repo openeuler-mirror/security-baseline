@@ -2963,6 +2963,39 @@ def api_system_auditd_log(request):
         return _error("读取审计日志失败: %s" % e, 500)
 
 
+@route("POST", "/api/system/sysctl/restore-baseline")
+def api_system_sysctl_restore_baseline(request):
+    """批量恢复内核参数到安全基线目标值(0.1.1-11 功能优化)。
+
+    请求体 {"keys": ["net.ipv4.ip_forward", ...], "persist": true}(均可选):
+    keys 缺省恢复全部基线参数; persist=true 持久化到 /etc/sysctl.d/。
+    逐参数尝试, 单参数失败不影响其余, 返回 {success, restored: [...],
+    restored_count, total}。高危操作记录审计日志。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        body = {}
+    keys = body.get("keys") if isinstance(body.get("keys"), list) else None
+    # keys 元素格式校验(防注入)
+    import re
+    if keys is not None:
+        keys = [k for k in keys if isinstance(k, str) and re.match(r'^[a-zA-Z0-9._]+$', k) and len(k) <= 128]
+        if not keys:
+            keys = None  # 全部过滤掉则回退全部基线参数
+    persist = body.get("persist", True)
+    if isinstance(persist, str):
+        persist = persist.strip().lower() in ("1", "true", "yes")
+    else:
+        persist = bool(persist)
+    try:
+        import sysadmin
+        result = sysadmin.restore_sysctl_baseline(keys=keys, persist=persist)
+        return _json(result)
+    except Exception as e:
+        return _error("恢复内核参数基线失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/perf/history")
 def api_system_perf_history(request):
     """性能监控历史(最近 N 小时的采样点, 供趋势图展示)。
