@@ -1698,6 +1698,78 @@ def api_templates(request):
         return _error("获取模板列表失败: %s" % e, 500)
 
 
+@route("POST", "/api/templates/save")
+def api_templates_save(request):
+    """保存自定义加固模板(0.1.1-12 功能拓展, 高危操作记录审计日志)。
+
+    请求体 {"name": "我的模板", "description": "说明", "items": [1,2,3]}:
+    勾选加固项组成自定义模板(危险项 22/23 由 save_template 自动剔除)。
+    items 必须是正整数列表(至少 1 项); 已存在同名模板时覆盖(视为编辑)。
+    返回 {success, message, removed}。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    name = (body.get("name") or "").strip()
+    description = (body.get("description") or "").strip()
+    items = body.get("items")
+    if not name:
+        return _error("缺少必填参数 name(模板名)", 400)
+    # 模板名格式校验(仅允许中英文/数字/横线/下划线/空格, ≤64 字符, 防路径注入)
+    import re as _re
+    if len(name) > 64 or not _re.match(r'^[\u4e00-\u9fa5A-Za-z0-9_\- ]+$', name):
+        return _error("非法模板名: %s(仅允许中英文/数字/横线/下划线/空格, ≤64 字符)" % name, 400)
+    if description and len(description) > 200:
+        return _error("模板说明过长(最大 200 字符)", 400)
+    if not isinstance(items, list) or not items:
+        return _error("items 必须是非空加固项 ID 列表", 400)
+    # items 元素必须是正整数(剔除非法值并报告)
+    clean = [i for i in items if not isinstance(i, bool) and isinstance(i, int) and i > 0]
+    if not clean:
+        return _error("items 中无有效的正整数加固项 ID", 400)
+    try:
+        from templates import save_template
+        ok, msg = save_template(name, clean, description=description)
+        if ok:
+            # 审计日志(save_template 内部不记, 这里补记高危操作)
+            try:
+                import audit_log
+                audit_log.record("save_template", 0, "success",
+                                 detail="保存自定义模板: %s(%d 项)" % (name, len(clean)))
+            except Exception:
+                pass
+            return _json({"success": True, "message": msg,
+                          "removed": len(items) - len(clean)})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("保存模板失败: %s" % e, 500)
+
+
+@route("POST", "/api/templates/delete")
+def api_templates_delete(request):
+    """删除自定义加固模板(0.1.1-12 功能拓展, 高危操作记录审计日志)。
+
+    请求体 {"name": "模板名"}: 删除自定义模板(内置模板不可删, 返回明确错误)。
+    返回 {success, message}。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    name = (body.get("name") or "").strip()
+    if not name:
+        return _error("缺少必填参数 name(模板名)", 400)
+    try:
+        from templates import delete_template
+        ok, msg = delete_template(name)
+        if ok:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("删除模板失败: %s" % e, 500)
+
+
 @route("POST", "/api/import-items")
 def api_import_items(request):
     """批量导入声明式模板到 items.d(与 CLI import-items 配套)。
