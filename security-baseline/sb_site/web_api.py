@@ -3521,6 +3521,24 @@ def api_system_alerts_escalation_reset(request):
         return _error("重置升级计数失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/alerts/stats")
+def api_system_alerts_stats(request):
+    """告警统计看板数据(0.1.1-12 功能拓展)。
+
+    Query 参数 hours: 统计时间窗(小时, 默认 24, 1~720 钳制)。
+    返回 {total, by_level, by_source, sent, suppressed, send_rate, hourly}:
+    供前端告警页顶部渲染态势卡片(级别分布/来源分布/发送率/小时趋势)。
+    纯读取聚合, 历史缺失返回全零结构(软降级不阻断页面)。
+    """
+    try:
+        qs = getattr(request, "query", {}) or {}
+        hours = qs.get("hours", 24)
+        import sysadmin
+        return _json(sysadmin.get_alert_stats(hours))
+    except Exception as e:
+        return _error("统计告警数据失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/alerts/config/export")
 def api_system_alerts_config_export(request):
     """导出告警配置为 JSON 附件(多机同步/备份, 0.1.1-12 功能拓展)。
