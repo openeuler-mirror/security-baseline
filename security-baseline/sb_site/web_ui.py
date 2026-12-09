@@ -562,6 +562,7 @@ tr:hover { background: #f8f9fa; }
             <option value="24" selected>最近 24 小时</option>
           </select>
           <button class="btn btn-primary" onclick="collectPerfSample()">📸 采集采样点</button>
+          <button class="btn btn-primary btn-sm" onclick="exportPerfHistory()" title="导出性能历史为 CSV(按当前时间范围), 容量规划/复盘留存">📥 导出</button>
           <button class="btn btn-danger" onclick="clearPerfHistory()">🗑️ 清空历史</button>
         </div>
         <div id="perfSummaryCards"><div class="loading">加载中...</div></div>
@@ -2513,6 +2514,19 @@ function viewPackageDetail(name) {
 let cronJobsData = null;
 
 // 性能监控历史(趋势卡片/趋势图 SVG/采集/清空)
+// 导出性能历史为 CSV(0.1.1-12 功能拓展): 按当前时间范围导出, 容量规划/复盘留存
+function exportPerfHistory() {
+  const hours = (document.getElementById('perfHours') || {}).value || 24;
+  const url = '/api/system/perf/history/export?hours=' + encodeURIComponent(hours) + '&limit=5000';
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  showToast('正在导出性能历史(最近 ' + hours + ' 小时)…', 'success');
+}
+
 function loadPerfHistory() {
   const hours = document.getElementById('perfHours').value;
   Promise.all([
