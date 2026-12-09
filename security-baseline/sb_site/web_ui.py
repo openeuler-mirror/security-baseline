@@ -1389,10 +1389,60 @@ function doFix(body) {
       return;
     }
     if (d.error) { showToast(d.error, 'error'); return; }
-    showToast('加固完成: ' + d.done + ' 成功 / ' + d.failed + ' 失败' +
-      (d.snapshot_id ? ', 快照: ' + d.snapshot_id : ''), 'success');
+    // 加固结果详情(0.1.1-11 功能优化): 有失败项时展示详情弹窗(每项失败原因),
+    // 全部成功时 toast 汇总即可(不打扰); 临时设置显示回滚时间
+    const failedItems = d.failed_items || [];
+    if (failedItems.length > 0) {
+      showFixResultDetail(d);
+    } else {
+      let msg = '加固完成: ' + d.done + ' 成功 / ' + d.failed + ' 失败' +
+        (d.snapshot_id ? ', 快照: ' + d.snapshot_id : '');
+      if (d.temp_duration && d.rollback_at) {
+        msg += ', ⏱️ 临时设置, ' + d.rollback_at + ' 自动回滚';
+      }
+      showToast(msg, 'success');
+    }
     runCheck();
   });
+}
+
+// 加固结果详情弹窗(0.1.1-11 功能优化): 成功/失败项统计 + 失败原因列表
+function showFixResultDetail(d) {
+  const failedItems = d.failed_items || [];
+  const done = d.done || 0;
+  const failed = d.failed || failedItems.length;
+  let html = '<div style="display:flex;gap:16px;margin-bottom:14px">' +
+    '<div style="flex:1;background:#f0fdf4;border-left:4px solid #27ae60;padding:10px 14px;border-radius:4px">' +
+    '<div style="font-size:24px;font-weight:700;color:#27ae60">' + done + '</div>' +
+    '<div style="font-size:12px;color:#7f8c8d">成功项</div></div>' +
+    '<div style="flex:1;background:#fdf2f0;border-left:4px solid #c0392b;padding:10px 14px;border-radius:4px">' +
+    '<div style="font-size:24px;font-weight:700;color:#c0392b">' + failed + '</div>' +
+    '<div style="font-size:12px;color:#7f8c8d">失败项</div></div></div>';
+  if (d.snapshot_id) {
+    html += '<p style="font-size:13px;color:#555;margin-bottom:10px">快照: <code>' + esc(d.snapshot_id) + '</code>' +
+      ' <button class="btn btn-warning btn-sm" onclick="restoreSnap(\'' + esc(d.snapshot_id) + '\')">一键还原</button></p>';
+  }
+  // 临时设置回滚信息
+  if (d.temp_duration && d.rollback_at) {
+    html += '<div style="background:#eff6fd;border-left:4px solid #3498db;padding:10px 14px;border-radius:4px;font-size:13px;margin-bottom:10px">' +
+      '⏱️ 临时设置: ' + d.rollback_at + ' 自动回滚(任务 ' + esc(d.rollback_job_id || '-') + ')</div>';
+  } else if (d.warning) {
+    html += '<div style="background:#fdf8e1;border-left:4px solid #e67e22;padding:10px 14px;border-radius:4px;font-size:13px;margin-bottom:10px;color:#c0392b">' +
+      '⚠️ ' + esc(d.warning) + '</div>';
+  }
+  // 失败项详情列表
+  if (failedItems.length > 0) {
+    html += '<h4 style="margin:10px 0 6px;color:#c0392b">失败项详情(' + failedItems.length + ')</h4>' +
+      '<table style="font-size:12px"><thead><tr><th>加固项</th><th>失败原因</th></tr></thead><tbody>';
+    failedItems.forEach(f => {
+      html += '<tr><td style="white-space:nowrap">#' + (f.id || '?') + '</td>' +
+        '<td style="word-break:break-all;color:#c0392b">' + esc(f.error || '未知错误') + '</td></tr>';
+    });
+    html += '</tbody></table>';
+  }
+  html += '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">' +
+    '<button class="btn" onclick="hideModal()">关闭</button></div>';
+  showModal('加固结果详情', html);
 }
 
 // 风险项确认框: 展示有风险项(等级/原因), 用户确认后带 confirmed=true 重试
