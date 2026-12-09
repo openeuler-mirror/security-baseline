@@ -467,6 +467,8 @@ def _run_daemon_once(items, should_skip):
     print_line()
     checked = 0
     # 第一步: 串行检测, 收集不满足项
+    # check_results 收集每项检测结果(供 0.1.1-12 自动报告生成基线合规全景)
+    check_results = {}
     unsatisfied = []
     for key in items.keys():
         if should_skip(key):
@@ -477,8 +479,10 @@ def _run_daemon_once(items, should_skip):
         print_line(False)
         # check() 语义: True=满足加固要求, False=不满足
         if items[key][0].check():
+            check_results[key] = True
             print("满足加固要求。")
         else:
+            check_results[key] = False
             unsatisfied.append(key)
             cprint("不满足, 待加固。", "yellow")
         # 每项检测间隔 5s, 避免瞬时集中改动系统配置
@@ -548,6 +552,20 @@ def _run_daemon_once(items, should_skip):
             print("定时任务 %s [%s] 执行%s: %s" % (job["job_id"], job["action"], mark, msg))
     except Exception as e:
         logger.error("定时任务执行异常: %s", e)
+
+    # 自动基线报告(0.1.1-12 功能拓展): 按 policy report.* 配置判断是否到期,
+    # 到期自动生成报告并推送渠道("运维晨报"); 全部失败软降级, 绝不阻断巡检。
+    try:
+        import auto_report
+        ar = auto_report.maybe_auto_report(items, check_results)
+        if ar.get("acted"):
+            if ar.get("generated"):
+                print("自动报告: %s" % ar["message"])
+                logger.info("自动报告生成: %s", ar.get("path", "?"))
+            else:
+                logger.error("自动报告生成失败: %s", ar.get("message", "?"))
+    except Exception as e:
+        logger.error("自动报告异常(不影响巡检): %s", e)
 
     print_line()
     print("本轮巡检完成: 检测 %d 项, 自动加固 %d 项, 失败 %d 项" % (checked, fixed, failed))
