@@ -457,18 +457,36 @@ class LOGIN_USER_FALSE(
 
 class REBUILD_UMASK(
     BaseFix
-):  # 设置umask 027,表示默认创建新文件权限为750,也就是rxwr-x---(所有者全部权限,属组读写,其它人无)
+):  # 设置umask(默认027),表示默认创建新文件权限收紧,防其他用户读取敏感文件
     def __init__(self):
         super().__init__()
         self.id = 7
         self.path = "/etc/profile"
         self.description = "umask设置用户文件权限"
         self.severity = "low"
-        self.suggestion = "设置 umask 027, 新文件默认权限 750, 防止敏感文件被其他用户读取"
+        # 参数化(0.1.1-11): umask 值从 policy session.umask 读取(默认 027),
+        # run/check/suggestion 统一用同一参数(配置不一致时按配置执行与判定)
+        um = self._umask()
+        self.suggestion = ("设置 umask %s, 收紧新文件默认权限, 防止敏感文件被其他用户读取" % um)
+
+    @staticmethod
+    def _umask():
+        """读取 umask 值(policy session.umask, 默认 027)。
+        格式校验: 3~4 位八进制数字字符串(如 022/027/077/0027), 非法回退 027。"""
+        try:
+            from policy_config import get_policy
+            val = get_policy("session.umask", "027")
+            s = str(val).strip()
+            if s and all(c in "01234567" for c in s) and 3 <= len(s) <= 4:
+                return s
+            return "027"
+        except Exception:
+            return "027"  # policy 读取失败回退默认(保证加固可用)
 
     def run(self):
-        # 声明式助手: grep ^umask -> 有则替换/无则追加为 umask 027 -> source 生效
-        self.apply_line_setting("^umask", "umask 027", restart="source " + self.path)
+        # run 时重读 policy(支持热更新), grep ^umask -> 有则替换/无则追加 -> source 生效
+        self.apply_line_setting("^umask", "umask %s" % self._umask(),
+                                restart="source " + self.path)
 
     def recovery(self, backup_path=Initial_dir):
         # 恢复为默认 umask 022, 与 run() 镜像, 仅目标值不同
@@ -477,7 +495,7 @@ class REBUILD_UMASK(
     def check(self):
         umasks = grep_find("^umask", self.path)
         flag = False
-        if umasks != [] and "027" in umasks[-1]:
+        if umasks != [] and self._umask() in umasks[-1]:
             flag = True
         return flag
 
