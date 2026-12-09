@@ -2996,6 +2996,24 @@ def api_system_sysctl_restore_baseline(request):
         return _error("恢复内核参数基线失败: %s" % e, 500)
 
 
+@route("POST", "/api/system/auditd/restore-backup")
+def api_system_auditd_restore_backup(request):
+    """恢复 auditd.conf 的上次备份(0.1.1-11 功能优化)。
+
+    set_auditd_config 写入前自动创建 .bak 备份, 此端点一键回滚到
+    上次修改前的状态(改错 auditd 配置导致审计丢失时救命)。
+    高危操作记录审计日志。
+    """
+    try:
+        import sysadmin
+        success, msg = sysadmin.restore_auditd_backup()
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("恢复 auditd 备份失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/perf/history")
 def api_system_perf_history(request):
     """性能监控历史(最近 N 小时的采样点, 供趋势图展示)。
