@@ -464,6 +464,7 @@ tr:hover { background: #f8f9fa; }
           <button class="btn btn-primary" onclick="showTestAlertModal()">📤 发送测试告警</button>
           <button class="btn btn-warning" onclick="loadAlertHistory()">📜 告警历史</button>
           <button class="btn btn-success" onclick="runAlertChecks()">🔍 一键巡检</button>
+          <button class="btn btn-warning" onclick="restoreAlertConfigBackup()" title="恢复告警配置到上次保存前的备份(改错 webhook URL/脚本路径导致告警失联时救命)">↩️ 恢复备份</button>
           <span id="alertChannelBadge" class="sec-badge" style="display:none"></span>
         </div>
         <div id="alertChannelsTable"><div class="loading">加载中...</div></div>
@@ -3420,6 +3421,16 @@ function setSelinuxMode(mode) {
 }
 
 // 告警通知管理(通知渠道配置/告警规则/告警历史/测试发送)
+// 恢复告警配置到上次备份(0.1.1-11 功能优化)
+function restoreAlertConfigBackup() {
+  if (!confirm('确定恢复告警配置到上次备份吗?\n将覆盖当前渠道/规则配置(改错 webhook URL/脚本路径导致告警失联时使用)。')) return;
+  api('/api/system/alerts/restore-backup', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) loadAlertConfig();
+  });
+}
+
 let alertConfigData = null;
 
 function loadAlertConfig() {
