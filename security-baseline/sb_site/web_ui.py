@@ -3815,6 +3815,11 @@ function showRuleEditor(ruleName) {
     thresholdHtml = '<div class="form-group"><label>证书到期告警阈值(天, 1~365)</label>' +
       '<input id="reThreshold" type="number" min="1" max="365" value="' + curThreshold + '" style="width:100px"></div>';
   }
+  // 冷却秒数(0.1.1-12 功能拓展): 防止同一规则在持续异常时每轮巡检重复发送。
+  const curCooldown = (rule && rule.cooldown_seconds !== undefined && rule.cooldown_seconds !== null) ? rule.cooldown_seconds : 0;
+  const cooldownHtml = '<div class="form-group"><label>告警冷却(秒, 0=不限制, 最大 86400)</label>' +
+    '<input id="reCooldown" type="number" min="0" max="86400" value="' + curCooldown + '" style="width:120px">' +
+    '<span style="color:#95a5a6;font-size:11px;margin-left:8px">冷却期内同一规则仅记录历史不重复发送</span></div>';
   const html = '<h3>编辑告警规则</h3>' +
     '<p style="margin-bottom:4px"><code style="font-size:13px;background:#f0f0f0;padding:2px 8px;border-radius:3px">' + esc(ruleName) + '</code></p>' +
     '<p style="color:#7f8c8d;font-size:13px;margin-bottom:12px">' + (rule.description || '-') + '</p>' +
@@ -3822,6 +3827,7 @@ function showRuleEditor(ruleName) {
       '<b>触发条件:</b> ' + (triggerHints[ruleName] || '满足该规则定义的检测条件时触发') + '</div>' +
     '<div class="form-group"><label style="font-weight:normal"><input type="checkbox" id="reEnabled" ' + (enabled ? 'checked' : '') + '> 启用该规则(禁用后不再发送此类告警)</label></div>' +
     '<div class="form-group"><label>告警级别(决定推送优先级与展示颜色)</label><select id="reLevel">' + optionsHtml + '</select></div>' +
+    cooldownHtml +
     thresholdHtml +
     '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">' +
     '<button class="btn" onclick="hideModal()">取消</button>' +
@@ -3834,10 +3840,18 @@ function saveRuleEditor(ruleName) {
   const level = document.getElementById('reLevel').value;
   // 阈值保存(0.1.1-11 功能优化): disk_full/cert_expiring 先同步 policy alert.*
   const thresholdEl = document.getElementById('reThreshold');
+  // 冷却秒数(0.1.1-12 功能拓展): 一并随启用/级别提交, 后端白名单字段钳制
+  const cooldownEl = document.getElementById('reCooldown');
+  let cooldownSeconds = 0;
+  if (cooldownEl) {
+    cooldownSeconds = parseInt(cooldownEl.value);
+    if (isNaN(cooldownSeconds) || cooldownSeconds < 0) cooldownSeconds = 0;
+    if (cooldownSeconds > 86400) cooldownSeconds = 86400;
+  }
   const doSaveRule = () => {
-    // 一次请求同时保存启用状态+级别(后端 update_alert_rule 支持多字段 settings)
+    // 一次请求同时保存启用状态+级别+冷却(后端 update_alert_rule 支持多字段 settings)
     api('/api/system/alerts/rule', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({rule: ruleName, settings: {enabled: enabled, level: level}})}).then(d => {
+      body: JSON.stringify({rule: ruleName, settings: {enabled: enabled, level: level, cooldown_seconds: cooldownSeconds}})}).then(d => {
       showToast(d.message || d.error, d.error ? 'error' : 'success');
       if (!d.error) {
         hideModal();
