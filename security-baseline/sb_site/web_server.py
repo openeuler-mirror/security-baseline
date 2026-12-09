@@ -31,6 +31,9 @@ _AUTH_EXEMPT = {
                         # 所有数据 API 仍需登录, 首页本身不含敏感数据)
     "/api/login",
     "/api/logout",
+    "/api/auth/authorize",  # 浏览器授权验证(0.1.1-12 功能拓展: 一次性码换长期 token,
+                            #  本身必须免认证, 否则拿不到 token 死循环; 授权码一次性
+                            #  + 5 分钟过期 + 用过即焚, 即使泄露也只能用一次)
     "/api/health",      # 健康探活(负载均衡/监控, 不含敏感信息)
     "/api/capabilities", # 能力清单(登录页需要展示功能入口)
     "/api/version",     # 版本信息(登录页需要展示版本, 不含敏感信息)
@@ -82,7 +85,13 @@ def _check_auth(request):
     try:
         import auth
         token = request.get_token()
-        username = auth.validate_session(token) if token else None
+        username = None
+        if token:
+            # 先查内存态会话(8h 滑动过期), 未中再查长期 token(30 天持久化,
+            # 浏览器授权后"后续登录不失效"的载体, 0.1.1-12 功能拓展)
+            username = auth.validate_session(token)
+            if not username and hasattr(auth, "validate_long_token"):
+                username = auth.validate_long_token(token)
         if username:
             # 把登录用户名挂到 request 上(供后续处理用, 如操作审计)
             request.auth_user = username
