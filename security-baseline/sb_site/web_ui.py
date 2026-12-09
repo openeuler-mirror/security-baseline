@@ -705,9 +705,12 @@ tr:hover { background: #f8f9fa; }
     <div style="margin-bottom:12px;padding:8px;background:#f0fdf4;border-left:4px solid #27ae60;border-radius:4px;font-size:12px">
       <div style="color:#555;margin-bottom:6px">⚡ 快捷模板(点击填充):</div>
       <button class="btn btn-sm" onclick="applyScheduleTemplate('cancel-1h')" title="1 小时后取消全部加固(临时试用回滚)">1小时后取消</button>
-      <button class="btn btn-sm" onclick="applyScheduleTemplate('restore-daily')" title="每天 2 点全量恢复加固(每日自动巡检)">每日2点巡检</button>
       <button class="btn btn-sm" onclick="applyScheduleTemplate('cancel-30m')" title="30 分钟后取消全部加固(快速临时试用)">30分钟后取消</button>
+      <button class="btn btn-sm" onclick="applyScheduleTemplate('cancel-4h')" title="4 小时后取消全部加固(较长时间临时试用)">4小时后取消</button>
+      <button class="btn btn-sm" onclick="applyScheduleTemplate('restore-daily')" title="每天 2 点全量恢复加固(每日自动巡检)">每日2点巡检</button>
+      <button class="btn btn-sm" onclick="applyScheduleTemplate('restore-6h')" title="每 6 小时全量恢复加固(高频巡检, 首次立即)">每6小时巡检</button>
       <button class="btn btn-sm" onclick="applyScheduleTemplate('restore-weekly')" title="每周日 3 点全量恢复加固(每周自动巡检)">每周巡检</button>
+      <button class="btn btn-sm" onclick="applyScheduleTemplate('restore-weekend')" title="每周六 3 点全量恢复加固(周末巡检, 工作日不打扰)">周末巡检</button>
     </div>
     <div class="form-group">
       <label>动作类型</label>
@@ -2214,6 +2217,12 @@ function applyScheduleTemplate(tpl) {
     'restore-daily': {action: 'restore', ids: '', delay: _secondsUntilHour(2), repeat: 86400},
     // 每周日 3 点全量恢复加固(每周自动巡检, 604800 秒重复)
     'restore-weekly': {action: 'restore', ids: '', delay: _secondsUntilWeekday(0, 3), repeat: 604800},
+    // 每 6 小时全量恢复加固(高频巡检, 21600 秒重复, 首次立即执行)
+    'restore-6h': {action: 'restore', ids: '', delay: 0, repeat: 21600},
+    // 每周六 3 点全量恢复加固(周末巡检, 工作日不打扰)
+    'restore-weekend': {action: 'restore', ids: '', delay: _secondsUntilWeekday(6, 3), repeat: 604800},
+    // 4 小时后取消全部加固(较长时间临时试用回滚, 一次性)
+    'cancel-4h': {action: 'cancel', ids: '', delay: 14400, repeat: 0},
   };
   const t = templates[tpl];
   if (!t) return;
