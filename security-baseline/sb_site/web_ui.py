@@ -3917,6 +3917,10 @@ function showRuleEditor(ruleName) {
     const curThreshold = (policyData && policyData.policy && policyData.policy.alert && policyData.policy.alert.cert_days) || 30;
     thresholdHtml = '<div class="form-group"><label>证书到期告警阈值(天, 1~365)</label>' +
       '<input id="reThreshold" type="number" min="1" max="365" value="' + curThreshold + '" style="width:100px"></div>';
+  } else if (ruleName === 'security_update') {
+    const curThreshold = (policyData && policyData.policy && policyData.policy.alert && policyData.policy.alert.update_min_count) || 1;
+    thresholdHtml = '<div class="form-group"><label>最小更新数告警阈值(个, 1~100)</label>' +
+      '<input id="reThreshold" type="number" min="1" max="100" value="' + curThreshold + '" style="width:100px"></div>';
   }
   // 冷却秒数(0.1.1-12 功能拓展): 防止同一规则在持续异常时每轮巡检重复发送。
   const curCooldown = (rule && rule.cooldown_seconds !== undefined && rule.cooldown_seconds !== null) ? rule.cooldown_seconds : 0;
@@ -3964,7 +3968,7 @@ function saveRuleEditor(ruleName) {
   };
   if (thresholdEl) {
     const thresholdVal = parseInt(thresholdEl.value);
-    const policyKey = ruleName === 'disk_full' ? 'alert.disk_percent' : ruleName === 'inode_full' ? 'alert.inode_percent' : 'alert.cert_days';
+    const policyKey = ruleName === 'disk_full' ? 'alert.disk_percent' : ruleName === 'inode_full' ? 'alert.inode_percent' : ruleName === 'security_update' ? 'alert.update_min_count' : 'alert.cert_days';
     // 先保存阈值到 policy(与后端告警检查共用阈值源), 再保存规则启用/级别
     api('/api/policy', {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({key: policyKey, value: thresholdVal})}).then(d => {
