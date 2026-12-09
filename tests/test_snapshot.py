@@ -13,6 +13,17 @@ from unittest.mock import MagicMock
 def _setup():
     tmp = tempfile.mkdtemp()
     ss.SNAPSHOT_ROOT = os.path.join(tmp, "snaps")
+    # 隔离自动轮转(0.1.1-11): 测试手动控制 rotate_snapshots 语义,
+    # 把 backup.snapshot_keep 设为 0 禁用 create_snapshot 的自动轮转,
+    # 避免自动轮转干扰测试对快照数量的预期
+    try:
+        import policy_config
+        policy_config.POLICY_FILE = os.path.join(tmp, "policy.json")
+        import json
+        json.dump({"backup": {"snapshot_keep": 0}}, open(policy_config.POLICY_FILE, "w"))
+        policy_config._POLICY_CACHE = None
+    except Exception:
+        pass
     return tmp
 
 
