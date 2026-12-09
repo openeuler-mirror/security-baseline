@@ -2922,13 +2922,117 @@ def _load_alert_config():
         return json.loads(json.dumps(DEFAULT_ALERT_CONFIG))
 
 
+_ALERT_CONFIG_HISTORY_FILE = _ALERT_CONFIG_FILE.replace(".json", "") + "_history.jsonl"
+_ALERT_CONFIG_HISTORY_MAX = 200  # 变更历史保留最近 200 条(轮转)
+
+def _diff_alert_config(old, new, prefix=""):
+    """计算两个告警配置的字段级差异(0.1.1-12 配置变更历史)。
+
+    返回 [(path, old_val, new_val)] 列表, path 如 "channels.webhook.enabled"。
+    只比较多层 dict 的叶子值(标量/list), 忽略新增 _meta 类辅助键。
+    """
+    diffs = []
+    keys = set(old.keys()) | set(new.keys())
+    for key in sorted(keys):
+        path = "%s.%s" % (prefix, key) if prefix else key
+        ov = old.get(key)
+        nv = new.get(key)
+        if isinstance(ov, dict) and isinstance(nv, dict):
+            diffs.extend(_diff_alert_config(ov, nv, path))
+        elif ov != nv:
+            # 大值(如 webhook_keys 列表)截断展示, 防历史记录臃肿
+            def _trunc(v):
+                s = json.dumps(v, ensure_ascii=False) if not isinstance(v, str) else v
+                return s[:60] + "..." if len(s) > 60 else s
+            diffs.append((path, _trunc(ov), _trunc(nv)))
+    return diffs
+
+
+def _record_alert_config_change(old_config, new_config, operator=""):
+    """记录告警配置变更历史(0.1.1-12 功能拓展, JSONL 追加, 失败不阻断保存)。
+
+    字段级 diff(谁改了什么), 供运维追溯"上次谁把 webhook URL 改错了"。
+    轮转保留最近 200 条(防长期运行无限增长)。
+    """
+    try:
+        diffs = _diff_alert_config(old_config, new_config)
+        if not diffs:
+            return  # 无实际变更不记录
+        if not operator:
+            try:
+                import getpass
+                operator = getpass.getuser()
+            except Exception:
+                operator = "?"
+        record = {
+            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "ts_epoch": int(time.time()),
+            "operator": operator,
+            "changes": [{"path": p, "old": o, "new": n} for p, o, n in diffs],
+            "change_count": len(diffs),
+        }
+        os.makedirs(os.path.dirname(_ALERT_CONFIG_HISTORY_FILE), exist_ok=True)
+        from base_function import file_lock
+        with file_lock(_ALERT_CONFIG_HISTORY_FILE):
+            with open(_ALERT_CONFIG_HISTORY_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+            # 轮转(保留最近 200 条, 原子写回)
+            try:
+                with open(_ALERT_CONFIG_HISTORY_FILE, encoding="utf-8") as f:
+                    lines = f.readlines()
+                if len(lines) > _ALERT_CONFIG_HISTORY_MAX:
+                    tmp = _ALERT_CONFIG_HISTORY_FILE + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        f.writelines(lines[-_ALERT_CONFIG_HISTORY_MAX:])
+                    os.replace(tmp, _ALERT_CONFIG_HISTORY_FILE)
+            except (IOError, OSError):
+                pass  # 轮转失败不阻断(历史已追加)
+    except Exception:
+        pass  # 历史记录失败绝不阻断配置保存(可用性优先)
+
+
+def get_alert_config_history(limit=50):
+    """查询告警配置变更历史(0.1.1-12 功能拓展, 最近 N 条按时间倒序)。
+
+    返回 {history: [{ts, operator, changes: [{path, old, new}], change_count}],
+          total}。历史缺失返回空列表(软降级)。
+    """
+    limit = max(1, min(int(limit or 50), 200))
+    history = []
+    if not os.path.exists(_ALERT_CONFIG_HISTORY_FILE):
+        return {"history": [], "total": 0}
+    try:
+        with open(_ALERT_CONFIG_HISTORY_FILE, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    history.append(json.loads(line))
+                except (json.JSONDecodeError, ValueError):
+                    continue
+    except (IOError, OSError):
+        return {"history": [], "total": 0, "error": "读取配置变更历史失败"}
+    # 倒序取最新(按文件追加顺序反转, 不依赖 ts_epoch 排序——
+    # 同秒内多次变更 ts_epoch 相同, sort 无法区分先后顺序)
+    history.reverse()
+    return {"history": history[:limit], "total": len(history)}
+
+
 def _save_alert_config(config):
     """保存告警配置(原子写, 权限 600, 写入前自动备份 .bak)。返回 (success, message)。
 
     备份机制(0.1.1-11 功能优化): 写入前把当前配置复制为 .bak,
     改错配置导致告警失联(如 webhook URL 改错)可用 restore_alert_config_backup 一键回滚。
+    变更历史(0.1.1-12 功能拓展): 保存成功后记录字段级 diff 到变更历史。
     """
     try:
+        # 变更前快照(0.1.1-12 配置变更历史): 读当前生效配置供 diff;
+        # 读失败(首次保存)用空 dict, diff 会把全部字段记为新增
+        try:
+            old_config_snapshot = _load_alert_config()
+        except Exception:
+            old_config_snapshot = {}
         os.makedirs(os.path.dirname(_ALERT_CONFIG_FILE), exist_ok=True)
         # 写入前备份当前配置(0.1.1-11 功能优化)
         if os.path.exists(_ALERT_CONFIG_FILE):
@@ -2942,6 +3046,11 @@ def _save_alert_config(config):
             json.dump(config, f, ensure_ascii=False, indent=2)
         os.replace(tmp, _ALERT_CONFIG_FILE)
         os.chmod(_ALERT_CONFIG_FILE, 0o600)
+        # 变更历史(0.1.1-12 功能拓展): 保存成功后记录字段级 diff(失败不阻断)
+        try:
+            _record_alert_config_change(old_config_snapshot, config)
+        except Exception:
+            pass
         return True, "告警配置已保存"
     except (IOError, OSError) as e:
         return False, "保存告警配置失败: %s" % e

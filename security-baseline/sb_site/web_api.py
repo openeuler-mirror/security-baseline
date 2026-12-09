@@ -3632,6 +3632,28 @@ def api_system_alerts_rule_test(request):
         return _error("试运行规则失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/alerts/config/history")
+def api_system_alerts_config_history(request):
+    """告警配置变更历史(0.1.1-12 功能拓展)。
+
+    Query 参数 limit(缺省 50, 上限 200)。
+    返回 {history: [{ts, operator, changes: [{path, old, new}], change_count}], total}:
+    字段级 diff 记录"谁改了什么"(如 channels.webhook.url 从 A 改为 B),
+    供运维追溯配置错误(如 webhook URL 被改错导致告警失联时定位变更者与原值)。
+    历史缺失返回空列表(软降级)。
+    """
+    try:
+        qs = getattr(request, "query", {}) or {}
+        limit = 50
+        raw = qs.get("limit")
+        if raw and str(raw).isdigit():
+            limit = min(int(raw), 200)
+        import sysadmin
+        return _json(sysadmin.get_alert_config_history(limit=limit))
+    except Exception as e:
+        return _error("查询配置变更历史失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/alerts/config/export")
 def api_system_alerts_config_export(request):
     """导出告警配置为 JSON 附件(多机同步/备份, 0.1.1-12 功能拓展)。
