@@ -213,6 +213,23 @@ def api_item_detail(request):
             change_plan = fn()
     except Exception:
         pass
+    # 参数来源(0.1.1-11 功能优化): 反向查 POLICY_ITEM_BINDING 找出本加固项
+    # 消费的 policy 键及当前值, 前端显示"此参数由 policy X 控制, 当前值 Y"
+    policy_keys = []
+    try:
+        from policy_config import POLICY_ITEM_BINDING, get_policy
+        for key, binding in POLICY_ITEM_BINDING.items():
+            if binding.get("id") == fid:
+                policy_keys.append({
+                    "key": key,
+                    "value": get_policy(key, binding.get("desc", "")),
+                    "desc": binding.get("desc", ""),
+                    "unit": binding.get("unit", ""),
+                    "min": binding.get("min"),
+                    "max": binding.get("max"),
+                })
+    except Exception:
+        pass
     return _json({
         "id": fid,
         "name": items[fid][1],
@@ -223,6 +240,7 @@ def api_item_detail(request):
         "satisfied": satisfied,
         "current_config": _safe_current_config(item),
         "change_plan": change_plan,
+        "policy_keys": policy_keys,
     })
 
 
