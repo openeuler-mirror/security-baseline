@@ -2816,21 +2816,29 @@ _ALERT_HISTORY_FILE = os.path.join(LOG_DIR, "alert_history.jsonl")
 _ALERT_HISTORY_MAX = 500
 
 # 默认告警配置(通知渠道与告警规则)
+# 告警级别优先级(0.1.1-12 渠道级别路由): 数值越大越严重。
+# 渠道可配 min_level, 告警级别低于该阈值的跳过该渠道(如 critical 走
+# webhook 立即通知, medium 以下只走企业微信汇总); 默认 low=全部接收。
+_ALERT_LEVEL_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+
 DEFAULT_ALERT_CONFIG = {
     "channels": {
         "wecom": {
             "enabled": False,
             "webhook_keys": [],  # 企业微信机器人 webhook key 列表
+            "min_level": "low",  # 最低接收级别(low/medium/high/critical, 默认全收)
             "description": "企业微信机器人通知",
         },
         "webhook": {
             "enabled": False,
             "url": "",  # 自定义 webhook URL(POST JSON)
+            "min_level": "low",
             "description": "自定义 webhook 通知",
         },
         "script": {
             "enabled": False,
             "path": "",  # 自定义通知脚本路径(接收 JSON 参数)
+            "min_level": "low",
             "description": "自定义脚本通知",
         },
     },
@@ -3337,10 +3345,19 @@ def update_alert_channel(channel, settings):
         config["channels"][channel] = dict(DEFAULT_ALERT_CONFIG["channels"].get(channel, {}))
     # 更新字段(仅允许已知字段, 防注入)
     allowed_fields = {
-        "wecom": ("enabled", "webhook_keys"),
-        "webhook": ("enabled", "url"),
-        "script": ("enabled", "path"),
+        "wecom": ("enabled", "webhook_keys", "min_level"),
+        "webhook": ("enabled", "url", "min_level"),
+        "script": ("enabled", "path", "min_level"),
     }
+    # min_level 合法性校验(0.1.1-12 渠道级别路由): 只接受 low/medium/high/critical,
+    # 非法值直接拒绝(防配置错误静默丢告警——路由逻辑遇到非法值是降级全收,
+    # 但这里写入时严格校验更不易出错)。
+    if "min_level" in settings:
+        ml = settings["min_level"]
+        if not isinstance(ml, str) or ml.lower() not in _ALERT_LEVEL_RANK:
+            return False, "非法 min_level: %r(支持 low/medium/high/critical)" % (ml,)
+        settings = dict(settings)
+        settings["min_level"] = ml.lower()
     # 格式验证(0.1.1-11 功能优化): 启用前校验配置格式, 防改错导致告警失联
     # (webhook URL 必须是 http(s), 脚本路径必须是绝对路径, wecom key 必须非空)
     if settings.get("enabled"):
@@ -3849,7 +3866,7 @@ def trigger_alert(rule_name, title, message, source=""):
             "cooldown_remaining": remaining,
             "message": "告警规则 '%s' 冷却期内, 跳过发送(剩 %ds)" % (rule_name, remaining),
         }
-    # 规则启用: 发送到所有启用的渠道
+    # 规则启用: 发送到启用且级别达标的渠道
     level = rule.get("level", "medium")
     channels_config = config.get("channels", {})
     enabled_channels = [c for c, cfg in channels_config.items() if cfg.get("enabled")]
@@ -3863,10 +3880,33 @@ def trigger_alert(rule_name, title, message, source=""):
             "channels": [],
             "message": "规则 '%s' 已启用但无启用的通知渠道, 仅记录历史" % rule_name,
         }
+    # 渠道级别路由(0.1.1-12): 告警级别低于渠道 min_level 的跳过该渠道
+    # (如 critical 走 webhook 立即通知, 低级别只走企业微信汇总); 默认 low=全收。
+    level_rank = _ALERT_LEVEL_RANK.get(level, 1)
+    routed_channels = []
+    for c in enabled_channels:
+        cfg = channels_config.get(c, {})
+        ch_min = (cfg.get("min_level") or "low").lower()
+        if ch_min not in _ALERT_LEVEL_RANK:
+            ch_min = "low"  # 非法值降级为全收(防配置错误静默丢告警)
+        if level_rank >= _ALERT_LEVEL_RANK[ch_min]:
+            routed_channels.append(c)
+    if not routed_channels:
+        skipped = ",".join(enabled_channels)
+        _record_alert_history(level, title, message, source=source, sent=False,
+                              channels=[],
+                              detail="级别 %s 低于所有启用渠道 min_level(%s), 不发送" % (level, skipped))
+        return {
+            "triggered": True,
+            "sent": 0,
+            "channels": [],
+            "filtered_by_level": True,
+            "message": "告警级别 %s 低于所有启用渠道的 min_level, 仅记录历史" % level,
+        }
     # 逐渠道发送
     results = []
     sent_count = 0
-    for ch in enabled_channels:
+    for ch in routed_channels:
         cfg = channels_config.get(ch, {})
         success, msg = _send_alert_to_channel(ch, cfg, title, message)
         results.append({"channel": ch, "success": success, "message": msg})
