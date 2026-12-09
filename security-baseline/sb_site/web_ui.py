@@ -2722,19 +2722,54 @@ function renderAuditLogTable(d) {
   const el = document.getElementById('auditLogTable');
   if (!d.file_exists) { el.innerHTML = ''; return; }
   const recent = d.recent || [];
+  // 缓存供详情弹窗用(0.1.1-11 功能优化)
+  window._auditLogRecentCache = recent;
   if (recent.length === 0) {
     el.innerHTML = '<div class="hint" style="color:#95a5a6;padding:1.5em;text-align:center">(无最近事件)</div>';
     return;
   }
-  let html = '<table><thead><tr><th>时间</th><th>类型</th><th>摘要</th></tr></thead><tbody>';
-  recent.slice(0, 50).forEach(r => {
+  let html = '<table><thead><tr><th>时间</th><th>类型</th><th>摘要</th><th>操作</th></tr></thead><tbody>';
+  recent.slice(0, 50).forEach((r, idx) => {
     html += '<tr><td style="font-size:12px;white-space:nowrap">' + esc(r.ts) + '</td>' +
       '<td><span class="badge" style="background:#3498db;color:#fff;padding:2px 6px;border-radius:3px;font-size:11px">' + esc(r.name) + '</span></td>' +
-      '<td style="font-size:12px;word-break:break-all;max-width:420px">' + esc(r.summary) + '</td></tr>';
+      '<td style="font-size:12px;word-break:break-all;max-width:420px">' + esc(r.summary) + '</td>' +
+      '<td><button class="btn btn-primary btn-sm" onclick="showAuditLogDetail(' + idx + ')" title="查看完整字段">详情</button></td></tr>';
   });
   html += '</tbody></table>';
   if (recent.length > 50) html += '<div class="hint" style="color:#7f8c8d;font-size:12px;padding:6px">仅显示前 50 条, 共 ' + recent.length + ' 条</div>';
   el.innerHTML = html;
+}
+
+// 审计日志单条事件详情弹窗(0.1.1-11 功能优化): 展示完整字段
+function showAuditLogDetail(idx) {
+  const r = (window._auditLogRecentCache || [])[idx];
+  if (!r) { showToast('事件不存在', 'error'); return; }
+  const fields = r.fields || {};
+  // 字段中文映射(常见审计字段)
+  const fieldNames = {
+    exe: '执行路径', comm: '命令名', uid: '用户 ID', auid: '审计用户',
+    ses: '会话 ID', res: '结果', result: '结果', success: '是否成功',
+    terminal: '终端', hostname: '主机名', addr: 'IP 地址',
+    name: '对象名', path: '文件路径',
+  };
+  let fieldRows = '';
+  const keys = Object.keys(fields);
+  if (keys.length === 0) {
+    fieldRows = '<tr><td colspan="2" style="color:#95a5a6;text-align:center;padding:1em">(无字段数据)</td></tr>';
+  } else {
+    keys.sort().forEach(k => {
+      const label = fieldNames[k] || k;
+      fieldRows += '<tr><td style="font-size:12px;color:#7f8c8d;white-space:nowrap">' + esc(label) + '</td>' +
+        '<td style="font-size:12px;word-break:break-all"><code>' + esc(String(fields[k])) + '</code></td></tr>';
+    });
+  }
+  const html = '<div style="margin-bottom:12px">' +
+    '<div style="font-size:13px;margin-bottom:4px"><b>时间:</b> ' + esc(r.ts) + '</div>' +
+    '<div style="font-size:13px;margin-bottom:4px"><b>类型:</b> ' + esc(r.name) + ' (<code>' + esc(r.type) + '</code>)</div>' +
+    '<div style="font-size:13px"><b>摘要:</b> ' + esc(r.summary) + '</div></div>' +
+    '<h4 style="margin:10px 0 6px">完整字段</h4>' +
+    '<table style="font-size:12px">' + fieldRows + '</table>';
+  showModal('审计事件详情', html);
 }
 
 // ============ 0.1.1-11 功能扩充 C: 内核参数可编辑表格 ============
