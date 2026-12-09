@@ -3735,6 +3735,15 @@ def check_and_alert_disk_full(percent=None):
             message += "- %s: %.1f%%(总 %dMB, 可用 %dMB)\n" % (
                 d.get("mount", "?"), d.get("usage_percent", 0),
                 d.get("total_mb", 0), d.get("available_mb", 0))
+        # inode 诊断附加(0.1.1-12 功能优化): 磁盘满时顺带报告该分区 inode 状态,
+        # 帮运维快速区分“空间满”与“inode 满”(两者症状相同但处置不同)。仅对有 inode 数据的附加。
+        inode_notes = [d for d in over if d.get("inode_percent") is not None]
+        if inode_notes:
+            message += "inode 诊断:\n"
+            for d in inode_notes[:5]:
+                tag = "⚠️" if d.get("inode_percent", 0) >= 80 else ""
+                message += "- %s: inode %.1f%%%s\n" % (
+                    d.get("mount", "?"), d.get("inode_percent", 0), tag)
         alert_result = trigger_alert("disk_full", title, message, source="disk")
         return {
             "over": len(over),
