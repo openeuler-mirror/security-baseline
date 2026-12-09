@@ -3490,21 +3490,25 @@ def _rotate_alert_history():
         pass
 
 
-def get_alert_history(limit=100, level=None):
+def get_alert_history(limit=100, level=None, source=None):
     """获取告警历史(最近 N 条, 按时间倒序最新在前)。
 
     参数:
       limit  返回条数(默认 100, 上限 500 防响应过大)
       level  按级别过滤(critical/high/medium/low, 可选)
+      source 按来源过滤(disk/inode/cpu/mem/cert/update/integrity/service 等, 可选,
+             0.1.1-12 功能拓展——排查某类告警时不必翻全量; 与 level 可叠加)
     返回 {history: [{ts, level, title, message, source, sent, channels}],
-          total, level_count: {critical, high, medium, low}}。
+          total, level_count: {critical, high, medium, low}, sources}。
+    sources 为历史中出现过的全部来源列表(供前端筛选项动态生成)。
     """
     limit = max(1, min(int(limit or 100), 500))
     history = []
     level_count = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+    sources = set()
     if not os.path.exists(_ALERT_HISTORY_FILE):
         return {"history": [], "total": 0, "level_count": level_count,
-                "message": "无告警历史数据"}
+                "sources": [], "message": "无告警历史数据"}
     try:
         with open(_ALERT_HISTORY_FILE, encoding="utf-8") as f:
             for line in f:
@@ -3514,16 +3518,21 @@ def get_alert_history(limit=100, level=None):
                 try:
                     record = json.loads(line)
                     lv = record.get("level", "low")
+                    src = record.get("source") or ""
+                    if src:
+                        sources.add(src)
                     if lv in level_count:
                         level_count[lv] += 1
                     if level and lv != level:
+                        continue
+                    if source and src != source:
                         continue
                     history.append(record)
                 except (json.JSONDecodeError, ValueError):
                     continue
     except (IOError, OSError):
         return {"history": [], "total": 0, "level_count": level_count,
-                "error": "读取告警历史失败"}
+                "sources": [], "error": "读取告警历史失败"}
     # 按时间倒序(最新在前) + 限制条数
     history.sort(key=lambda r: r.get("ts_epoch", 0), reverse=True)
     history = history[:limit]
@@ -3531,6 +3540,7 @@ def get_alert_history(limit=100, level=None):
         "history": history,
         "total": len(history),
         "level_count": level_count,
+        "sources": sorted(sources),
     }
 
 
