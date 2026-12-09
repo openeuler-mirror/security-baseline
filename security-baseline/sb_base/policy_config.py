@@ -65,6 +65,74 @@ DEFAULT_POLICY = {
 _POLICY_CACHE = None
 
 
+# 策略键 → 加固项绑定(0.1.1-11 起): 告诉前端"这个参数属于哪个加固项"。
+# 结构: {点路径: {"id": 加固项 ID, "name": 加固项类名, "desc": 参数说明,
+#                 "unit": 单位, "min": 最小值, "max": 最大值, "type": 类型}}
+# 前端策略配置页据此展示"编号+名称", 并对数值做范围校验提示。
+POLICY_ITEM_BINDING = {
+    "password.min_length": {
+        "id": 4, "name": "PASSWD_COMPLEXITY", "desc": "口令最小长度",
+        "unit": "字符", "min": 6, "max": 32, "type": "int"},
+    "password.max_days": {
+        "id": 4, "name": "PASS_MAX_DAYS_SET", "desc": "口令最长使用期限",
+        "unit": "天", "min": 30, "max": 365, "type": "int"},
+    "password.min_days": {
+        "id": 4, "name": "PASS_MAX_DAYS_SET", "desc": "口令最短使用期限",
+        "unit": "天", "min": 0, "max": 30, "type": "int"},
+    "password.warn_age": {
+        "id": 4, "name": "PASS_MAX_DAYS_SET", "desc": "到期前提醒天数",
+        "unit": "天", "min": 1, "max": 30, "type": "int"},
+    "password.history": {
+        "id": 5, "name": "PASSWD_HISTORY", "desc": "禁止使用最近 N 次旧口令",
+        "unit": "次", "min": 0, "max": 24, "type": "int"},
+    "password.min_class": {
+        "id": 4, "name": "PASSWD_COMPLEXITY", "desc": "口令复杂度类别数",
+        "unit": "类", "min": 1, "max": 4, "type": "int"},
+    "login_lock.deny": {
+        "id": 6, "name": "LOGIN_LOCK", "desc": "连续失败 N 次锁定",
+        "unit": "次", "min": 3, "max": 10, "type": "int"},
+    "login_lock.unlock_time": {
+        "id": 6, "name": "LOGIN_LOCK", "desc": "锁定时长",
+        "unit": "秒", "min": 60, "max": 3600, "type": "int"},
+    "login_lock.even_deny_root": {
+        "id": 6, "name": "LOGIN_LOCK", "desc": "root 是否同样受锁定约束",
+        "unit": "", "min": None, "max": None, "type": "bool"},
+    "session.tmout": {
+        "id": 10, "name": "LOGIN_TMOUT", "desc": "会话空闲超时自动断开",
+        "unit": "秒", "min": 60, "max": 3600, "type": "int"},
+    "session.login_grace_time": {
+        "id": 22, "name": "SSH_CONFIG", "desc": "SSH 登录宽限期",
+        "unit": "秒", "min": 10, "max": 120, "type": "int"},
+    "session.max_auth_tries": {
+        "id": 22, "name": "SSH_CONFIG", "desc": "SSH 单连接最大认证尝试",
+        "unit": "次", "min": 2, "max": 10, "type": "int"},
+    "session.umask": {
+        "id": 8, "name": "UMASK_SET", "desc": "默认文件权限掩码",
+        "unit": "", "min": None, "max": None, "type": "str"},
+    "audit.log_keep_months": {
+        "id": 360, "name": "AUDIT_LOG_KEEP", "desc": "审计日志保留月数",
+        "unit": "月", "min": 1, "max": 24, "type": "int"},
+    "audit.max_log_file": {
+        "id": 360, "name": "AUDIT_LOG_KEEP", "desc": "auditd 单日志文件大小",
+        "unit": "MB", "min": 10, "max": 1024, "type": "int"},
+    "audit.num_logs": {
+        "id": 360, "name": "AUDIT_LOG_KEEP", "desc": "auditd 日志保留份数",
+        "unit": "份", "min": 2, "max": 1024, "type": "int"},
+    "backup.keep_days": {
+        "id": 0, "name": "BACKUP_TASK", "desc": "配置备份保留天数",
+        "unit": "天", "min": 1, "max": 365, "type": "int"},
+    "backup.schedule_hour": {
+        "id": 0, "name": "BACKUP_TASK", "desc": "每日备份执行小时",
+        "unit": "时", "min": 0, "max": 23, "type": "int"},
+}
+
+
+def get_binding(path):
+    """取策略键的加固项绑定信息(无绑定返回 None)。
+    供 Web 前端展示"此参数属于哪个加固项"与范围校验提示。"""
+    return POLICY_ITEM_BINDING.get(path)
+
+
 def _deep_merge(base, override):
     """深合并两个字典: override 的同名字段覆盖 base, 嵌套字典递归。"""
     result = dict(base)

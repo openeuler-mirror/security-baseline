@@ -516,12 +516,28 @@ class LOGIN_TMOUT(BaseFix):  # 设置登录无操作中断会话时间
         self.path = "/etc/profile"
         self.description = "用户会话无操作时长中断设定"
         self.severity = "low"
-        self.suggestion = "设置会话 300s 无操作自动断开, 防止无人值守终端被滥用"
+        # 参数化(0.1.1-11): 超时秒数从 policy session.tmout 读取(默认 300),
+        # check/run/suggestion 统一用同一参数(配置不一致时按配置执行与判定)
+        tmout = self._tmout()
+        self.suggestion = "设置会话 %ds 无操作自动断开, 防止无人值守终端被滥用" % tmout
+
+    @staticmethod
+    def _tmout():
+        """读取会话超时秒数(policy session.tmout, 默认 300, 范围 60~3600)。"""
+        try:
+            from policy_config import get_policy
+            val = get_policy("session.tmout", 300)
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                return 300
+            return max(60, min(int(val), 3600))
+        except Exception:
+            return 300  # policy 读取失败回退默认(保证加固可用)
 
     def run(self):
-        # 声明式助手: 先删旧 TMOUT 行(两种写法), 再追加 export TMOUT=300
+        tmout = self._tmout()
+        # 声明式助手: 先删旧 TMOUT 行(两种写法), 再追加 export TMOUT=<配置值>
         self.remove_line_setting(["^TMOUT", "^export TMOUT"])
-        self.apply_line_setting("^export TMOUT", "export TMOUT=300",
+        self.apply_line_setting("^export TMOUT", "export TMOUT=%d" % tmout,
                                 restart="source " + self.path)
 
     def recovery(self, backup_path=Initial_dir):
@@ -530,12 +546,15 @@ class LOGIN_TMOUT(BaseFix):  # 设置登录无操作中断会话时间
                                  restart="source " + self.path)
 
     def check(self, backup_path=Initial_dir):
+        tmout = self._tmout()
         tmouts = grep_find("TMOUT=", self.path)
         flag = False
-        for tmout in tmouts:
-            if tmout[0] == "#":
+        target = str(tmout)
+        for tm in tmouts:
+            if tm[0] == "#":
                 continue
-            if "300" in tmout and "3000" not in tmout:
+            # 精确匹配目标值(避免 300 误匹配 3000/30)
+            if ("=" + target) in tm and (target + "0") not in tm:
                 flag = True
         return flag
 
