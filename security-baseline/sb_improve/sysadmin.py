@@ -2867,6 +2867,7 @@ DEFAULT_ALERT_CONFIG = {
         "snapshot_change": {"enabled": True, "level": "high", "description": "快照删除/还原时告警(高危操作, 0.1.1-12)"},
         "user_change": {"enabled": True, "level": "high", "description": "用户删除时告警(高危操作, 0.1.1-12)"},
         "terminal_danger": {"enabled": True, "level": "high", "description": "终端危险命令被拦截时告警(0.1.1-12)"},
+        "rule_toggled": {"enabled": True, "level": "medium", "description": "告警规则被禁用/启用时告警(0.1.1-12)"},
     },
 }
 
@@ -3515,8 +3516,13 @@ def update_alert_rule(rule_name, settings):
     if rule_name not in config["rules"]:
         return False, "告警规则不存在: %s(支持 %s)" % (rule_name, "/".join(config["rules"].keys()))
     # 更新字段(仅允许 enabled/level/cooldown_seconds, 防注入)
+    # 规则启停告警(0.1.1-12 功能拓展): 记录变更前状态, 保存后若启停变化则告警
+    _prev_enabled = config["rules"][rule_name].get("enabled")
+    _enabled_changed = False
     if "enabled" in settings:
-        config["rules"][rule_name]["enabled"] = bool(settings["enabled"])
+        new_enabled = bool(settings["enabled"])
+        _enabled_changed = (new_enabled != _prev_enabled)
+        config["rules"][rule_name]["enabled"] = new_enabled
     if "level" in settings and settings["level"] in ("critical", "high", "medium", "low"):
         config["rules"][rule_name]["level"] = settings["level"]
     # 冷却秒数(0.1.1-12): 类型守卫 bool 先于 int + 范围钳制 0~86400
@@ -3548,6 +3554,21 @@ def update_alert_rule(rule_name, settings):
                              detail="规则: %s, 启用: %s" % (rule_name, settings.get("enabled", "?")))
         except Exception:
             pass
+        # 规则启停告警(0.1.1-12 功能拓展): 禁用关键告警规则是弱化防御的高危操作,
+        # 立即通知运维; 仅启停变化时告警(级别/冷却/升级调整不告警, 防刷屏);
+        # 告警失败不阻断配置保存; rule_toggled 自身被静默/禁用时自然跳过
+        if _enabled_changed:
+            try:
+                action = "启用" if settings["enabled"] else "禁用"
+                trigger_alert("rule_toggled",
+                              "告警规则已%s: %s" % (action, rule_name),
+                              "告警规则 %s 已被%s。\n\n%s" % (
+                                  rule_name, action,
+                                  "该规则的告警将不再发送(仅记录历史), 相关风险可能无法及时通知。若非本人操作请立即排查。" if not settings["enabled"]
+                                  else "该规则的告警恢复发送。"),
+                              source="rule")
+            except Exception:
+                pass
         return True, "告警规则 '%s' 配置已更新" % rule_name
     return False, msg
 
