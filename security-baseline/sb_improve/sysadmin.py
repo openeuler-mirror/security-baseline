@@ -3887,17 +3887,45 @@ def check_and_alert_security_update(min_count=None):
                 "message": "检测安全更新失败: %s" % e}
 
 
+def _critical_services_default():
+    """读取关键服务默认列表(0.1.1-12 功能拓展): 优先 policy alert.critical_services,
+    支持逗号分隔字符串或列表, 缺省 sshd/rsyslog/crond/auditd/firewalld。
+    policy 读取失败/为空时回退内置默认(保证告警可用)。"""
+    builtin = ["sshd.service", "rsyslog.service", "crond.service",
+               "auditd.service", "firewalld.service"]
+    try:
+        from policy_config import get_policy
+        val = get_policy("alert.critical_services", None)
+        if val is None:
+            return builtin
+        if isinstance(val, str):
+            items = [s.strip() for s in val.split(",") if s.strip()]
+        elif isinstance(val, (list, tuple)):
+            items = [str(s).strip() for s in val if str(s).strip()]
+        else:
+            return builtin
+        # 校验每项为合法服务名格式(防 policy 误配注入), 且统一补 .service 后缀
+        import re as _re
+        cleaned = []
+        for it in items:
+            if _re.match(r"^[a-zA-Z0-9][a-zA-Z0-9._@-]{0,63}$", it):
+                cleaned.append(it if it.endswith(".service") else it + ".service")
+        return cleaned if cleaned else builtin
+    except Exception:
+        return builtin
+
+
 def check_and_alert_service_failed(critical_services=None):
     """检测关键服务失败并按规则触发告警(service_failed 规则)。
 
-    参数 critical_services: 关键服务列表(缺省 sshd/rsyslog/crond/auditd)。
+    参数 critical_services: 关键服务列表(缺省经 _critical_services_default 从
+      policy alert.critical_services 读取, 兜底 sshd/rsyslog/crond/auditd/firewalld)。
     返回 {failed, alerted, sent}: failed 为失败服务数,
     alerted=True 表示已触发告警(有关键服务失败时)。
     供 daemon/定时任务定期调用(如每 5 分钟检测一次)。
     """
     if critical_services is None:
-        critical_services = ["sshd.service", "rsyslog.service", "crond.service",
-                             "auditd.service", "firewalld.service"]
+        critical_services = _critical_services_default()
     try:
         failed_services = []
         for svc in critical_services:
