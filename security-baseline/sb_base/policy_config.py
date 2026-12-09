@@ -54,6 +54,10 @@ DEFAULT_POLICY = {
         "max_log_file": 100,      # auditd 单日志文件大小(MB)
         "num_logs": 180,          # auditd 日志保留份数
     },
+    "alert": {
+        "disk_percent": 90,       # 磁盘使用率告警阈值(%, disk_full 规则, 50~99)
+        "cert_days": 30,          # 证书到期告警阈值(天, cert_expiring 规则, 1~365)
+    },
     "ssh": {
         "port": 22222,            # SSH 监听端口(改端口项的目标值, 1024~65535; 22 保留由护栏拦截)
         "max_auth_tries": 4,      # SSH 单连接最大认证尝试次数(2~10)
@@ -142,6 +146,12 @@ POLICY_ITEM_BINDING = {
     "audit.num_logs": {
         "id": 291, "name": "AUDIT_LOG_ROTATE", "desc": "auditd 日志保留份数",
         "unit": "份", "min": 2, "max": 1024, "type": "int"},
+    "alert.disk_percent": {
+        "id": 0, "name": "ALERT_DISK_FULL", "desc": "磁盘使用率告警阈值(disk_full 规则)",
+        "unit": "%", "min": 50, "max": 99, "type": "int"},
+    "alert.cert_days": {
+        "id": 0, "name": "ALERT_CERT_EXPIRING", "desc": "证书到期告警阈值(cert_expiring 规则)",
+        "unit": "天", "min": 1, "max": 365, "type": "int"},
     "ssh.port": {
         "id": 23, "name": "SSH_PORT", "desc": "SSH 监听端口(改端口项目标值)",
         "unit": "端口", "min": 1024, "max": 65535, "type": "int"},
