@@ -55,20 +55,39 @@ class ENABLE_AUDITD(BaseFix):  # 启用 auditd 审计服务
         return "active=%s, enabled=%s" % (status, enabled)
 
 
+def _audit_int_policy(key, default, lo, hi):
+    """读取 audit 数值策略(policy audit.*, 类型守卫 + 范围钳制 + 默认兜底)。
+    供 AUDIT_LOG_ROTATE 参数化(0.1.1-11): run/check/suggestion 统一用同一参数。"""
+    try:
+        from policy_config import get_policy
+        val = get_policy("audit.%s" % key, default)
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return default
+        return max(lo, min(int(val), hi))
+    except Exception:
+        return default  # policy 读取失败回退默认(保证加固可用)
+
+
 class AUDIT_LOG_ROTATE(BaseFix):  # 审计日志轮转(防磁盘占满)
     def __init__(self):
         super().__init__()
         self.id = 291
         self.path = "/etc/audit/auditd.conf"
-        self.description = "审计日志轮转(最大 100MB 防磁盘占满)"
+        # 参数化(0.1.1-11): 轮转 2 参数从 policy audit.max_log_file/num_logs 读取
+        # (默认 100MB/180 份, 与原硬编码 100/5 对齐为 policy 默认值, 5 份太少易丢日志)
+        max_file = _audit_int_policy("max_log_file", 100, 10, 1024)
+        num_logs = _audit_int_policy("num_logs", 180, 2, 1024)
+        self.description = "审计日志轮转(单文件最大 %dMB × %d 份防磁盘占满)" % (max_file, num_logs)
         self.severity = "medium"
-        self.suggestion = "auditd.conf 设 max_log_file=100 + num_logs=5, 轮转防磁盘占满"
+        self.suggestion = "auditd.conf 设 max_log_file=%d + num_logs=%d, 轮转防磁盘占满" % (max_file, num_logs)
 
     def run(self):
         if not os.path.exists(self.path):
             return
-        # 设置 max_log_file=100 和 num_logs=5
-        for key, value in (("max_log_file", "100"), ("num_logs", "5")):
+        # run 时重读 policy(支持热更新), 设置 max_log_file 和 num_logs
+        max_file = _audit_int_policy("max_log_file", 100, 10, 1024)
+        num_logs = _audit_int_policy("num_logs", 180, 2, 1024)
+        for key, value in (("max_log_file", str(max_file)), ("num_logs", str(num_logs))):
             line = "%s = %s" % (key, value)
             flags = grep_find("^" + key, self.path)
             if flags:
@@ -86,8 +105,13 @@ class AUDIT_LOG_ROTATE(BaseFix):  # 审计日志轮转(防磁盘占满)
     def check(self):
         if not os.path.exists(self.path):
             return True  # 无 auditd 视为满足
-        flags = grep_find("^max_log_file = 100", self.path)
-        return flags != []
+        # 参数化判定: 同时校验 max_log_file 与 num_logs 均达目标值(与 run 同一参数),
+        # 原 check 只查 max_log_file=100 且漏查 num_logs, 判定不完整
+        max_file = _audit_int_policy("max_log_file", 100, 10, 1024)
+        num_logs = _audit_int_policy("num_logs", 180, 2, 1024)
+        f1 = grep_find("^max_log_file = %d" % max_file, self.path)
+        f2 = grep_find("^num_logs = %d" % num_logs, self.path)
+        return f1 != [] and f2 != []
 
     def current_config(self):
         if not os.path.exists(self.path):

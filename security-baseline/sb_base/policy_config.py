@@ -120,13 +120,13 @@ POLICY_ITEM_BINDING = {
         "id": 8, "name": "UMASK_SET", "desc": "默认文件权限掩码",
         "unit": "", "min": None, "max": None, "type": "str"},
     "audit.log_keep_months": {
-        "id": 360, "name": "AUDIT_LOG_KEEP", "desc": "审计日志保留月数",
+        "id": 291, "name": "AUDIT_LOG_ROTATE", "desc": "审计日志保留月数",
         "unit": "月", "min": 1, "max": 24, "type": "int"},
     "audit.max_log_file": {
-        "id": 360, "name": "AUDIT_LOG_KEEP", "desc": "auditd 单日志文件大小",
+        "id": 291, "name": "AUDIT_LOG_ROTATE", "desc": "auditd 单日志文件大小",
         "unit": "MB", "min": 10, "max": 1024, "type": "int"},
     "audit.num_logs": {
-        "id": 360, "name": "AUDIT_LOG_KEEP", "desc": "auditd 日志保留份数",
+        "id": 291, "name": "AUDIT_LOG_ROTATE", "desc": "auditd 日志保留份数",
         "unit": "份", "min": 2, "max": 1024, "type": "int"},
     "ssh.port": {
         "id": 23, "name": "SSH_PORT", "desc": "SSH 监听端口(改端口项目标值)",
