@@ -3912,20 +3912,25 @@ function renderTimeline(entries) {
   el.innerHTML = html;
 }
 
-function loadAlertHistory() {
-  api('/api/system/alerts/history?limit=100').then(d => {
+function loadAlertHistory(level) {
+  // 级别过滤(0.1.1-11 功能优化): 按级别筛选告警历史, 缺省全部
+  const url = '/api/system/alerts/history?limit=100' + (level ? '&level=' + level : '');
+  api(url).then(d => {
     if (d.error) { showToast(d.error, 'error'); return; }
     const history = d.history || [];
     const levelCount = d.level_count || {};
+    window._alertHistoryLevel = level || '';  // 缓存当前级别(导出/刷新用)
     let html = '<div style="display:flex;justify-content:space-between;align-items:center">' +
       '<h3 style="margin:0">告警历史(' + (d.total || 0) + ' 条)</h3>' +
       (history.length > 0 ? '<button class="btn btn-primary btn-sm" onclick="exportAlertHistory()">📥 导出 CSV</button>' : '') +
       '</div>' +
-      '<p style="font-size:13px;color:#7f8c8d">级别统计: ' +
-      '<span style="color:#c0392b">严重 ' + (levelCount.critical || 0) + '</span> / ' +
-      '<span style="color:#e67e22">高 ' + (levelCount.high || 0) + '</span> / ' +
-      '<span style="color:#3498db">中 ' + (levelCount.medium || 0) + '</span> / ' +
-      '<span style="color:#95a5a6">低 ' + (levelCount.low || 0) + '</span></p>';
+      '<p style="font-size:13px;color:#7f8c8d">级别统计(点击筛选): ' +
+      '<span onclick="loadAlertHistory(\'critical\')" style="color:#c0392b;cursor:pointer;text-decoration:underline" title="只看严重告警">严重 ' + (levelCount.critical || 0) + '</span> / ' +
+      '<span onclick="loadAlertHistory(\'high\')" style="color:#e67e22;cursor:pointer;text-decoration:underline" title="只看高级告警">高 ' + (levelCount.high || 0) + '</span> / ' +
+      '<span onclick="loadAlertHistory(\'medium\')" style="color:#3498db;cursor:pointer;text-decoration:underline" title="只看中级告警">中 ' + (levelCount.medium || 0) + '</span> / ' +
+      '<span onclick="loadAlertHistory(\'low\')" style="color:#95a5a6;cursor:pointer;text-decoration:underline" title="只看低级告警">低 ' + (levelCount.low || 0) + '</span>' +
+      (window._alertHistoryLevel ? ' | <span onclick="loadAlertHistory(\'\')" style="cursor:pointer;color:#3498db;text-decoration:underline">[清除过滤]</span>' : '') +
+      '</p>';
     if (history.length === 0) {
       html += '<p style="color:#95a5a6;padding:2em;text-align:center">(无告警历史记录)</p>';
     } else {
