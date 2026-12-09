@@ -789,6 +789,39 @@ def api_snapshot_delete(request):
         return _error("删除快照失败: %s" % e, 500)
 
 
+@route("POST", "/api/snapshots/meta")
+def api_snapshot_meta_update(request):
+    """更新快照标签与备注(0.1.1-12 功能拓展, 高危操作记录审计日志)。
+
+    请求体 {"snapshot_id": "...", "tags": [...](可选), "note": "..."(可选)}:
+    快照多了分不清用途时标注(哪个是加固前/上线前); 标签影响轮转保留。
+    只更新 meta.json 不动备份文件(回滚保障只读)。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    snapshot_id = body.get("snapshot_id")
+    if not snapshot_id:
+        return _error("缺少必填参数 snapshot_id", 400)
+    # snapshot_id 格式校验(与导出/删除端点同款: 仅允许字母数字/横线/下划线/点)
+    import re as _re
+    if not _re.match(r'^[A-Za-z0-9._-]+$', str(snapshot_id)):
+        return _error("非法 snapshot_id: %s" % snapshot_id, 400)
+    tags = body.get("tags")  # None = 不修改
+    note = body.get("note")  # None = 不修改
+    if tags is None and note is None:
+        return _error("tags 与 note 至少传一个", 400)
+    try:
+        from snapshot import update_snapshot_meta
+        ok, msg = update_snapshot_meta(snapshot_id, tags=tags, note=note)
+        if ok:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("更新快照元数据失败: %s" % e, 500)
+
+
 @route("GET", "/api/snapshots/export")
 def api_snapshot_export(request):
     """导出快照为 tar.gz 附件下载(0.1.1-12, 跨机迁移/离线归档)。
