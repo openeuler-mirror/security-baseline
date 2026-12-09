@@ -130,6 +130,44 @@ def ensure_default_admin():
     return True, "admin", password
 
 
+def set_password(username, password):
+    """直接设置用户密码(0.1.1-12 功能拓展, CLI --mode set-password 用)。
+
+    与 change_password 的区别: 不验旧密码(管理员以 root 权限直接重置,
+    是忘记密码的救命通道——只能在本机 root 下执行, 等效于物理访问权限)。
+    用户不存在时自动创建(admin 角色); 已存在则覆盖密码哈希。
+    返回 (success, message)。
+    """
+    if not username or not isinstance(username, str):
+        return False, "用户名不能为空"
+    if len(username) > 64 or not all(c.isalnum() or c in "._-" for c in username):
+        return False, "非法用户名(仅允许字母数字/._-, ≤64 字符)"
+    if not password or len(password) < 8:
+        return False, "密码至少 8 位"
+    if len(password) > 128:
+        return False, "密码过长(最大 128 字符)"
+    users = _load_users()
+    if username in users:
+        users[username]["password_hash"] = _pbkdf2_hash(password)
+        users[username]["must_change_password"] = False
+        action = "重置"
+    else:
+        users[username] = {
+            "password_hash": _pbkdf2_hash(password),
+            "role": "admin",
+            "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "must_change_password": False,
+        }
+        action = "创建"
+    # _save_users 无返回值(原子写, 内部异常才抛), 用 try/except 判断成败;
+    # 不能用 if _save_users():(None 恒为 falsy 会误报失败——本函数 0.1.1-12 曾踩此坑)
+    try:
+        _save_users(users)
+    except (IOError, OSError) as e:
+        return False, "保存用户文件失败: %s" % e
+    return True, "用户 %s 密码已%s(立即生效, 可用新密码登录面板)" % (username, action)
+
+
 def change_password(username, old_password, new_password):
     """修改密码(需验旧密码)。返回 (success, message)。"""
     if not new_password or len(new_password) < 8:
