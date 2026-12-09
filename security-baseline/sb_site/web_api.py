@@ -3263,7 +3263,7 @@ def api_system_alerts_rule(request):
         return _error("缺少必填参数 rule(规则名)与 settings(配置 dict, 至少一个字段)", 400)
     # rule 白名单校验(防无效规则名传入 sysadmin 层, 快速失败)
     VALID_RULES = ("fix_failed", "check_failed_high", "integrity_change",
-                   "cert_expiring", "security_update", "disk_full", "service_failed")
+                   "cert_expiring", "security_update", "disk_full", "inode_full", "service_failed")
     if rule_name not in VALID_RULES:
         return _error("非法 rule 值: %s(支持 %s)" % (rule_name, "/".join(VALID_RULES)), 400)
     try:
