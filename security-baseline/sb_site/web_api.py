@@ -1678,16 +1678,29 @@ def api_verify_rollback(request):
 
 @route("GET", "/api/audit")
 def api_audit(request):
-    """操作审计日志(与 CLI --mode audit 配套)。
+    """操作审计日志(与 CLI --mode audit 配套, 0.1.1-12 功能拓展多维度过滤)。
 
-    查询参数 ?limit=N&action=<动作>&item_id=<编号>: limit 缺省 100 最大 1000,
-    action/item_id 为可选过滤条件。返回 {entries, total, log_size}。
+    查询参数(全部可选):
+      limit=N       最多返回条数(缺省 100 最大 1000)
+      action=       按动作过滤(fix/restore/import_alert_config/...)
+      item_id=      按加固项编号过滤
+      result=       按结果过滤(success/failed/dry_run/pending)
+      operator=     按操作者过滤
+      keyword=      关键词子串匹配(action/detail/snapshot, 大小写不敏感)
+      since=        起始时间(YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS)
+      until=        截止时间(同上)
+    返回 {entries, total, log_size}。
     """
     try:
         import audit_log
         limit = 100
         action = None
         item_id = None
+        result = None
+        operator = None
+        keyword = None
+        since = None
+        until = None
         if hasattr(request, "query_get"):
             raw = request.query_get("limit")
             if raw and str(raw).isdigit():
@@ -1706,7 +1719,28 @@ def api_audit(request):
             if raw_id and str(raw_id).isdigit():
                 # item_id 范围防护(1~999999, 0 或负数回退 None 不过滤)
                 item_id = max(1, min(int(raw_id), 999999))
-        entries = audit_log.read_log(limit=limit, action=action, item_id=item_id)
+            result = request.query_get("result")
+            # result 枚举校验(防无效值导致过滤全空)
+            if result and result not in ("success", "failed", "dry_run", "pending"):
+                return _error("非法 result 值: %s(支持 success/failed/dry_run/pending)" % result, 400)
+            operator = request.query_get("operator")
+            if operator and len(str(operator)) > 128:
+                return _error("operator 过长(最大 128 字符)", 400)
+            keyword = request.query_get("keyword")
+            if keyword and len(str(keyword)) > 256:
+                return _error("keyword 过长(最大 256 字符)", 400)
+            since = request.query_get("since")
+            until = request.query_get("until")
+            # 时间格式校验(防错误格式导致字典序比较语义错乱)
+            import re as _re
+            ts_pat = _re.compile(r'^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$')
+            if since and not ts_pat.match(str(since)):
+                return _error("非法 since 格式: %s(支持 YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS)" % since, 400)
+            if until and not ts_pat.match(str(until)):
+                return _error("非法 until 格式: %s(支持 YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS)" % until, 400)
+        entries = audit_log.read_log(limit=limit, action=action, item_id=item_id,
+                                     result=result, operator=operator, keyword=keyword,
+                                     since=since, until=until)
         return _json({
             "entries": entries,
             "total": len(entries),

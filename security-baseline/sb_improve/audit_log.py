@@ -95,18 +95,31 @@ def record(action, item_id=0, result="success", snapshot=None, detail=""):
         pass  # 审计日志写失败不阻断主流程
 
 
-def read_log(limit=100, action=None, item_id=None):
-    """读取审计日志, 支持按 action/item_id 过滤。
+def read_log(limit=100, action=None, item_id=None, result=None, operator=None,
+             keyword=None, since=None, until=None):
+    """读取审计日志, 支持多维度过滤(0.1.1-12 功能拓展: result/operator/keyword/since/until)。
 
     参数:
       limit    最多返回条数(倒序, 最新在前)
       action   过滤动作类型
       item_id  过滤加固项编号
+      result   过滤结果(success/failed/dry_run/pending)
+      operator 过滤操作者
+      keyword  关键词子串匹配(命中 action/detail/snapshot 任一字段, 大小写不敏感)
+      since    起始时间(含, 格式 "YYYY-MM-DD HH:MM:SS" 或 "YYYY-MM-DD", ts 字典序比较)
+      until    截止时间(含, 同上; "YYYY-MM-DD" 自动视为当日 23:59:59)
     返回:
       list[dict] 审计记录列表
     """
     if not os.path.exists(AUDIT_FILE):
         return []
+    # 时间边界规整(0.1.1-12): ts 为固定格式字符串, 字典序比较即时间比较;
+    # 仅传日期时补全为当日起点/终点, 保证“查某天”语义符合直觉
+    if since and len(since) == 10:
+        since = since + " 00:00:00"
+    if until and len(until) == 10:
+        until = until + " 23:59:59"
+    kw = keyword.strip().lower() if keyword else None
     # 流式读 + deque 保留最近 limit 个匹配项: readlines() 全量加载在
     # 日志长期运行达数百 MB 时有 OOM 风险, 而调用方只要最新 N 条;
     # deque(maxlen) 内存恒定, 语义与全量读+倒序取前 N 完全等价
@@ -125,6 +138,21 @@ def read_log(limit=100, action=None, item_id=None):
                 continue
             if item_id is not None and entry.get("item_id") != item_id:
                 continue
+            if result and entry.get("result") != result:
+                continue
+            if operator and entry.get("operator") != operator:
+                continue
+            ts = entry.get("ts", "")
+            if since and ts < since:
+                continue
+            if until and ts > until:
+                continue
+            if kw:
+                hay = "%s %s %s" % (entry.get("action", ""),
+                                    entry.get("detail", ""),
+                                    entry.get("snapshot", "") or "")
+                if kw not in hay.lower():
+                    continue
             matches.append(entry)
     return list(reversed(matches))
 
