@@ -19,8 +19,17 @@ URL:            https://gitlab.ctyun.cn/org-ctyunos/security-baseline
 #
 # 零第三方依赖设计: 仅用 Python 标准库, 无需 pip/pyinstaller。
 BuildRequires:  python3
-# %systemd_post/%systemd_preun/%systemd_postun_with_restart 宏由该包提供
+# systemd 脚本宏依赖说明(注意: 注释里的宏名用 %% 转义, rpm 在注释行也会展开宏,
+# 裸写 %%systemd_post 会被当成宏调用且因无参数报错——本行 0.1.1-11 曾踩此坑):
+# openEuler/CTyunOS 上宏文件 /usr/lib/rpm/macros.d/macros.systemd 由 systemd 主包
+# 自带(无独立 systemd-rpm-macros 包, BuildRequires 会依赖不满足编包失败);
+# Fedora/RHEL 上是独立的 systemd-rpm-macros 包。
+# 兼容处理: 仅在 fedora 宏非空时才声明独立宏包, 否则依赖 systemd 主包。
+%if 0%{?fedora}
 BuildRequires:  systemd-rpm-macros
+%else
+BuildRequires:  systemd
+%endif
 BuildArch:      noarch
 Source1:        %{name}-%{version}.tar.gz
 
@@ -216,7 +225,7 @@ install -m 644 %{_builddir}/%{name}/README.md \
   $RPM_BUILD_ROOT/usr/share/doc/security-baseline/
 
 %changelog
-* Mon Dec 08 2025 wuksh <wuksh@chinatelecom.com> - 0.1.1-11
+* Tue Dec 08 2026 wuksh <wuksh@chinatelecom.com> - 0.1.1-11
 - alert system overhaul: per-rule silence (snooze with auto-expiry),
   per-channel min_level routing, escalation for persistent alerts
   (medium->high->critical after N consecutive fires), bounded network
@@ -241,7 +250,7 @@ install -m 644 %{_builddir}/%{name}/README.md \
   modules conf_loader/notify/fix_history/report_sign, sysadmin
   collection, report module)
 
-* Sun Dec 06 2025 wuksh <wuksh@chinatelecom.com> - 0.1.1-10
+* Sun Dec 06 2026 wuksh <wuksh@chinatelecom.com> - 0.1.1-10
 - split monolithic package into 4 sub-packages: base(core CLI + ~22 builtin
   items), extra(DJB2.0/extension items), improve(snapshot/schedule/alert/
   audit), site(web console); base is the common dependency, site requires all
@@ -251,7 +260,7 @@ install -m 644 %{_builddir}/%{name}/README.md \
   dirs); mapping.py try-import degrades to builtin items when sb_extra absent
 - modular install: install only what you need, site pulls in the full stack
 
-* Thu Dec 04 2025 wuksh <wuksh@chinatelecom.com> - 0.1.1-9
+* Fri Dec 04 2026 wuksh <wuksh@chinatelecom.com> - 0.1.1-9
 - add 80 DJB2.0(GB/T 22239-2019) hardening items (ID 340-422)
 - full recovery coverage for all 186 items (backup/restore based rollback)
 - policy.json tunable thresholds + policy CLI/Web API
