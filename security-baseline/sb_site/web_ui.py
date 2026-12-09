@@ -4878,8 +4878,9 @@ function renderPolicy(d) {
       let itemCell = '<span style="color:#95a5a6;font-size:12px">-</span>';
       if (b && b.id > 0) {
         const rangeHint = (b.min !== null && b.max !== null) ? '范围 ' + b.min + '~' + b.max + (b.unit ? ' ' + b.unit : '') : (b.unit || '');
-        itemCell = '<span class="badge" style="background:#3498db;color:#fff;padding:2px 6px;border-radius:3px;font-size:11px" title="' +
-          esc(b.desc || '') + (rangeHint ? ' | ' + esc(rangeHint) : '') + '">#' + b.id + ' ' + esc(b.name || '') + '</span>';
+        // 点击徽章跳转到加固项详情(0.1.1-11 功能优化): policy 键 → 加固项反查
+        itemCell = '<span class="badge" onclick="viewItemPlan(' + b.id + ')" style="background:#3498db;color:#fff;padding:2px 6px;border-radius:3px;font-size:11px;cursor:pointer" title="' +
+          esc(b.desc || '') + (rangeHint ? ' | ' + esc(rangeHint) : '') + ' | 点击查看加固项详情">#' + b.id + ' ' + esc(b.name || '') + '</span>';
       } else if (b) {
         itemCell = '<span style="color:#7f8c8d;font-size:11px" title="' + esc(b.desc || '') + '">' + esc(b.name || '-') + '</span>';
       }
