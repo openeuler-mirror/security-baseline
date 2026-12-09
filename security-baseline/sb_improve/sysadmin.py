@@ -3610,6 +3610,114 @@ def get_alert_stats(hours=24):
     return stats
 
 
+def build_alert_digest(hours=24):
+    """生成告警摘要报告(0.1.1-12 功能拓展): 时间窗内告警态势的可读文本摘要。
+
+    参数 hours: 统计时间窗(小时, 默认 24, 1~720 钳制, 复用 get_alert_stats)。
+    返回 {hours, since_str, total, digest_text, empty}:
+      digest_text 为 markdown 风格纯文本摘要(级别分布/来源分布/发送情况/
+      当前静默与升级中的规则), empty=True 表示窗内无告警(摘要为平稳提示)。
+    与统计看板(可视化数字)互补: digest 是可推送的文本报告, 供定时巡检后
+    一键发送(每日/每周告警摘要)或运维手动导出复盘。
+    """
+    stats = get_alert_stats(hours)
+    hours = stats["hours"]
+    lines = []
+    lines.append("security-baseline 告警摘要")
+    lines.append("统计窗口: 最近 %d 小时(自 %s)" % (hours, stats["since_str"]))
+    lines.append("生成时间: %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
+    if not stats["total"]:
+        lines.append("")
+        lines.append("✓ 窗口内无告警记录, 系统运行平稳。")
+        return {"hours": hours, "since_str": stats["since_str"], "total": 0,
+                "digest_text": "\n".join(lines), "empty": True}
+    lines.append("")
+    lines.append("【总览】共 %d 条告警, 已发送 %d / 抑制 %d(发送率 %.1f%%)" % (
+        stats["total"], stats["sent"], stats["suppressed"], stats["send_rate"]))
+    # 级别分布
+    bl = stats["by_level"]
+    level_names = {"critical": "严重", "high": "高危", "medium": "中等", "low": "低"}
+    parts = ["%s %d" % (level_names[lv], bl[lv]) for lv in
+             ("critical", "high", "medium", "low") if bl.get(lv)]
+    if parts:
+        lines.append("【级别分布】" + " | ".join(parts))
+    # 来源分布 top5
+    if stats["by_source"]:
+        top = list(stats["by_source"].items())[:5]
+        src_parts = ["%s %d" % (k, v) for k, v in top]
+        lines.append("【来源分布】" + " | ".join(src_parts))
+    # 当前静默中的规则(提醒运维有规则被静音)
+    try:
+        sil = get_alert_silence_status()
+        if sil["count"] > 0:
+            items = ["%s(剩 %ds)" % (x["rule"], x["remaining_seconds"])
+                     for x in sil["silenced"]]
+            lines.append("【静默中】%d 条规则静默中: %s" % (sil["count"], ", ".join(items)))
+    except Exception:
+        pass  # 静默状态读取失败不阻断 digest
+    # 持续触发(升级中)的规则(提醒久拖未处理)
+    try:
+        esc = get_alert_escalation_status()
+        if esc["count"] > 0:
+            items = ["%s(连发 %d 次)" % (x["rule"], x["count"])
+                     for x in esc["escalations"]]
+            lines.append("【持续触发】%d 条规则告警未恢复: %s" % (esc["count"], ", ".join(items)))
+    except Exception:
+        pass
+    return {"hours": hours, "since_str": stats["since_str"], "total": stats["total"],
+            "digest_text": "\n".join(lines), "empty": False}
+
+
+def send_alert_digest(hours=24, channel=None):
+    """发送告警摘要报告到通知渠道(0.1.1-12 功能拓展, 高危操作记录审计日志)。
+
+    参数 hours: 统计时间窗(小时, 默认 24);
+    参数 channel: 指定渠道(缺省所有启用的渠道, 复用 send_test_alert 的遍历逻辑)。
+    返回 {success, results, sent_count, total, empty}:
+      摘要走直发通道(_send_alert_to_channel), 不受冷却/静默/升级影响
+      (摘要本身就是运维主动发起的汇总, 不是规则触发的告警)。
+    """
+    digest = build_alert_digest(hours)
+    title = "告警摘要(最近 %d 小时, %d 条)" % (digest["hours"], digest["total"])
+    config = _load_alert_config()
+    channels_config = config.get("channels", {})
+    results = []
+    sent_count = 0
+    if channel:
+        if channel not in channels_config:
+            return {"success": False, "error": "渠道不存在: %s" % channel,
+                    "results": [], "sent_count": 0, "total": digest["total"],
+                    "empty": digest["empty"]}
+        target_channels = [channel]
+    else:
+        target_channels = [c for c, cfg in channels_config.items() if cfg.get("enabled")]
+        if not target_channels:
+            return {"success": False, "error": "无启用的通知渠道, 先配置通知渠道",
+                    "results": [], "sent_count": 0, "total": digest["total"],
+                    "empty": digest["empty"]}
+    for ch in target_channels:
+        cfg = channels_config.get(ch, {})
+        if not cfg.get("enabled") and channel is None:
+            continue
+        success, msg = _send_alert_to_channel(ch, cfg, title, digest["digest_text"])
+        results.append({"channel": ch, "success": success, "message": msg})
+        if success:
+            sent_count += 1
+    # 审计日志(高危操作)
+    try:
+        import audit_log
+        audit_log.record("send_alert_digest", 0,
+                         "success" if sent_count > 0 else "failed",
+                         detail="窗口 %dh, %d 条, 渠道 %s, 成功 %d/%d" % (
+                             digest["hours"], digest["total"],
+                             channel or "全部启用", sent_count, len(results)))
+    except Exception:
+        pass
+    return {"success": sent_count > 0, "results": results, "sent_count": sent_count,
+            "total_channels": len(results), "total": digest["total"],
+            "empty": digest["empty"], "digest_text": digest["digest_text"]}
+
+
 def send_test_alert(channel=None, title="测试告警", message="这是一条测试告警消息"):
     """发送测试告警(验证通知渠道配置是否正常, 高危操作记录审计日志)。
 

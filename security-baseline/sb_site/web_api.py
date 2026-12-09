@@ -3539,6 +3539,47 @@ def api_system_alerts_stats(request):
         return _error("统计告警数据失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/alerts/digest")
+def api_system_alerts_digest_preview(request):
+    """预览告警摘要(0.1.1-12 功能拓展)。
+
+    Query 参数 hours: 统计时间窗(小时, 默认 24, 1~720)。
+    返回 {hours, total, digest_text, empty}: 供前端弹窗预览摘要内容
+    后再决定是否发送(避免盲发大段文本到渠道)。
+    """
+    try:
+        qs = getattr(request, "query", {}) or {}
+        hours = qs.get("hours", 24)
+        import sysadmin
+        return _json(sysadmin.build_alert_digest(hours))
+    except Exception as e:
+        return _error("生成告警摘要失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/alerts/digest")
+def api_system_alerts_digest_send(request):
+    """发送告警摘要到通知渠道(0.1.1-12 功能拓展, 高危操作记录审计日志)。
+
+    请求体 {"hours": 24, "channel": "wecom"(可选, 缺省全部启用)}。
+    摘要直发不受冷却/静默/升级影响(运维主动汇总, 非规则告警)。
+    供每日/每周定时巡检后自动推送或运维手动发送复盘摘要。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    hours = body.get("hours", 24)
+    channel = body.get("channel")  # None = 全部启用
+    try:
+        import sysadmin
+        result = sysadmin.send_alert_digest(hours, channel)
+        if result.get("success") or "error" not in result:
+            return _json(result)
+        return _error(result.get("error", "发送摘要失败"), 400)
+    except Exception as e:
+        return _error("发送告警摘要失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/alerts/config/export")
 def api_system_alerts_config_export(request):
     """导出告警配置为 JSON 附件(多机同步/备份, 0.1.1-12 功能拓展)。
