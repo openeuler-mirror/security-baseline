@@ -3728,6 +3728,116 @@ def send_alert_digest(hours=24, channel=None):
             "empty": digest["empty"], "digest_text": digest["digest_text"]}
 
 
+def resend_failed_alerts(limit=10, hours=24, channel=None):
+    """一键重发未送达的历史告警(0.1.1-12 功能拓展, 高危操作记录审计日志)。
+
+    场景: 渠道临时故障(webhook 宕机/网络中断)期间产生的告警被标记未发送,
+    渠道恢复后运维想补发这些丢失的告警, 而不是只发新告警。
+
+    参数:
+      limit   最多补发条数(默认 10, 上限 50, 防误操作刷屏);
+      hours   只补发最近 N 小时内的未发送告警(默认 24, 1~168);
+      channel 指定渠道(缺省全部启用渠道)。
+    返回 {success, resent, attempted, skipped, results, message}:
+      resent 为成功补发的告警条数; 只补发 sent=False 且非冷却/维护抑制的
+      (冷却/维护抑制是"有意不发", 不属于"丢失", 不补发)。
+    重发走 _send_alert_to_channel(含 0.1.1-12 网络重试), 不受冷却/静默/升级影响
+    (这是运维主动的补发操作, 不是规则再次触发)。
+    """
+    try:
+        limit = max(1, min(int(limit), 50))
+    except (TypeError, ValueError):
+        limit = 10
+    try:
+        hours = max(1, min(int(hours), 168))
+    except (TypeError, ValueError):
+        hours = 24
+    now = int(time.time())
+    since = now - hours * 3600
+    # 收集时间窗内未发送且非有意抑制的告警
+    candidates = []
+    if os.path.exists(_ALERT_HISTORY_FILE):
+        try:
+            with open(_ALERT_HISTORY_FILE, encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except (json.JSONDecodeError, ValueError):
+                        continue
+                    if rec.get("sent"):
+                        continue
+                    ts = rec.get("ts_epoch", 0)
+                    if ts < since or ts > now:
+                        continue
+                    # 有意抑制(冷却/维护/静默/级别过滤)的不补发——那些是"有意不发"非"丢失"
+                    detail = rec.get("detail", "") or ""
+                    if any(k in detail for k in ("冷却", "维护", "静默", "min_level", "级别")):
+                        continue
+                    candidates.append(rec)
+        except (IOError, OSError):
+            pass
+    if not candidates:
+        return {"success": True, "resent": 0, "attempted": 0, "skipped": 0,
+                "results": [], "message": "最近 %d 小时内无可补发的未送达告警" % hours}
+    # 最新的优先补发, 限 limit 条
+    candidates.sort(key=lambda r: r.get("ts_epoch", 0), reverse=True)
+    to_send = candidates[:limit]
+    skipped = len(candidates) - len(to_send)
+    # 确定目标渠道
+    config = _load_alert_config()
+    channels_config = config.get("channels", {})
+    if channel:
+        if channel not in channels_config:
+            return {"success": False, "error": "渠道不存在: %s" % channel,
+                    "resent": 0, "attempted": 0, "skipped": skipped, "results": []}
+        target_channels = [channel]
+    else:
+        target_channels = [c for c, cfg in channels_config.items() if cfg.get("enabled")]
+        if not target_channels:
+            return {"success": False, "error": "无启用的通知渠道, 先配置通知渠道",
+                    "resent": 0, "attempted": 0, "skipped": skipped, "results": []}
+    # 逐条补发(标注为重发, 避免与原始告警混淆)
+    results = []
+    resent = 0
+    for rec in to_send:
+        title = "[补发] %s" % rec.get("title", "告警")
+        message = "(原告警时间: %s, 因故未送达, 现补发)\n\n%s" % (
+            rec.get("ts", "?"), rec.get("message", ""))
+        sent_ok = False
+        ch_results = []
+        for ch in target_channels:
+            cfg = channels_config.get(ch, {})
+            ok, msg = _send_alert_to_channel(ch, cfg, title, message)
+            ch_results.append({"channel": ch, "success": ok})
+            if ok:
+                sent_ok = True
+        if sent_ok:
+            resent += 1
+        results.append({"ts": rec.get("ts"), "title": rec.get("title"),
+                        "resent": sent_ok, "channels": ch_results})
+    # 审计日志(高危操作)
+    try:
+        import audit_log
+        audit_log.record("resend_failed_alerts", 0,
+                         "success" if resent > 0 else "failed",
+                         detail="补发 %d/%d 条(窗口 %dh, 渠道 %s)" % (
+                             resent, len(to_send), hours, channel or "全部启用"))
+    except Exception:
+        pass
+    # 记录一条补发汇总历史(供追溯, 不算新告警)
+    _record_alert_history("low", "告警补发汇总",
+                          "补发 %d/%d 条未送达告警(窗口 %d 小时)" % (resent, len(to_send), hours),
+                          source="resend", sent=resent > 0,
+                          channels=[r["channel"] for r in results[0]["channels"] if r["success"]] if results else [],
+                          detail="运维手动补发")
+    return {"success": resent > 0, "resent": resent, "attempted": len(to_send),
+            "skipped": skipped, "results": results,
+            "message": "补发完成: 成功 %d/%d 条" % (resent, len(to_send))}
+
+
 def send_test_alert(channel=None, title="测试告警", message="这是一条测试告警消息"):
     """发送测试告警(验证通知渠道配置是否正常, 高危操作记录审计日志)。
 

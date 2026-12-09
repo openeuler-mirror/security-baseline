@@ -3580,6 +3580,32 @@ def api_system_alerts_digest_send(request):
         return _error("发送告警摘要失败: %s" % e, 500)
 
 
+@route("POST", "/api/system/alerts/resend")
+def api_system_alerts_resend(request):
+    """一键重发未送达的历史告警(0.1.1-12 功能拓展, 高危操作记录审计日志)。
+
+    请求体 {"limit": 10, "hours": 24, "channel": "wecom"(可选)}:
+    补发最近 N 小时内 sent=False 且非有意抑制(冷却/维护/静默/级别过滤)
+    的告警到启用渠道。渠道临时故障恢复后补发丢失告警用, 标题带 [补发] 标注。
+    返回 {success, resent, attempted, skipped, message}。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    limit = body.get("limit", 10)
+    hours = body.get("hours", 24)
+    channel = body.get("channel")
+    try:
+        import sysadmin
+        result = sysadmin.resend_failed_alerts(limit=limit, hours=hours, channel=channel)
+        if result.get("success") or "error" not in result:
+            return _json(result)
+        return _error(result.get("error", "补发失败"), 400)
+    except Exception as e:
+        return _error("补发告警失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/alerts/config/export")
 def api_system_alerts_config_export(request):
     """导出告警配置为 JSON 附件(多机同步/备份, 0.1.1-12 功能拓展)。
