@@ -3636,7 +3636,10 @@ function loadAlertHistory() {
     if (d.error) { showToast(d.error, 'error'); return; }
     const history = d.history || [];
     const levelCount = d.level_count || {};
-    let html = '<h3>告警历史(' + (d.total || 0) + ' 条)</h3>' +
+    let html = '<div style="display:flex;justify-content:space-between;align-items:center">' +
+      '<h3 style="margin:0">告警历史(' + (d.total || 0) + ' 条)</h3>' +
+      (history.length > 0 ? '<button class="btn btn-primary btn-sm" onclick="exportAlertHistory()">📥 导出 CSV</button>' : '') +
+      '</div>' +
       '<p style="font-size:13px;color:#7f8c8d">级别统计: ' +
       '<span style="color:#c0392b">严重 ' + (levelCount.critical || 0) + '</span> / ' +
       '<span style="color:#e67e22">高 ' + (levelCount.high || 0) + '</span> / ' +
@@ -3663,6 +3666,40 @@ function loadAlertHistory() {
     window._alertHistoryCache = history;
     showModal('告警历史', html);
   });
+}
+
+// 告警历史批量导出 CSV(0.1.1-11 功能优化): 导出当前缓存的全部告警供取证分析
+function exportAlertHistory() {
+  const history = window._alertHistoryCache || [];
+  if (history.length === 0) { showToast('无告警历史可导出', 'error'); return; }
+  const levelNames = {critical: '严重', high: '高', medium: '中', low: '低'};
+  // CSV 头 + 逐行(含时间/级别/标题/内容/来源/发送状态/渠道)
+  const rows = [['时间', '级别', '标题', '内容', '来源', '发送状态', '渠道']];
+  history.forEach(h => {
+    rows.push([
+      h.ts || '',
+      levelNames[h.level] || h.level || '',
+      h.title || '',
+      h.message || '',
+      h.source || '',
+      h.sent ? '已发送' : '未发送',
+      (h.channels || []).join(';'),
+    ]);
+  });
+  const csv = rows.map(r => r.map(c => {
+    c = String(c).replace(/"/g, '""');
+    return /[",\n]/.test(c) ? '"' + c + '"' : c;
+  }).join(',')).join('\n');
+  // BOM 前缀(Excel 打开中文不乱码)
+  const blob = new Blob(['\ufeff' + csv], {type: 'text/csv;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'alert-history-' + new Date().toISOString().slice(0, 10) + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(a.href);
+  showToast('告警历史已导出(' + history.length + ' 条)', 'success');
 }
 
 // #5 可用性增强: 一键复制告警详情(完整信息含时间/级别/标题/内容/来源)
