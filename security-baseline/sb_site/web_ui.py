@@ -1810,34 +1810,66 @@ function fixItem(id) {
 }
 
 // 查看加固项修改计划(会修改哪些配置、具体怎么改)
+// 加固项详情弹窗(0.1.1-12 功能拓展): 分区折叠展示(默认折叠)
+// 加固内容/修改的文件/具体改动/潜在影响/当前配置/参数来源, 点击标题展开
 function viewItemPlan(id) {
   api('/api/items/' + id).then(d => {
     if (d.error) { showToast(d.error, 'error'); return; }
-    let html = '<h3>[' + d.id + '] ' + d.description + '</h3>' +
-      '<p><b>危害等级:</b> <span class="badge ' + d.severity + '">' + d.severity + '</span> ' +
-      '<b>当前状态:</b> <span class="badge ' + (d.satisfied ? 'ok' : 'fail') + '">' + (d.satisfied ? '满足' : '未通过') + '</span></p>' +
-      '<p><b>加固建议:</b> ' + (d.suggestion || '-') + '</p>' +
-      '<p><b>当前配置:</b> <code>' + (d.current_config || '-') + '</code></p>';
-    // 参数来源显示(0.1.1-11 功能优化): 参数化项显示"此参数由 policy X 控制, 当前值 Y"
+    // 分区折叠辅助(默认折叠, 点击标题展开; <details> 原生支持, 无需 JS)
+    const section = (title, content, openByDefault) => {
+      const open = openByDefault ? ' open' : '';
+      return '<details' + open + ' style="border:1px solid #ecf0f1;border-radius:6px;margin-bottom:8px;overflow:hidden">' +
+        '<summary style="padding:10px 14px;background:#f8f9fa;cursor:pointer;font-size:13px;font-weight:600;color:#2c3e50;user-select:none">' + title + '</summary>' +
+        '<div style="padding:12px 14px;font-size:13px;border-top:1px solid #ecf0f1">' + content + '</div></details>';
+    };
+    // 头部: 编号/描述/危害/状态(始终可见, 不折叠)
+    let html = '<h3 style="margin-bottom:8px">[' + d.id + '] ' + d.description + '</h3>' +
+      '<p style="margin-bottom:12px"><b>危害等级:</b> <span class="badge ' + d.severity + '">' + d.severity + '</span> ' +
+      '<b>当前状态:</b> <span class="badge ' + (d.satisfied ? 'ok' : 'fail') + '">' + (d.satisfied ? '满足' : '未通过') + '</span></p>';
+    // 加固内容(改了什么/用途): 描述 + 建议(默认展开, 核心信息)
+    html += section('🛠️ 加固内容与用途',
+      '<p style="margin:0 0 6px 0"><b>加固项:</b> ' + esc(d.description || '-') + '</p>' +
+      '<p style="margin:0"><b>加固建议:</b> ' + esc(d.suggestion || '-') + '</p>',
+      true);
+    // 修改的文件与具体改动(默认折叠, 技术细节)
+    let planHtml = '';
+    if (d.change_plan.length === 0) {
+      planHtml = '<p style="color:#95a5a6;margin:0">(无配置文件修改, 仅命令操作)</p>';
+    } else {
+      planHtml = '<ul style="margin:0;padding-left:20px">';
+      d.change_plan.forEach(p => {
+        planHtml += '<li style="margin-bottom:8px"><code style="background:#f0f0f0;padding:2px 6px;border-radius:3px;font-size:12px">' + esc(p.file) + '</code> ' +
+          '<span class="badge medium">' + esc(p.action) + '</span><br>' +
+          '<small style="color:#555;display:inline-block;margin-top:3px">' + esc(p.detail || '') + '</small></li>';
+      });
+      planHtml += '</ul>';
+    }
+    html += section('📄 修改的文件与具体改动(' + d.change_plan.length + ' 项)', planHtml, false);
+    // 潜在影响(0.1.1-12 新增): 修改可能造成的负面影响, 默认折叠但用醒目色提示
+    if (d.impact) {
+      const impactHtml = '<div style="background:#fff3cd;border-left:4px solid #f39c12;padding:10px 14px;border-radius:4px">' +
+        '<pre style="margin:0;font-family:inherit;font-size:13px;white-space:pre-wrap;word-break:break-word;color:#856404">' + esc(d.impact) + '</pre></div>';
+      html += section('⚠️ 潜在影响(修改可能造成的负面影响)', impactHtml, false);
+    }
+    // 当前配置(默认折叠, 参考信息)
+    if (d.current_config && d.current_config !== '-') {
+      html += section('⚙️ 当前配置',
+        '<pre style="margin:0;background:#f8f9fa;padding:10px;border-radius:4px;font-size:12px;max-height:200px;overflow-y:auto;white-space:pre-wrap;word-break:break-all">' + esc(d.current_config) + '</pre>',
+        false);
+    }
+    // 参数来源(0.1.1-11 功能优化, 默认折叠): 参数化项显示 policy 键
     const policyKeys = d.policy_keys || [];
     if (policyKeys.length > 0) {
-      html += '<div style="background:#eff6fd;border-left:4px solid #3498db;padding:10px 14px;border-radius:4px;font-size:13px;margin:10px 0">' +
-        '<b>⚙️ 参数来源(policy 可调):</b><ul style="margin:6px 0 0 18px;padding:0">';
+      let pkHtml = '<ul style="margin:0;padding-left:20px">';
       policyKeys.forEach(pk => {
         const rangeText = (pk.min !== null && pk.max !== null) ? '(范围 ' + pk.min + '~' + pk.max + (pk.unit ? ' ' + pk.unit : '') + ')' : '';
-        html += '<li style="margin:3px 0"><code>' + esc(pk.key) + '</code> = <b>' + esc(String(pk.value)) + '</b>' +
+        pkHtml += '<li style="margin:3px 0"><code>' + esc(pk.key) + '</code> = <b>' + esc(String(pk.value)) + '</b>' +
           (pk.unit ? ' ' + esc(pk.unit) : '') + ' <span style="color:#7f8c8d;font-size:12px">' + esc(pk.desc || '') + ' ' + rangeText + '</span></li>';
       });
-      html += '</ul><div style="font-size:12px;color:#7f8c8d;margin-top:6px">修改路径: 策略配置 tab → 搜索对应键 → 编辑</div></div>';
+      pkHtml += '</ul><div style="font-size:12px;color:#7f8c8d;margin-top:8px">修改路径: 策略配置 tab → 搜索对应键 → 编辑</div>';
+      html += section('🔧 参数来源(policy 可调, ' + policyKeys.length + ' 个)', pkHtml, false);
     }
-    html += '<h4>将修改的配置(' + d.change_plan.length + ' 项):</h4><ul>';
-    if (d.change_plan.length === 0) html += '<li style="color:#95a5a6">(无配置文件修改, 仅命令操作)</li>';
-    d.change_plan.forEach(p => {
-      html += '<li><code>' + esc(p.file) + '</code> <span class="badge medium">' + esc(p.action) + '</span><br>' +
-        '<small style="color:#7f8c8d">' + p.detail + '</small></li>';
-    });
-    html += '</ul>';
-    showModal('加固项修改计划', html);
+    showModal('加固项详情', html);
   });
 }
 
