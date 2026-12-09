@@ -2938,6 +2938,44 @@ def restore_alert_config_backup():
         return False, "恢复备份失败: %s" % e
 
 
+def _ssrf_blocked_host(url):
+    """检测 URL 是否指向云元数据端点(SSRF 主要危害源)。
+
+    返回拦截原因字符串, 不拦截返回 None。
+    拦截目标:
+      - 169.254.169.254 (AWS/阿里云/腾讯云等云元数据, link-local)
+      - 169.254.170.2   (AWS ECS 任务元数据)
+      - fd00:ec2::254   (AWS IPv6 元数据)
+      - metadata.google.internal / 169.254.169.254 (GCP)
+    注意: 不拦截 RFC1918 内网(10/172.16/192.168/127.x)——内网告警平台
+    (如内部 webhook/企业微信代理)是正常用途, 拦截会误伤。
+    """
+    from urllib.parse import urlparse
+    try:
+        host = (urlparse(url).hostname or "").lower().strip()
+    except Exception:
+        return "URL 解析失败"
+    if not host:
+        return "URL 缺少主机名"
+    # 去掉 IPv6 方括号(urlparse hostname 已去, 防御性处理)
+    host = host.strip("[]")
+    blocked_hosts = (
+        "169.254.169.254",   # AWS/阿里云/腾讯云/华为云等通用元数据
+        "169.254.170.2",     # AWS ECS 任务元数据
+        "fd00:ec2::254",     # AWS IPv6 元数据
+        "metadata.google.internal",  # GCP 元数据
+        "metadata.goog",     # GCP 元数据别名
+        "100.100.100.200",   # 阿里云元数据备用
+    )
+    for bh in blocked_hosts:
+        if host == bh:
+            return host
+    # link-local 169.254.0.0/16 整段(元数据服务所在段, 正常服务几乎不用)
+    if host.startswith("169.254."):
+        return host + "(link-local 元数据段)"
+    return None
+
+
 def _validate_alert_channel_config(channel, settings, current_cfg):
     """校验告警渠道配置格式(0.1.1-11 功能优化)。
 
@@ -2960,6 +2998,11 @@ def _validate_alert_channel_config(channel, settings, current_cfg):
             return False, "webhook URL 必须以 http:// 或 https:// 开头: %s" % url[:50]
         if len(url) > 2048:
             return False, "webhook URL 过长(最大 2048 字符)"
+        # SSRF 防护: 拦截云元数据端点(SSRF 主要危害源: 窃取 IAM 临时凭据/
+        # 实例元数据); 内网 webhook 是告警推送的正常用途不拦截
+        ssrf_blocked = _ssrf_blocked_host(url)
+        if ssrf_blocked:
+            return False, "webhook URL 指向云元数据端点(SSRF 风险): %s" % ssrf_blocked
     elif channel == "script":
         path = str(final.get("path", "")).strip()
         if not path:
