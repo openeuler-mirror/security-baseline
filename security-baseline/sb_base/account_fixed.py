@@ -375,17 +375,55 @@ class SET_CRACK(
 
 class LOGIN_USER_FALSE(
     BaseFix
-):  # 设定密码输入的情况下锁定账户,输入错误3次后,root锁定5分钟,其他用户锁定3分钟
+):  # 设定密码输入错误锁定账户(参数化: 次数/锁定时长从 policy login_lock.* 读取)
     def __init__(self):
         super().__init__()
         self.id = 6
         self.path = "/etc/pam.d/system-auth"
-        self.line = "auth        required      pam_faillock.so preauth audit deny=3  unlock_time=180 even_deny_root root_unlock_time=300"
         self.description = "密码输入错误锁定账户的设定"
         self.severity = "medium"
-        self.suggestion = "启用失败锁定: 连续输错 5 次锁定账户 10 分钟, 防暴力破解"
+        # 参数化(0.1.1-11): 锁定参数从 policy login_lock.* 读取(代码默认值兜底),
+        # run/check/suggestion 统一用同一组参数, 消除原 suggestion(5次/10分钟)/
+        # 硬编码(deny=3/180)/policy(5/600) 三方不一致问题
+        p = self._lock_policy()
+        self.line = self._build_line(p)
+        root_hint = "(root 同样锁定 %ds)" % p["root_unlock_time"] if p["even_deny_root"] else "(root 不受限)"
+        self.suggestion = ("启用失败锁定: 连续输错 %d 次锁定 %d 秒 %s, 防暴力破解"
+                           % (p["deny"], p["unlock_time"], root_hint))
+
+    @staticmethod
+    def _lock_policy():
+        """读取登录锁定参数(policy login_lock.*, 类型守卫 + 范围钳制 + 默认兜底)。
+        返回 {deny, unlock_time, even_deny_root, root_unlock_time}。"""
+        result = {"deny": 5, "unlock_time": 600,
+                  "even_deny_root": True, "root_unlock_time": 300}
+        try:
+            from policy_config import get_policy
+            for key, (lo, hi) in (("deny", (3, 10)), ("unlock_time", (60, 3600)),
+                                   ("root_unlock_time", (60, 3600))):
+                val = get_policy("login_lock.%s" % key, result[key])
+                if isinstance(val, bool) or not isinstance(val, (int, float)):
+                    continue
+                result[key] = max(lo, min(int(val), hi))
+            edr = get_policy("login_lock.even_deny_root", True)
+            if isinstance(edr, bool):
+                result["even_deny_root"] = edr
+        except Exception:
+            pass  # policy 读取失败全用默认(保证加固可用)
+        return result
+
+    @staticmethod
+    def _build_line(p):
+        """按锁定参数构造 pam_faillock 配置行(even_deny_root 控制是否加 root 限制)。"""
+        base = ("auth        required      pam_faillock.so preauth audit deny=%d "
+                "unlock_time=%d" % (p["deny"], p["unlock_time"]))
+        if p["even_deny_root"]:
+            base += " even_deny_root root_unlock_time=%d" % p["root_unlock_time"]
+        return base
 
     def run(self):
+        p = self._lock_policy()
+        self.line = self._build_line(p)  # run 时重读 policy(支持热更新)
         flag = grep_find("^auth        required      pam_faillock.so", self.path)
         if flag != []:  # 若检测到满足的行,直接替换后取值即可
             sed_replace(flag[0], self.line, self.path)  # 核实credit
@@ -407,14 +445,12 @@ class LOGIN_USER_FALSE(
             )
 
     def check(self):
+        # 参数化(0.1.1-11): 判定目标行从 policy login_lock.* 构造(与 run() 同一组
+        # 参数), 配置不一致时按配置判定; 系统含该行即通过
+        p = self._lock_policy()
+        target = self._build_line(p)
         flag = True
-        if (
-            grep_find(
-                "^auth        required      pam_faillock.so preauth audit deny=3  unlock_time=180 even_deny_root root_unlock_time=300",
-                self.path,
-            )
-            == []
-        ):
+        if grep_find("^" + target, self.path) == []:
             flag = False
         return flag
 
