@@ -4755,7 +4755,30 @@ function savePolicyValue(fullKey, type) {
 }
 
 function resetPolicy() {
-  if (!confirm('确定重置全部策略为默认值? 已修改的阈值将恢复等保2.0基线口径。')) return;
+  // 重置确认增强(0.1.1-11 功能优化): 显示将重置的已修改键清单, 二次确认防误重置
+  const changed = (policyData && policyData.changed) || [];
+  if (changed.length === 0) {
+    showToast('当前无已修改的策略(全部已是默认值), 无需重置', 'info');
+    return;
+  }
+  // 弹窗列出将重置的键(最多显示 10 个, 超出+N)
+  let listHtml = '<h3 style="color:#c0392b">⚠️ 确认重置全部策略为默认值?</h3>' +
+    '<p style="font-size:13px;color:#555">以下 <b>' + changed.length + '</b> 个已修改的策略键将恢复默认:</p>' +
+    '<ul style="max-height:240px;overflow:auto;font-size:12px;background:#f8f9fa;padding:10px 14px;border-radius:4px">';
+  changed.slice(0, 10).forEach(k => {
+    listHtml += '<li><code>' + esc(k) + '</code></li>';
+  });
+  if (changed.length > 10) listHtml += '<li style="color:#7f8c8d">... 还有 ' + (changed.length - 10) + ' 个</li>';
+  listHtml += '</ul>' +
+    '<p style="font-size:12px;color:#c0392b">此操作不可撤销(建议先导出配置包备份)。</p>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">' +
+    '<button class="btn" onclick="hideModal()">取消</button>' +
+    '<button class="btn btn-danger" onclick="confirmResetPolicy()">确认重置(' + changed.length + ' 键)</button></div>';
+  showModal('重置策略确认', listHtml);
+}
+
+function confirmResetPolicy() {
+  hideModal();
   api('/api/policy/reset', {method: 'POST'}).then(d => {
     showToast(d.message || d.error, d.error ? 'error' : 'success');
     loadPolicy();
