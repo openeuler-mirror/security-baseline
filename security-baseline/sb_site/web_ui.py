@@ -447,6 +447,17 @@ tr:hover { background: #f8f9fa; }
             <option value="clear_perf_history">清空性能历史</option>
           </select>
           <input id="auditItemId" placeholder="加固项 ID(可选)" style="width:120px">
+          <select id="auditResult" onchange="loadAuditLogs()" style="padding:6px" title="按操作结果过滤">
+            <option value="">全部结果</option>
+            <option value="success">成功</option>
+            <option value="failed">失败</option>
+            <option value="dry_run">试运行</option>
+            <option value="pending">待处理</option>
+          </select>
+          <input id="auditKeyword" placeholder="关键词(可选)" style="width:130px" title="匹配动作/详情/快照, 大小写不敏感" onkeydown="if(event.key==='Enter')loadAuditLogs()">
+          <input id="auditSince" type="date" style="padding:5px" title="起始日期" onchange="loadAuditLogs()">
+          <span style="color:#7f8c8d;font-size:12px">至</span>
+          <input id="auditUntil" type="date" style="padding:5px" title="截止日期" onchange="loadAuditLogs()">
           <select id="auditLimit" onchange="loadAuditLogs()" style="padding:6px">
             <option value="50">50 条</option>
             <option value="100" selected>100 条</option>
@@ -454,6 +465,7 @@ tr:hover { background: #f8f9fa; }
             <option value="500">500 条</option>
           </select>
           <button class="btn btn-primary" onclick="loadAuditLogs()">🔍 查询</button>
+          <button class="btn btn-warning btn-sm" onclick="clearAuditFilters()" title="清除所有过滤条件">✕ 重置</button>
           <span id="auditLogSize" style="color:#7f8c8d;font-size:12px;margin-left:auto"></span>
         </div>
         <div id="auditLogsTable"><div class="loading">加载中...</div></div>
@@ -4441,15 +4453,37 @@ function loadAuditLogs() {
   const action = document.getElementById('auditAction').value;
   const itemId = document.getElementById('auditItemId').value.trim();
   const limit = document.getElementById('auditLimit').value;
+  const result = (document.getElementById('auditResult') || {}).value || '';
+  const keyword = ((document.getElementById('auditKeyword') || {}).value || '').trim();
+  const since = (document.getElementById('auditSince') || {}).value || '';
+  const until = (document.getElementById('auditUntil') || {}).value || '';
   let url = '/api/audit?limit=' + limit;
   if (action) url += '&action=' + encodeURIComponent(action);
   if (itemId) url += '&item_id=' + encodeURIComponent(itemId);
+  // 多维度过滤(0.1.1-12 功能拓展): 结果/关键词/时间范围, 后端审计检索增强支持
+  if (result) url += '&result=' + encodeURIComponent(result);
+  if (keyword) url += '&keyword=' + encodeURIComponent(keyword);
+  if (since) url += '&since=' + encodeURIComponent(since);
+  if (until) url += '&until=' + encodeURIComponent(until);
   api(url).then(d => {
     if (d.error) { document.getElementById('auditLogsTable').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     renderAuditLogs(d.entries || [], d.total, d.log_size);
   }).catch(() => {
     document.getElementById('auditLogsTable').innerHTML = '<div class="error">加载审计日志失败</div>';
   });
+}
+
+// 清除审计过滤条件(0.1.1-12 功能拓展): 一键重置所有过滤控件并重新查询
+function clearAuditFilters() {
+  ['auditAction', 'auditResult', 'auditLimit'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.selectedIndex = id === 'auditLimit' ? 1 : 0;  // limit 默认 100(第2项)
+  });
+  ['auditItemId', 'auditKeyword', 'auditSince', 'auditUntil'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  loadAuditLogs();
 }
 
 function renderAuditLogs(entries, total, logSize) {
