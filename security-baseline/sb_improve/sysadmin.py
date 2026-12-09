@@ -694,6 +694,17 @@ def exec_terminal(cmd, cwd="/root", timeout=15):
     """
     safe, reason = is_safe_command(cmd)
     if not safe:
+        # 危险命令拦截告警(0.1.1-12 功能拓展): 黑名单命中的执行尝试是异常行为
+        # (可能误操作或恶意尝试), 立即通知运维; 告警失败不阻断拦截本身;
+        # 注意: 只告警"被拦截的危险命令", 正常命令执行不告警(避免刷屏)
+        try:
+            trigger_alert("terminal_danger",
+                          "终端危险命令被拦截",
+                          "Web 面板模拟终端有用户尝试执行危险命令, 已被安全策略拦截。\n\n命令: %s\n原因: %s\n\n若非本人操作请立即排查面板访问日志。" % (
+                              cmd[:100], reason),
+                          source="terminal")
+        except Exception:
+            pass
         return {
             "cmd": cmd, "cwd": cwd, "returncode": -1,
             "output": reason, "success": False, "error": reason,
@@ -2855,6 +2866,7 @@ DEFAULT_ALERT_CONFIG = {
         "service_failed": {"enabled": True, "level": "high", "description": "关键服务失败时告警"},
         "snapshot_change": {"enabled": True, "level": "high", "description": "快照删除/还原时告警(高危操作, 0.1.1-12)"},
         "user_change": {"enabled": True, "level": "high", "description": "用户删除时告警(高危操作, 0.1.1-12)"},
+        "terminal_danger": {"enabled": True, "level": "high", "description": "终端危险命令被拦截时告警(0.1.1-12)"},
     },
 }
 
