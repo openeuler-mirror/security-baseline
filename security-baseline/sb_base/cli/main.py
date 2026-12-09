@@ -554,12 +554,41 @@ def _run_daemon_once(items, should_skip):
     print("详细日志: --mode daemon-log 或 %s" % daemon_log.LOG_FILE)
 
 
+def _web_host_from_config(config):
+    """从配置读取并校验 Web 面板监听地址(0.1.1-12 功能拓展)。
+
+    默认 127.0.0.1(仅本机访问, 最安全); 0.0.0.0 监听所有接口(供内网浏览器直连)。
+    合法性校验: 仅接受 IPv4 点分十进制(每段 0~255)或合法主机名/localhost,
+    非法值回退默认 127.0.0.1(防配置错误导致 ThreadingHTTPServer 绑定失败
+    或意外监听公网接口)。
+    """
+    import re
+    host = getattr(config, "web_host", "127.0.0.1")
+    if not isinstance(host, str) or not host.strip():
+        return "127.0.0.1"
+    host = host.strip()
+    # IPv4 点分十进制: 长得像 IP(4 段全数字) 就按 IP 严格判(每段 0~255),
+    # 不能落到主机名分支(999.999.999.999 也是合法主机名字符, 顺序错了会放行)
+    ip_parts = host.split(".")
+    if len(ip_parts) == 4 and all(p.isdigit() for p in ip_parts):
+        if all(int(p) <= 255 for p in ip_parts):
+            return host
+        cprint("警告: web_host %r 非法 IPv4 地址(每段需 0~255), 已回退 127.0.0.1" % host, "yellow")
+        return "127.0.0.1"
+    # localhost / 合法主机名(字母数字/横线/点, 不以横线开头结尾)
+    if host == "localhost" or re.match(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,62}[A-Za-z0-9])?$", host):
+        return host
+    cprint("警告: web_host %r 非法(仅支持 IPv4/localhost/主机名), 已回退 127.0.0.1" % host, "yellow")
+    return "127.0.0.1"
+
+
 def _run_daemon_loop(items, should_skip, interval, fix_things=None, once=False,
-                     daemon_web=True, web_port=8080):
+                     daemon_web=True, web_port=8080, web_host="127.0.0.1"):
     """daemon 模式主循环: 单轮执行 + 间隔调度, 支持 Ctrl+C 优雅退出。
 
     once=True 时只执行单轮巡检即返回, 便于 cron/脚本集成与手动触发。
-    daemon_web=True 时启动时自动开启 Web 监控面板(一直开, 随 daemon 生命周期)。"""
+    daemon_web=True 时启动时自动开启 Web 监控面板(一直开, 随 daemon 生命周期)。
+    web_host 为面板监听地址(默认 127.0.0.1 仅本机; 0.0.0.0 监听所有接口)。"""
     # 启动时打印本次维护的加固项清单
     maintained = [k for k in items.keys() if not should_skip(k)]
     print("守护模式启动, 维护加固项 %d 个: %s" % (
@@ -584,7 +613,7 @@ def _run_daemon_loop(items, should_skip, interval, fix_things=None, once=False,
                     def _on_web_started(server):
                         host, port = server.server_address
                         print("Web 监控面板已随 daemon 启动: http://%s:%d" % (host, port))
-                    web_manager.start(host="127.0.0.1", port=web_port, mode="always",
+                    web_manager.start(host=web_host, port=web_port, mode="always",
                                       on_started=_on_web_started)
             except Exception as e:
                 print("Web 监控面板启动失败(不影响 daemon): %s" % e)
@@ -782,6 +811,7 @@ def run(items, config):
             once=getattr(config, "daemon_once", False),
             daemon_web=getattr(config, "daemon_web", True),
             web_port=getattr(config, "web_port", 8080),
+            web_host=_web_host_from_config(config),
         )
         return
     if mode == "fix":
@@ -1890,6 +1920,9 @@ def run(items, config):
             cprint("警告: --web-port %r 非法(需 1024~65535), 已回退默认 8080" % port, "yellow")
             port = 8080
         port = int(port)
+        # web_host 监听地址(0.1.1-12 功能拓展): 默认 127.0.0.1 仅本机;
+        # 配置 web_host=0.0.0.0 监听所有接口(内网浏览器直连调试用), 非法值回退默认
+        web_host = _web_host_from_config(config)
 
         # 注册 Web 路由(导入即注册)
         import web_api  # noqa: F401
@@ -1904,7 +1937,7 @@ def run(items, config):
 
         try:
             _server, url = manager.start(
-                host="127.0.0.1", port=port, mode=duration_mode,
+                host=web_host, port=port, mode=duration_mode,
                 on_started=_on_started)
         except RuntimeError as e:
             cprint("启动失败: %s" % e, "red")
