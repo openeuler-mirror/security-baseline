@@ -2842,6 +2842,8 @@ DEFAULT_ALERT_CONFIG = {
         "security_update": {"enabled": True, "level": "medium", "description": "有安全更新时告警"},
         "disk_full": {"enabled": True, "level": "high", "description": "磁盘使用率超 90% 时告警"},
         "inode_full": {"enabled": True, "level": "high", "description": "inode 使用率超 90% 时告警(0.1.1-12)"},
+        "cpu_high": {"enabled": True, "level": "medium", "description": "CPU 使用率持续超阈值时告警(0.1.1-12)"},
+        "mem_high": {"enabled": True, "level": "medium", "description": "内存使用率超阈值时告警(0.1.1-12)"},
         "service_failed": {"enabled": True, "level": "high", "description": "关键服务失败时告警"},
     },
 }
@@ -3796,6 +3798,109 @@ def check_and_alert_inode_full(percent=None):
                 "message": "检测 inode 使用率失败: %s" % e}
 
 
+_CPU_HIGH_STATE_FILE = "cpu_high_state.json"
+
+
+def check_and_alert_cpu_high(percent=None, streak=None):
+    """检测 CPU 使用率持续超阈值并按规则触发告警(cpu_high 规则, 0.1.1-12 功能拓展)。
+
+    参数 percent: 阈值(%, 缺省 policy alert.cpu_percent, 默认 90, 钳 50~100)。
+    参数 streak: 连续超阈值次数(缺省 policy alert.cpu_streak, 默认 3, 钳 1~20)。
+      CPU 瞬时尖峰属正常(编译/备份), 用连续 N 次采样超阈值防抖, 仅持续高负载告警。
+      采样状态存 LOG_DIR/cpu_high_state.json(tmp+rename 原子写, 读失败重置)。
+    返回 {current, streak, alerted, sent, threshold}: current 为当前使用率。
+    """
+    if percent is None:
+        percent = _alert_threshold("cpu_percent", 90, 50, 100)
+    if streak is None:
+        streak = _alert_threshold("cpu_streak", 3, 1, 20)
+    try:
+        cpu = _get_cpu_info()
+        current = cpu.get("usage_percent", 0.0)
+        # 连续超阈值计数(防抖): 超限则 +1, 回落则清零重置
+        count = 0
+        state_file = os.path.join(LOG_DIR, _CPU_HIGH_STATE_FILE)
+        try:
+            if os.path.exists(state_file):
+                with open(state_file, encoding="utf-8") as f:
+                    count = json.load(f).get("streak", 0)
+        except (IOError, OSError, ValueError):
+            count = 0
+        if current >= percent:
+            count += 1
+        else:
+            count = 0
+        # 状态落盘(tmp+rename 原子写, 防中途崩溃文件损坏)
+        try:
+            os.makedirs(LOG_DIR, exist_ok=True)
+            tmp = state_file + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"streak": count, "ts": int(time.time()), "current": current}, f)
+            os.replace(tmp, state_file)
+        except (IOError, OSError):
+            pass  # 状态写失败不影响本次检测(下次重新计数)
+        if count < streak:
+            return {"current": current, "streak": count, "alerted": False, "sent": 0,
+                    "threshold": percent, "required_streak": streak,
+                    "message": "CPU 使用率 %.1f%%(阈值 %d%%, 连续 %d/%d 次)" % (
+                        current, percent, count, streak)}
+        title = "CPU 高负载告警(连续 %d 次超 %d%%)" % (count, percent)
+        message = ("CPU 使用率已连续 %d 次采样超 %d%%, 当前 %.1f%%:\n"
+                   "- 型号: %s\n- 核数: %d\n"
+                   "建议排查高负载进程: 系统管理 -> 进程管理\n" % (
+                       count, percent, current,
+                       cpu.get("model", "?")[:50], cpu.get("cores", 0)))
+        alert_result = trigger_alert("cpu_high", title, message, source="cpu")
+        # 告警后重置计数(冷却机制统一节流, 状态计数器重新累积)
+        if alert_result["triggered"]:
+            try:
+                with open(state_file + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump({"streak": 0, "ts": int(time.time()), "current": current}, f)
+                os.replace(state_file + ".tmp", state_file)
+            except (IOError, OSError):
+                pass
+        return {"current": current, "streak": count, "alerted": alert_result["triggered"],
+                "sent": alert_result["sent"], "channels": alert_result.get("channels", []),
+                "threshold": percent, "required_streak": streak,
+                "message": alert_result["message"]}
+    except Exception as e:
+        return {"current": 0.0, "streak": 0, "alerted": False, "sent": 0,
+                "threshold": percent, "required_streak": streak,
+                "message": "检测 CPU 使用率失败: %s" % e}
+
+
+def check_and_alert_mem_high(percent=None):
+    """检测内存使用率超阈值并按规则触发告警(mem_high 规则, 0.1.1-12 功能拓展)。
+
+    参数 percent: 阈值(%, 缺省 policy alert.mem_percent, 默认 90, 钳 50~100)。
+    内存不似 CPU 有瞬时尖峰问题(泄漏/占用通常持续), 单次超阈值即告警(冷却机制节流)。
+    返回 {current, used_mb, total_mb, alerted, sent, threshold}。
+    """
+    if percent is None:
+        percent = _alert_threshold("mem_percent", 90, 50, 100)
+    try:
+        mem = _get_memory_info()
+        current = mem.get("usage_percent", 0.0)
+        if current < percent:
+            return {"current": current, "alerted": False, "sent": 0, "threshold": percent,
+                    "message": "内存使用率 %.1f%% 低于阈值 %d%%" % (current, percent)}
+        used_mb = mem.get("used_mb", 0)
+        total_mb = mem.get("total_mb", 0)
+        title = "内存使用率告警(超 %d%%)" % percent
+        message = ("内存使用率 %.1f%% 超阈值 %d%%:\n"
+                   "- 已用: %dMB / 总计: %dMB\n"
+                   "建议排查内存占用进程或是否存在泄漏: 系统管理 -> 进程管理\n" % (
+                       current, percent, used_mb, total_mb))
+        alert_result = trigger_alert("mem_high", title, message, source="memory")
+        return {"current": current, "used_mb": used_mb, "total_mb": total_mb,
+                "alerted": alert_result["triggered"], "sent": alert_result["sent"],
+                "channels": alert_result.get("channels", []), "threshold": percent,
+                "message": alert_result["message"]}
+    except Exception as e:
+        return {"current": 0.0, "alerted": False, "sent": 0, "threshold": percent,
+                "message": "检测内存使用率失败: %s" % e}
+
+
 def check_and_alert_cert_expiry(warn_days=None):
     """检测证书即将到期并按规则触发告警(cert_expiring 规则)。
 
@@ -3975,6 +4080,8 @@ def run_all_alert_checks():
         ("service", check_and_alert_service_failed),
         ("disk", check_and_alert_disk_full),  # 0.1.1-11 功能优化: 补齐 disk_full 规则实现
         ("inode", check_and_alert_inode_full),  # 0.1.1-12 功能拓展: inode_full 规则(inode 使用率监控)
+        ("cpu", check_and_alert_cpu_high),  # 0.1.1-12 功能拓展: cpu_high 规则(连续 N 次超阈值防抖)
+        ("memory", check_and_alert_mem_high),  # 0.1.1-12 功能拓展: mem_high 规则
     )
     results = {}
     for name, check_fn in checks:
