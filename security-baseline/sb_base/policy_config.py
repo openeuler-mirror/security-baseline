@@ -93,7 +93,7 @@ POLICY_ITEM_BINDING = {
         "id": 4, "name": "PASS_MAX_DAYS_SET", "desc": "到期前提醒天数",
         "unit": "天", "min": 1, "max": 30, "type": "int"},
     "password.history": {
-        "id": 5, "name": "PASSWD_HISTORY", "desc": "禁止使用最近 N 次旧口令",
+        "id": 201, "name": "PASSWORD_HISTORY", "desc": "禁止使用最近 N 次旧口令",
         "unit": "次", "min": 0, "max": 24, "type": "int"},
     "password.min_class": {
         "id": 5, "name": "SET_CRACK", "desc": "口令复杂度强制类别数(4=四类全要/3=不强制特殊字符)",

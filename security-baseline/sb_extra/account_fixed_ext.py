@@ -75,30 +75,52 @@ class SECURE_SU_ROOT(BaseFix):  # 限制 su 到 root 的权限(仅 wheel 组)
         return flags[-1]
 
 
+def _acct_int_policy(key, default, lo, hi):
+    """读取 account 相关数值策略(policy password.*, 类型守卫 + 范围钳制 + 默认兜底)。
+    供 PASSWORD_HISTORY/PASSWORD_FAILEDDELAY 参数化(0.1.1-11):
+    run/check/suggestion 统一用同一参数。"""
+    try:
+        from policy_config import get_policy
+        val = get_policy(key, default)
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return default
+        return max(lo, min(int(val), hi))
+    except Exception:
+        return default  # policy 读取失败回退默认(保证加固可用)
+
+
 class PASSWORD_HISTORY(BaseFix):  # 密码历史记录(禁止使用最近 N 次密码)
     def __init__(self):
         super().__init__()
         self.id = 201
         self.path = "/etc/pam.d/system-auth"
-        self.description = "密码历史记录(禁止使用最近 5 次密码)"
+        # 参数化(0.1.1-11): remember N 从 policy password.history 读取(默认 5),
+        # run/check/suggestion 统一用同一参数(配置不一致时按配置执行与判定)
+        history = _acct_int_policy("password.history", 5, 0, 24)
+        self.description = "密码历史记录(禁止使用最近 %d 次密码)" % history
         self.severity = "medium"
-        self.suggestion = "配置 pam_pwhistory.so remember=5, 防止密码重复使用"
+        self.suggestion = "配置 pam_pwhistory.so remember=%d, 防止密码重复使用" % history
 
     def run(self):
-        line = "password required pam_pwhistory.so remember=5"
+        # run 时重读 policy(支持热更新)
+        history = _acct_int_policy("password.history", 5, 0, 24)
+        line = "password required pam_pwhistory.so remember=%d" % history
         flags = grep_find("pam_pwhistory.so", self.path)
         if not flags:
             append_line(line, self.path)
         else:
             for flag in flags:
-                if "remember=5" not in flag:
+                if ("remember=%d" % history) not in flag:
                     sed_replace(flag, line, self.path)
 
     def recovery(self, backup_path=Initial_dir):
         remove_line("pam_pwhistory.so", self.path)
 
     def check(self):
-        flags = grep_find("pam_pwhistory.so.*remember=5", self.path)
+        # 参数化判定: 目标 remember 值从 policy 读取(与 run 同一参数),
+        # 配置不一致时按配置判定
+        history = _acct_int_policy("password.history", 5, 0, 24)
+        flags = grep_find("pam_pwhistory.so.*remember=%d" % history, self.path)
         return flags != []
 
     def current_config(self):
