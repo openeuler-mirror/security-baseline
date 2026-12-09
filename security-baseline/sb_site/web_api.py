@@ -3679,6 +3679,7 @@ def api_system_alerts_history_export(request):
         import sysadmin
         limit = 500
         level = None
+        source = None
         if hasattr(request, "query_get"):
             raw = request.query_get("limit")
             if raw and str(raw).isdigit():
@@ -3686,7 +3687,15 @@ def api_system_alerts_history_export(request):
             level = request.query_get("level")
             if level and level not in ("critical", "high", "medium", "low"):
                 return _error("非法 level 值: %s(支持 critical/high/medium/low)" % level, 400)
-        result = sysadmin.get_alert_history(limit=limit, level=level)
+            # source 来源过滤(0.1.1-12 功能拓展, 与历史接口同款校验)
+            source = request.query_get("source")
+            if source:
+                if len(source) > 32:
+                    return _error("source 过长(最大 32 字符)", 400)
+                import re as _re
+                if not _re.match(r"^[A-Za-z0-9_-]+$", source):
+                    return _error("非法 source 值: %s(仅允许字母数字/下划线/横线)" % source, 400)
+        result = sysadmin.get_alert_history(limit=limit, level=level, source=source)
         rows = result.get("history", [])
         # CSV 组装(标准库 csv + StringIO, 自动转义逗号/引号/换行)
         import csv as _csv
@@ -3712,7 +3721,7 @@ def api_system_alerts_history_export(request):
         try:
             import audit_log
             audit_log.record("export_alert_history", 0, "success",
-                             detail="导出 %d 条(level=%s)" % (len(rows), level or "全部"))
+                             detail="导出 %d 条(level=%s, source=%s)" % (len(rows), level or "全部", source or "全部"))
         except Exception:
             pass
         from web_server import Response

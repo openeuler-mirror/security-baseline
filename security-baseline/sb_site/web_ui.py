@@ -4405,14 +4405,30 @@ function renderTimeline(entries) {
   el.innerHTML = html;
 }
 
-function loadAlertHistory(level) {
-  // 级别过滤(0.1.1-11 功能优化): 按级别筛选告警历史, 缺省全部
-  const url = '/api/system/alerts/history?limit=100' + (level ? '&level=' + level : '');
+function loadAlertHistory(level, source) {
+  // 级别过滤(0.1.1-11 功能优化) + 来源过滤(0.1.1-12 功能拓展, 可叠加)
+  // 参数缺省 undefined 时保持当前缓存的过滤状态(点击级别筛选不改变来源筛选)
+  if (level === undefined) level = window._alertHistoryLevel || '';
+  if (source === undefined) source = window._alertHistorySource || '';
+  let url = '/api/system/alerts/history?limit=100';
+  if (level) url += '&level=' + encodeURIComponent(level);
+  if (source) url += '&source=' + encodeURIComponent(source);
   api(url).then(d => {
     if (d.error) { showToast(d.error, 'error'); return; }
     const history = d.history || [];
     const levelCount = d.level_count || {};
+    const sources = d.sources || [];
     window._alertHistoryLevel = level || '';  // 缓存当前级别(导出/刷新用)
+    window._alertHistorySource = source || '';  // 缓存当前来源
+    // 来源下拉(0.1.1-12): 动态从后端 sources 生成, 当前选中项高亮
+    let sourceOptions = '<option value="">全部来源</option>';
+    sources.forEach(s => {
+      sourceOptions += '<option value="' + esc(s) + '"' + (s === source ? ' selected' : '') + '>' + esc(s) + '</option>';
+    });
+    const sourceFilterHtml = sources.length > 1
+      ? ' | 来源: <select onchange="loadAlertHistory(undefined, this.value)" style="padding:2px 4px;font-size:12px">' + sourceOptions + '</select>'
+      : '';
+    const hasFilter = window._alertHistoryLevel || window._alertHistorySource;
     let html = '<div style="display:flex;justify-content:space-between;align-items:center">' +
       '<h3 style="margin:0">告警历史(' + (d.total || 0) + ' 条)</h3>' +
       (history.length > 0 ? '<button class="btn btn-primary btn-sm" onclick="exportAlertHistory()">📥 导出 CSV</button>' : '') +
@@ -4422,7 +4438,8 @@ function loadAlertHistory(level) {
       '<span onclick="loadAlertHistory(\'high\')" style="color:#e67e22;cursor:pointer;text-decoration:underline" title="只看高级告警">高 ' + (levelCount.high || 0) + '</span> / ' +
       '<span onclick="loadAlertHistory(\'medium\')" style="color:#3498db;cursor:pointer;text-decoration:underline" title="只看中级告警">中 ' + (levelCount.medium || 0) + '</span> / ' +
       '<span onclick="loadAlertHistory(\'low\')" style="color:#95a5a6;cursor:pointer;text-decoration:underline" title="只看低级告警">低 ' + (levelCount.low || 0) + '</span>' +
-      (window._alertHistoryLevel ? ' | <span onclick="loadAlertHistory(\'\')" style="cursor:pointer;color:#3498db;text-decoration:underline">[清除过滤]</span>' : '') +
+      sourceFilterHtml +
+      (hasFilter ? ' | <span onclick="loadAlertHistory(\'\', \'\')" style="cursor:pointer;color:#3498db;text-decoration:underline">[清除过滤]</span>' : '') +
       '</p>';
     if (history.length === 0) {
       html += '<p style="color:#95a5a6;padding:2em;text-align:center">(无告警历史记录)</p>';
@@ -4465,7 +4482,10 @@ function exportAlertHistory() {
   // 数据更全(上限 5000 条 vs 前端缓存 100)、含详情列、服务端审计留痕。级别过滤经 query 传递。
   // 前端本地导出保留作离线兜底(服务端不可达时)。
   const activeLevel = window._alertHistoryLevel || '';
-  const url = '/api/system/alerts/history/export?limit=5000' + (activeLevel ? '&level=' + activeLevel : '');
+  const activeSource = window._alertHistorySource || '';
+  let url = '/api/system/alerts/history/export?limit=5000';
+  if (activeLevel) url += '&level=' + encodeURIComponent(activeLevel);
+  if (activeSource) url += '&source=' + encodeURIComponent(activeSource);
   // 直接打开下载(浏览器触发 Content-Disposition 附件, 无需解析 CSV)
   const a = document.createElement('a');
   a.href = url;
@@ -4473,7 +4493,8 @@ function exportAlertHistory() {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  showToast('正在从服务端导出告警历史' + (activeLevel ? '(级别: ' + activeLevel + ')' : '') + '…', 'success');
+  const filterDesc = [activeLevel ? '级别: ' + activeLevel : '', activeSource ? '来源: ' + activeSource : ''].filter(Boolean).join(', ');
+  showToast('正在从服务端导出告警历史' + (filterDesc ? '(' + filterDesc + ')' : '') + '…', 'success');
 }
 
 // 前端本地导出(离线兜底, 0.1.1-12 起仅服务端不可达时手动调用 exportAlertHistoryLocal)
