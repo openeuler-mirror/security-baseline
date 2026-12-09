@@ -758,7 +758,19 @@ def delete_snapshot(snapshot_id):
     if not os.path.exists(sdir):
         return False, 0
     shutil.rmtree(sdir, ignore_errors=True)
-    return True, _gc_shared_files()
+    gc_removed = _gc_shared_files()
+    # 高危操作告警(0.1.1-12 功能拓展): 快照被删除立即通知运维
+    # (生产系统快照是回滚保障, 被删除需知晓); 告警失败不阻断删除结果
+    try:
+        from sysadmin import trigger_alert
+        trigger_alert("snapshot_change",
+                      "快照已删除: %s" % snapshot_id,
+                      "快照 %s 已被删除(清理孤儿文件 %d 个)。\n\n快照是系统回滚保障, 删除后无法恢复到该时点。若非本人操作请排查。" % (
+                          snapshot_id, gc_removed),
+                      source="snapshot")
+    except Exception:
+        pass
+    return True, gc_removed
 
 
 def get_snapshot(snapshot_id):
@@ -830,4 +842,16 @@ def restore_snapshot(snapshot_id, dry_run=False):
             skipped += 1
             continue
         restored += 1
+    # 高危操作告警(0.1.1-12 功能拓展): 快照还原(回滚系统到历史时点)立即通知运维;
+    # 告警失败不阻断还原结果(还原已完成, 告警只是通知)
+    if not dry_run and restored > 0:
+        try:
+            from sysadmin import trigger_alert
+            trigger_alert("snapshot_change",
+                          "快照已还原: %s" % snapshot_id,
+                          "系统已回滚到快照 %s 的状态。\n\n还原文件 %d 个, 跳过 %d 个。系统配置已变更, 请确认这是预期操作。" % (
+                              snapshot_id, restored, skipped),
+                          source="snapshot")
+        except Exception:
+            pass
     return restored, skipped, meta

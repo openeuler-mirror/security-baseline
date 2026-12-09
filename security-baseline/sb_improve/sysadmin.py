@@ -2853,6 +2853,7 @@ DEFAULT_ALERT_CONFIG = {
         "cpu_high": {"enabled": True, "level": "medium", "description": "CPU 使用率持续超阈值时告警(0.1.1-12)"},
         "mem_high": {"enabled": True, "level": "medium", "description": "内存使用率超阈值时告警(0.1.1-12)"},
         "service_failed": {"enabled": True, "level": "high", "description": "关键服务失败时告警"},
+        "snapshot_change": {"enabled": True, "level": "high", "description": "快照删除/还原时告警(高危操作, 0.1.1-12)"},
     },
 }
 

@@ -3385,7 +3385,7 @@ def api_system_alerts_rule(request):
     # rule 白名单校验(防无效规则名传入 sysadmin 层, 快速失败)
     VALID_RULES = ("fix_failed", "check_failed_high", "integrity_change",
                    "cert_expiring", "security_update", "disk_full", "inode_full", "service_failed",
-                   "cpu_high", "mem_high")
+                   "cpu_high", "mem_high", "snapshot_change")
     if rule_name not in VALID_RULES:
         return _error("非法 rule 值: %s(支持 %s)" % (rule_name, "/".join(VALID_RULES)), 400)
     try:
