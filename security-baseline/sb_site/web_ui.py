@@ -483,6 +483,7 @@ tr:hover { background: #f8f9fa; }
           <button class="btn btn-primary" onclick="showTestAlertModal()">📤 发送测试告警</button>
           <button class="btn btn-warning" onclick="loadAlertHistory()">📜 告警历史</button>
           <button class="btn btn-success" onclick="runAlertChecks()">🔍 一键巡检</button>
+          <button class="btn btn-primary" onclick="showDigestModal()" title="生成告警摘要报告(级别/来源分布+静默与持续触发规则), 可预览后一键发送到通知渠道">📋 告警摘要</button>
           <button class="btn btn-warning" onclick="restoreAlertConfigBackup()" title="恢复告警配置到上次保存前的备份(改错 webhook URL/脚本路径导致告警失联时救命)">↩️ 恢复备份</button>
           <button class="btn btn-primary" onclick="exportAlertConfig()" title="导出告警配置为 JSON 文件(多渠道+规则+阈值), 供多机同步或备份">📤 导出配置</button>
           <button class="btn btn-primary" onclick="importAlertConfig()" title="从 JSON 文件导入告警配置(自动备份当前, 字段白名单+格式校验)">📥 导入配置</button>
@@ -3759,6 +3760,40 @@ function loadAlertStats() {
       '<svg width="100%" height="' + chartH + '" viewBox="0 0 ' + chartW + ' ' + chartH + '" style="display:block">' + bars + '</svg></div>';
     container.innerHTML = '<div style="display:flex;gap:10px;flex-wrap:wrap">' + levelCards + rateCard + '</div>' + trend;
   }).catch(() => { container.innerHTML = ''; });
+}
+
+// 告警摘要弹窗(0.1.1-12 功能拓展): 预览摘要后一键发送到渠道
+function showDigestModal() {
+  const hours = 24;
+  showModal('告警摘要', '<div class="loading">生成中...</div>');
+  api('/api/system/alerts/digest?hours=' + hours).then(d => {
+    if (d.error) {
+      showModal('告警摘要', '<div class="error">' + esc(d.error) + '</div><div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn" onclick="hideModal()">关闭</button></div>');
+      return;
+    }
+    const preview = '<pre style="background:#f8f9fa;border:1px solid #ecf0f1;border-radius:6px;padding:12px;font-size:12px;line-height:1.7;white-space:pre-wrap;word-break:break-word;max-height:320px;overflow-y:auto">' + esc(d.digest_text || '') + '</pre>';
+    const hint = d.empty
+      ? '<div style="font-size:12px;color:#27ae60;margin-bottom:8px">窗口内无告警, 可发送"平稳"摘要确认通知链路畅通</div>'
+      : '<div style="font-size:12px;color:#7f8c8d;margin-bottom:8px">共 ' + d.total + ' 条, 发送到全部启用渠道(不受冷却/静默/升级影响)</div>';
+    showModal('告警摘要(最近 ' + d.hours + ' 小时)',
+      hint + preview +
+      '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">' +
+      '<button class="btn" onclick="hideModal()">关闭</button>' +
+      '<button class="btn btn-primary" onclick="sendDigest(' + d.hours + ')">📤 发送到启用渠道</button></div>');
+  }).catch(() => {
+    showModal('告警摘要', '<div class="error">生成摘要失败</div><div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn" onclick="hideModal()">关闭</button></div>');
+  });
+}
+
+function sendDigest(hours) {
+  api('/api/system/alerts/digest', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({hours: hours})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const ok = d.sent_count > 0;
+    showToast(ok ? ('摘要已发送: 成功 ' + d.sent_count + '/' + d.total_channels + ' 渠道')
+                 : ('摘要发送失败(0/' + (d.total_channels || 0) + ' 渠道可达), 检查渠道配置'), ok ? 'success' : 'error');
+    if (ok) hideModal();
+  });
 }
 
 function loadAlertConfig() {
