@@ -9,6 +9,7 @@ Authors:
 
 import argparse
 import sys
+from config import LOG_DIR as _SB_LOG_DIR
 from mapping import catch_items
 from base_function import print_config, print_desc, print_line, cprint, print_progress
 from i18n import T, init_language, get_language
@@ -1686,7 +1687,7 @@ def run(items, config):
             # 路径支持环境变量覆盖: 非 root/容器/测试场景可指向可写位置
             state_file = os.environ.get(
                 "SECURITY_BASELINE_STATE_FILE",
-                "/var/log/security-baseline/check_state.json",
+                os.path.join(_SB_LOG_DIR, "check_state.json"),
             )
             try:
                 os.makedirs(os.path.dirname(state_file), exist_ok=True)

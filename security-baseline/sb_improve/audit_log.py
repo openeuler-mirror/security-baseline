@@ -25,8 +25,9 @@ import json
 import os
 import time
 import socket
+from config import LOG_DIR as _SB_LOG_DIR
 
-AUDIT_DIR = "/var/log/security-baseline"
+AUDIT_DIR = _SB_LOG_DIR
 AUDIT_FILE = os.path.join(AUDIT_DIR, "audit.log")
 # 审计日志轮转上限(防长期运行无限增长): 保留最近 N 条
 _AUDIT_MAX = 5000

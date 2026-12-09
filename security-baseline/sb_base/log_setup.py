@@ -12,8 +12,9 @@ Authors:
 # 本模块管的是程序运行日志(错误/调试/关键节点)。
 import logging
 import os
+from config import LOG_DIR as _SB_LOG_DIR
 
-LOG_DIR = "/var/log/security-baseline"
+LOG_DIR = _SB_LOG_DIR
 LOG_FILE = os.path.join(LOG_DIR, "security-baseline.log")
 
 _initialized = False

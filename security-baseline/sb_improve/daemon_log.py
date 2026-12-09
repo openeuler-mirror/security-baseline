@@ -11,9 +11,10 @@ import json
 import os
 import time
 
+from config import LOG_DIR as _SB_LOG_DIR
 from file_utils import atomic_json_dump
 
-LOG_DIR = "/var/log/security-baseline"
+LOG_DIR = _SB_LOG_DIR
 LOG_FILE = os.path.join(LOG_DIR, "daemon.log")
 STATE_FILE = os.path.join(LOG_DIR, "last_run.json")
 # daemon 日志轮转上限(防长期运行无限增长): 保留最近 N 条

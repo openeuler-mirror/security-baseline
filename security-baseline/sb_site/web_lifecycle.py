@@ -20,11 +20,12 @@ import time
 import os
 import json
 
+from config import LOG_DIR
 import web_server
 
 # Web 状态文件(跨进程共享): 记录 PID/端口/启动时间/模式,
 # 使 --web-stop/--web-status 能跨进程操作(主进程启动, 另一进程查询/停止)
-STATE_FILE = "/var/log/security-baseline/web_state.json"
+STATE_FILE = os.path.join(LOG_DIR, "web_state.json")
 
 
 def _write_state(pid, host, port, mode, duration, started_at):

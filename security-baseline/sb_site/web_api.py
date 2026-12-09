@@ -30,6 +30,7 @@ import json
 import os
 import time
 
+from config import LOG_DIR
 from web_server import route, Response
 
 
@@ -1529,7 +1530,7 @@ def api_check_state(request):
     """
     state_file = os.environ.get(
         "SECURITY_BASELINE_STATE_FILE",
-        "/var/log/security-baseline/check_state.json",
+        os.path.join(LOG_DIR, "check_state.json"),
     )
     if not os.path.exists(state_file):
         return _error("无已保存状态, 先执行: --mode check --save-state", 404)
