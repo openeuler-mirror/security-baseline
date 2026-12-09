@@ -4842,6 +4842,76 @@ def check_and_alert_service_failed(critical_services=None):
                 "message": "检测关键服务失败: %s" % e}
 
 
+def test_alert_rule(rule_name):
+    """试运行单条告警规则(0.1.1-12 功能拓展): 立即检测该规则会不会触发, 不真发告警。
+
+    场景: 运维改完规则配置(阈值/级别/启用)后想验证"这条规则现在会不会触发、
+    触发了发什么内容", 不用等真实巡检周期。试运行真实执行检测逻辑(读当前
+    磁盘/CPU/证书等状态), 但拦截实际发送(临时禁用渠道), 返回检测结论。
+
+    参数 rule_name: 规则名(fix_failed/check_failed_high/integrity_change/
+      cert_expiring/security_update/disk_full/inode_full/cpu_high/mem_high/service_failed)。
+    返回 {rule, triggered, would_alert, detail, message, dry_run: True}:
+      triggered=True 表示当前系统状态下该规则会触发告警; detail 为检测到的
+      具体数据(如超阈值挂载点数); 全程不发送任何渠道消息(渠道被临时拦截)。
+    """
+    # 规则名 -> (检测函数, 巡检键名): fix_failed/check_failed_high 无实时检测
+    # (它们由加固/检测流程触发, 非周期巡检), 试运行仅支持有巡检检测函数的规则。
+    _RULE_CHECKS = {
+        "integrity_change": check_and_alert_integrity,
+        "cert_expiring": check_and_alert_cert_expiry,
+        "security_update": check_and_alert_security_update,
+        "service_failed": check_and_alert_service_failed,
+        "disk_full": check_and_alert_disk_full,
+        "inode_full": check_and_alert_inode_full,
+        "cpu_high": check_and_alert_cpu_high,
+        "mem_high": check_and_alert_mem_high,
+    }
+    if rule_name not in DEFAULT_ALERT_CONFIG["rules"]:
+        return {"rule": rule_name, "triggered": False, "would_alert": False,
+                "dry_run": True, "error": "非法规则名(支持 %s)" % "/".join(DEFAULT_ALERT_CONFIG["rules"])}
+    if rule_name not in _RULE_CHECKS:
+        return {"rule": rule_name, "triggered": False, "would_alert": False,
+                "dry_run": True,
+                "message": "规则 %s 由加固/检测流程触发(非周期巡检), 无独立试运行; 可用一键巡检验证" % rule_name}
+    # 临时拦截实际发送(保存原函数, 试运行后恢复, 防影响后续真实告警)
+    original_send = _send_alert_to_channel
+    intercepted = []
+    def _dry_run_send(channel, cfg, title, message):
+        intercepted.append({"channel": channel, "title": title,
+                            "message_preview": (message or "")[:100]})
+        return True, "dry-run(试运行拦截, 未真发)"
+    check_fn = _RULE_CHECKS[rule_name]
+    try:
+        # 注意: 仅拦截本进程的后续发送, 不改配置; 试运行的检测是真实读系统状态
+        globals()['_send_alert_to_channel'] = _dry_run_send
+        result = check_fn()
+    except Exception as e:
+        return {"rule": rule_name, "triggered": False, "would_alert": False,
+                "dry_run": True, "error": "检测执行异常: %s: %s" % (type(e).__name__, e)}
+    finally:
+        globals()['_send_alert_to_channel'] = original_send
+    # 解析检测结果(各 check_and_alert 返回结构略异, 取共性字段)
+    triggered = bool(result.get("alerted")) if isinstance(result, dict) else False
+    detail_parts = []
+    for key in ("over", "failed", "expiring", "count", "threshold", "streak"):
+        if isinstance(result, dict) and key in result:
+            detail_parts.append("%s=%s" % (key, result[key]))
+    detail = ", ".join(detail_parts) if detail_parts else result.get("message", "") if isinstance(result, dict) else ""
+    return {
+        "rule": rule_name,
+        "triggered": triggered,
+        "would_alert": triggered,
+        "dry_run": True,
+        "detail": detail,
+        "result": result,
+        "intercepted_channels": intercepted,
+        "message": "试运行: 当前状态%s触发该规则%s" % (
+            "会" if triggered else "不会",
+            "(已拦截 %d 条渠道发送)" % len(intercepted) if triggered else ""),
+    }
+
+
 def run_all_alert_checks():
     """执行全部告警检查(文件完整性/证书/安全更新/关键服务, 一键巡检)。
 
