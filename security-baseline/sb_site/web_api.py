@@ -4904,11 +4904,20 @@ def api_group_create(request):
 
 @route("PUT", "/api/groups/")
 def api_group_update(request):
-    """修改自定义分组(路径前缀匹配 /api/groups/{name})。"""
+    """修改自定义分组(路径前缀匹配 /api/groups/{name})。
+
+    内置分组(0.1.1-12 缺陷修复): 只允许改描述, 不允许改成员(items)——
+    内置分组成员由代码 BUILTIN_GROUPS 定义, 改了也会被代码覆盖,
+    前端把内置分组标为"查看"而非"编辑", 后端这里兜底拒绝改成员。
+    """
     name = request.path.rsplit("/", 1)[-1]
     body = request.json() or {}
     try:
         import groups as _groups
+        # 内置分组保护(0.1.1-12): 拒绝改成员(只许改描述), 防"改了被代码覆盖"的困惑
+        if name in _groups.BUILTIN_GROUPS and body.get("items") is not None:
+            return _error("内置分组 '%s' 的成员由代码定义, 不可修改(只能改描述); "
+                          "如需自定义成员组合, 请新建自定义分组" % name, 400)
         ok, msg = _groups.update_group(
             name,
             description=body.get("description"),
