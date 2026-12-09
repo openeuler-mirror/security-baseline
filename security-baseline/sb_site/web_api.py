@@ -3606,6 +3606,32 @@ def api_system_alerts_resend(request):
         return _error("补发告警失败: %s" % e, 500)
 
 
+@route("POST", "/api/system/alerts/rule/test")
+def api_system_alerts_rule_test(request):
+    """试运行单条告警规则(0.1.1-12 功能拓展, 检测不真发)。
+
+    请求体 {"rule": "disk_full"}: 立即执行该规则的检测逻辑(真实读当前系统状态),
+    拦截实际发送, 返回 {rule, triggered, would_alert, detail, message}。
+    triggered=True 表示当前状态下会触发(并说明拦截了几条渠道发送)。
+    供运维改完规则配置(阈值/级别)后即时验证, 不用等巡检周期。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    rule = body.get("rule")
+    if not rule:
+        return _error("缺少必填参数 rule(告警规则名)", 400)
+    try:
+        import sysadmin
+        result = sysadmin.test_alert_rule(rule)
+        if result.get("error"):
+            return _error(result["error"], 400)
+        return _json(result)
+    except Exception as e:
+        return _error("试运行规则失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/alerts/config/export")
 def api_system_alerts_config_export(request):
     """导出告警配置为 JSON 附件(多机同步/备份, 0.1.1-12 功能拓展)。
