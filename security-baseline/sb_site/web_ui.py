@@ -668,7 +668,12 @@ tr:hover { background: #f8f9fa; }
         <button class="btn btn-danger" onclick="resetPolicy()" title="重置全部策略为默认值">↩️ 重置为默认</button>
         <button class="btn btn-primary" onclick="exportConfig()" title="导出策略/告警渠道/定时任务配置为 JSON 文件, 供跨环境迁移">📤 导出配置包</button>
         <button class="btn btn-success" onclick="showImportConfig()" title="从导出的 JSON 配置包还原策略/告警/定时任务">📥 导入配置包</button>
-        <span class="hint" style="margin-left:10px;color:#7f8c8d;font-size:13px">修改短口令长度/锁定次数/超时等监测阈值, 即时生效于 check 判定</span>
+      </div>
+      <div class="actions" style="margin-bottom:8px">
+        <input type="search" id="policySearch" placeholder="搜索策略键/说明/加固项..." oninput="onPolicyFilterChange()" style="flex:1;max-width:280px">
+        <label style="font-size:13px;color:#555;margin-left:10px"><input type="checkbox" id="policyOnlyChanged" onchange="onPolicyFilterChange()"> 只看已修改</label>
+        <span id="policyCount" style="font-size:12px;color:#7f8c8d;margin-left:auto"></span>
+        <span class="hint" style="font-size:12px;color:#7f8c8d;margin-left:10px">修改阈值即时生效于 check 判定</span>
       </div>
       <div id="policyTable"><div class="loading">加载中...</div></div>
     </div>
@@ -4066,6 +4071,19 @@ function loadPolicy() {
   });
 }
 
+// policy 过滤状态(0.1.1-11 功能优化): 搜索 + 只看已修改
+let policyFilterState = { search: '', onlyChanged: false };
+let _policyFilterTimer = null;
+
+function onPolicyFilterChange() {
+  clearTimeout(_policyFilterTimer);
+  _policyFilterTimer = setTimeout(() => {
+    policyFilterState.search = (document.getElementById('policySearch').value || '').toLowerCase();
+    policyFilterState.onlyChanged = document.getElementById('policyOnlyChanged').checked;
+    if (policyData) renderPolicy(policyData);
+  }, 250);
+}
+
 function renderPolicy(d) {
   const changed = new Set(d.changed || []);
   // 分区元数据: 显示名 + 每项的中文说明与输入类型
@@ -4095,14 +4113,33 @@ function renderPolicy(d) {
     }},
   };
   let html = '';
+  let totalShown = 0, totalKeys = 0;
   for (const sec in sections) {
     const meta = sections[sec];
     const values = d.policy[sec] || {};
     const defs = d.defaults[sec] || {};
     const bindings = d.bindings || {};  // 策略键→加固项绑定(0.1.1-11, 后端返回)
+    // 过滤逻辑(0.1.1-11 功能优化): 搜索匹配 key/label/加固项名, 只看已修改
+    const visibleFields = [];
+    for (const key in meta.fields) {
+      totalKeys++;
+      const fullKey = sec + '.' + key;
+      const [label] = meta.fields[key];
+      const b = bindings[fullKey];
+      const isChanged = changed.has(fullKey);
+      if (policyFilterState.onlyChanged && !isChanged) continue;
+      if (policyFilterState.search) {
+        const haystack = (fullKey + ' ' + label + ' ' + (b ? b.name + ' ' + b.desc : '')).toLowerCase();
+        if (haystack.indexOf(policyFilterState.search) < 0) continue;
+      }
+      visibleFields.push(key);
+      totalShown++;
+    }
+    // 全部字段被过滤掉的分区不显示(避免空表)
+    if (visibleFields.length === 0) continue;
     html += '<div class="policy-section"><h3>' + esc(meta.icon) + ' ' + esc(meta.title) + '</h3><table>' +
       '<thead><tr><th>监测项</th><th>策略键</th><th>加固项</th><th>当前值</th><th>默认值</th><th>操作</th></tr></thead><tbody>';
-    for (const key in meta.fields) {
+    for (const key of visibleFields) {
       const [label, type] = meta.fields[key];
       const fullKey = sec + '.' + key;
       const cur = values[key] !== undefined ? values[key] : '';
@@ -4130,7 +4167,19 @@ function renderPolicy(d) {
     }
     html += '</tbody></table></div>';
   }
+  if (html === '') {
+    html = '<div class="hint" style="color:#95a5a6;padding:2em;text-align:center">(无匹配策略项, 试试调整搜索或取消"只看已修改")</div>';
+  }
   document.getElementById('policyTable').innerHTML = html;
+  // 过滤计数显示(0.1.1-11 功能优化)
+  const countEl = document.getElementById('policyCount');
+  if (countEl) {
+    if (policyFilterState.search || policyFilterState.onlyChanged) {
+      countEl.textContent = '显示 ' + totalShown + '/' + totalKeys + ' 项';
+    } else {
+      countEl.textContent = '共 ' + totalKeys + ' 项';
+    }
+  }
 }
 
 function editPolicyValue(fullKey, type) {
