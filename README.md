@@ -2,8 +2,8 @@
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.6%2B-blue.svg)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-0.1.1--8-green.svg)](CHANGELOG.md)
-[![Tests](https://img.shields.io/badge/tests-180%20passed-brightgreen.svg)](tests/)
+[![Version](https://img.shields.io/badge/version-0.1.1--10-green.svg)](CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/tests-294%20passed-brightgreen.svg)](tests/)
 
 #### 介绍
 security-baseline是天翼云科技有限公司孵化的自主创新项目，旨在通过修改系统配置文件，优化系统设置，从而提升系统的整体安全性。这些配置修改包括但不限于用户权限管理、网络设置优化、服务配置调整等，确保系统在各个层面都具备更高的安全防护能力。
@@ -32,11 +32,11 @@ security-baseline --mode web
 
 - **[部署文档](doc/deployment.md)**：系统要求/安装方式/配置说明/运维指南/监控告警/性能优化/安全加固/故障排查
 - **[用户手册](doc/user-manual.md)**：快速入门/Web 面板操作/CLI 命令/常见场景/最佳实践/注意事项
-- **[API 参考文档](doc/api-reference.md)**：118 个 API 端点完整参考（按分类组织）
+- **[API 参考文档](doc/api-reference.md)**：114 个 API 端点完整参考（按分类组织）
 - **[开发者文档](doc/developer-guide.md)**：架构设计/代码结构/开发规范/核心模块详解/贡献指南/性能优化/安全加固/测试
 - **[FAQ 文档](doc/faq.md)**：55 个常见问题（安装部署/加固还原/快照管理/报告导出/策略配置/系统管理/告警通知/审计日志/性能优化/故障排查/其他问题）
 - **[贡献指南](CONTRIBUTING.md)**：开发环境搭建/开发流程/代码审查/提交规范/测试规范/文档规范/发布流程/行为准则/联系方式
-- **[变更日志](CHANGELOG.md)**：版本变更历史（0.1.1 ~ 0.1.1-8）
+- **[变更日志](CHANGELOG.md)**：版本变更历史（0.1.1 ~ 0.1.1-10）
 
 #### 软件架构
 
@@ -48,7 +48,7 @@ security-baseline --mode web
 │  (加固项/快照/报告/策略/系统管理/告警通知/审计日志)              │
 ├─────────────────────────────────────────────────────────────┤
 │                        Web API                               │
-│  (118 个端点, RESTful 风格, JSON 响应)                         │
+│  (114 个端点, RESTful 风格, JSON 响应)                         │
 ├─────────────────────────────────────────────────────────────┤
 │                        核心业务                               │
 │  (sysadmin/alert/integrity/cert/update/service/perf/network)  │
@@ -68,19 +68,39 @@ security-baseline/
 ├── sb_base/     # 基础包: 核心 CLI + 内置 22 加固项(其他包都依赖它)
 ├── sb_extra/    # 扩展包: 等保 2.0/ID 200+ 共 170 扩展加固项(依赖 base)
 ├── sb_improve/  # 增强包: 快照/定时/告警/审计/系统管理(依赖 base)
-└── sb_site/     # Web 包: HTTP 服务/118 API/面板/认证/沙箱(依赖 base+extra+improve)
+└── sb_site/     # Web 包: HTTP 服务/114 API/面板/认证/沙箱(依赖 base+extra+improve)
 ```
 
 > 按需安装，缺包优雅降级；详见 [doc/PACKAGING.md](doc/PACKAGING.md)。
 
+**仓库根目录结构**：
+
+```
+├── security-baseline/     # Python 源码(上述 4 子包 + launcher 入口)
+├── tests/                 # 单元测试(294 个, 零依赖运行器: python3 tests/run_tests.py)
+├── doc/                   # 文档(部署/手册/API/开发/FAQ + 声明式模板示例)
+├── systemd/               # systemd unit(5 个: 守护巡检/定时检测/定时调度)
+├── config/                # 配置示例(cfg/alert_config/policy 的 .example 模板)
+├── data/  logs/           # 运行时目录占位(.gitkeep, 实际运行用 /var 下路径)
+├── grafana/  prometheus/  nginx/  # 监控与反向代理配置
+├── security-baseline.spec # RPM 打包定义(4 子包)
+├── gen.sh                 # 源码 tarball 生成脚本(供 rpmbuild)
+├── setup.py  Makefile     # Python/手动构建入口
+├── Dockerfile  docker-compose.yml  # 容器部署
+└── requirements*.txt      # 依赖清单(核心零依赖, optional/dev 分离)
+```
+
+> 本地运行时配置 `security-baseline.cfg`(含 webhook 等敏感值)不纳入版本控制，
+> 请参考 `config/security-baseline.cfg.example` 创建。
+
 #### 功能特性
 
 - **192 个加固项**：22 个内置项 + 170 个扩展项（89 个等保 2.0 项 ID 340~428）
-- **118 个 API 端点**：RESTful 风格，JSON 响应，Bearer Token / Cookie 认证
-- **277 个单元测试**：覆盖核心功能与安全回归，100% 通过率，零依赖测试运行器
+- **114 个 API 端点**：RESTful 风格，JSON 响应，Bearer Token / Cookie 认证
+- **294 个单元测试**：覆盖核心功能与安全回归，100% 通过率，零依赖测试运行器
 - **Web 面板**：加固项/快照/报告/策略/系统管理/告警通知/审计日志
 - **系统管理**：服务/进程/网络/日志/cron/防火墙/SELinux/软件包/更新/证书/完整性/性能/sysctl/终端/磁盘 IO/网络连接
-- **告警通知**：3 个渠道（企业微信/webhook/脚本）+ 7 个规则（加固失败/检测失败高危/完整性变更/证书到期/安全更新/磁盘满/服务失败）
+- **告警通知**：3 个渠道（企业微信/webhook/脚本）+ 10 个规则（加固失败/检测失败高危/完整性变更/证书到期/安全更新/磁盘满/inode 满/服务失败/CPU 高/内存高）
 - **告警触发**：文件完整性/证书到期/安全更新/关键服务失败自动触发告警，一键巡检
 - **快照管理**：CAS 存储去重，快照创建/恢复/删除/对比
 - **报告导出**：HTML/JSON/XLSX/CSV，HMAC-SHA256 签名防篡改
@@ -103,7 +123,7 @@ security-baseline/
 - 登录界面提醒：支持 /etc/issue|motd|issue.net 登录前/后法律警示横幅加固(等保合规要求)。
 - 能力清单：Web API /api/capabilities 返回全部 CLI mode(36+)与 Web 端点(48+)，供前端动态生成操作界面；/api/health 轻量探活，/api/version 版本信息。
 - 系统管理：Web 面板集成系统管理功能(服务管理/进程管理/网络配置/日志查看/cron 任务/防火墙/SELinux/软件包/系统更新/证书管理/文件完整性/性能监控/sysctl 参数/终端执行/磁盘 IO/网络连接)，支持系统状态一键巡检与可视化展示。
-- 告警通知：支持 3 个通知渠道(企业微信机器人/webhook 自定义脚本/自定义脚本)与 7 个告警规则(加固失败/检测失败高危/文件完整性变更/证书到期/安全更新/磁盘满/服务失败)，支持告警历史记录(500 条轮转)与告警测试发送。
+- 告警通知：支持 3 个通知渠道(企业微信机器人/webhook 自定义脚本/自定义脚本)与 10 个告警规则(加固失败/检测失败高危/文件完整性变更/证书到期/安全更新/磁盘满/inode满/服务失败/CPU高/内存高)，支持告警历史记录(500 条轮转)与告警测试发送。
 - 告警触发：文件完整性/证书到期/安全更新/关键服务失败时自动触发告警(按规则发送到启用渠道)，支持一键巡检(全部告警检查)与告警历史审计。
 - 单元测试：180 个测试用例覆盖 sysadmin 核心功能(系统信息/服务管理/证书管理/系统更新/文件完整性/告警触发/网络配置/终端执行/进程管理/日志查看/cron 任务/防火墙/SELinux/软件包/更新历史/磁盘 IO/性能历史/告警历史)，100% 通过率，零依赖测试运行器。
 
@@ -118,7 +138,7 @@ security-baseline/
 - 登录界面提醒：支持 /etc/issue|motd|issue.net 登录前/后法律警示横幅加固(等保合规要求)。
 - 能力清单：Web API /api/capabilities 返回全部 CLI mode(36+)与 Web 端点(48+)，供前端动态生成操作界面；/api/health 轻量探活，/api/version 版本信息。
 - 系统管理：Web 面板集成系统管理功能(服务管理/进程管理/网络配置/日志查看/cron 任务/防火墙/SELinux/软件包/系统更新/证书管理/文件完整性/性能监控/sysctl 参数/终端执行/磁盘 IO/网络连接)，支持系统状态一键巡检与可视化展示。
-- 告警通知：支持 3 个通知渠道(企业微信机器人/webhook 自定义脚本/自定义脚本)与 7 个告警规则(加固失败/检测失败高危/文件完整性变更/证书到期/安全更新/磁盘满/服务失败)，支持告警历史记录(500 条轮转)与告警测试发送。
+- 告警通知：支持 3 个通知渠道(企业微信机器人/webhook 自定义脚本/自定义脚本)与 10 个告警规则(加固失败/检测失败高危/文件完整性变更/证书到期/安全更新/磁盘满/inode满/服务失败/CPU高/内存高)，支持告警历史记录(500 条轮转)与告警测试发送。
 - 告警触发：文件完整性/证书到期/安全更新/关键服务失败时自动触发告警(按规则发送到启用渠道)，支持一键巡检(全部告警检查)与告警历史审计。
 - 单元测试：180 个测试用例覆盖 sysadmin 核心功能(系统信息/服务管理/证书管理/系统更新/文件完整性/告警触发/网络配置/终端执行/进程管理/日志查看/cron 任务/防火墙/SELinux/软件包/更新历史/磁盘 IO/性能历史/告警历史)，100% 通过率，零依赖测试运行器。
 
