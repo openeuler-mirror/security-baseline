@@ -611,6 +611,56 @@ def api_fix(request):
     except Exception:
         pass
 
+    # 临时设置(0.1.1-11 新功能): temp_duration>0 时, 加固成功后自动排一个
+    # cancel(取消加固)定时任务, 到期用快照还原到加固前状态——用于"先临时试用新参数,
+    # 确认无问题再转永久"场景(典型: 改 SSH 端口, 先临时生效测试可连, 超时自动回滚防失联)。
+    # temp_duration 范围防护(60~86400 秒, 即 1 分钟~24 小时; 0/缺省=永久加固不排回滚)。
+    temp_duration = 0
+    raw_temp = body.get("temp_duration") or request.query_get("temp_duration")
+    if raw_temp is not None:
+        try:
+            temp_duration = int(raw_temp)
+        except (TypeError, ValueError):
+            temp_duration = 0
+        if temp_duration != 0:
+            temp_duration = max(60, min(temp_duration, 86400))
+
+    # 加固成功后若 temp_duration>0, 自动排 cancel 任务(到期用快照还原)
+    def _schedule_temp_rollback():
+        """临时设置回滚任务: 到期用本次快照还原加固前状态。返回 job_id 或 None。
+        依赖快照: snap_id 为 None(快照创建失败)时不排回滚, 返回 None 由调用方告知。"""
+        if temp_duration <= 0 or not snap_id:
+            return None
+        try:
+            import schedule_store as store
+            job = store.add_job(
+                "cancel", targets,
+                run_at=time.time() + temp_duration,
+                snapshot=snap_id,
+            )
+            return job.get("job_id")
+        except Exception:
+            return None
+
+    # 临时设置结果字段: 快照缺失导致无法排回滚时显式标注(防用户误以为有回滚实际没有)
+    def _temp_result_fields(rb_job):
+        if temp_duration <= 0:
+            return {}
+        if rb_job:
+            return {
+                "temp_duration": temp_duration,
+                "rollback_job_id": rb_job,
+                "rollback_at": time.strftime(
+                    "%Y-%m-%d %H:%M:%S", time.localtime(time.time() + temp_duration)),
+            }
+        # 快照缺失/排任务失败: 明确告知临时设置已生效但无自动回滚(需手动还原)
+        return {
+            "temp_duration": temp_duration,
+            "rollback_job_id": None,
+            "warning": "临时设置已生效, 但快照创建失败或无快照, 未排自动回滚任务; "
+                       "到期需手动恢复(security-baseline --mode recovery --opt <项>)",
+        }
+
     # 并行执行(parallel=true 时启用)
     body = request.json() or {}
     use_parallel = body.get("parallel", False) or request.query_get("parallel") == "true"
@@ -629,14 +679,18 @@ def api_fix(request):
             pf_result = parallel_fix(items, targets, max_workers=workers)
             done = len(pf_result.done)
             failed_items = [{"id": fid, "error": err} for fid, err, _ in pf_result.failed]
-            return _json({
+            resp = {
                 "done": done,
                 "failed": len(failed_items),
                 "failed_items": failed_items,
                 "snapshot_id": snap_id,
                 "parallel": True,
                 "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
-            })
+            }
+            # 临时设置: 成功项>0 且 temp_duration>0 时排回滚任务(显式告知快照缺失)
+            if done > 0 and temp_duration > 0:
+                resp.update(_temp_result_fields(_schedule_temp_rollback()))
+            return _json(resp)
         except Exception as e:
             # 并行失败回退串行
             pass
@@ -648,14 +702,18 @@ def api_fix(request):
             done += 1
         except Exception as e:
             failed_items.append({"id": fid, "error": str(e)})
-    return _json({
+    resp = {
         "done": done,
         "failed": len(failed_items),
         "failed_items": failed_items,
         "snapshot_id": snap_id,
         "parallel": False,
         "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
-    })
+    }
+    # 临时设置: 成功项>0 且 temp_duration>0 时排回滚任务(显式告知快照缺失)
+    if done > 0 and temp_duration > 0:
+        resp.update(_temp_result_fields(_schedule_temp_rollback()))
+    return _json(resp)
 
 
 @route("GET", "/api/snapshots")
