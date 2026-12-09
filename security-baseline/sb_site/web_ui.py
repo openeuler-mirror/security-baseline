@@ -495,6 +495,7 @@ tr:hover { background: #f8f9fa; }
         <div id="maintenanceBanner" style="display:none"></div>
         <div id="alertStatsCards" style="margin-bottom:14px"></div>
         <div id="alertChannelsTable"><div class="loading">加载中...</div></div>
+        <div id="lastCheckIndicator" style="margin-top:10px"></div>
         <div id="alertCheckResult" style="display:none;margin-top:14px"></div>
         <div id="alertRulesTable" style="margin-top:16px"><div class="loading">加载中...</div></div>
       </div>
@@ -3856,6 +3857,8 @@ function loadAlertConfig() {
     renderAlertChannels(d.channels || {});
     // 统计看板(0.1.1-12): 并行加载, 失败不阻断
     loadAlertStats();
+    // 上次巡检指示(0.1.1-12): 并行加载, 失败不阻断
+    loadLastCheckIndicator();
     // 并行拉静默+升级状态(任一失败不阻断规则表渲染, 徽章缺失可接受)
     const silP = api('/api/system/alerts/silence').catch(() => ({}));
     const escP = api('/api/system/alerts/escalation').catch(() => ({}));
@@ -4675,6 +4678,65 @@ function _fallbackCopyText(text) {
   document.body.removeChild(ta);
 }
 
+// 上次巡检指示(0.1.1-12 功能拓展): 显示"上次巡检: X 前, 触发 N 条", 点击展开历史回顾
+function loadLastCheckIndicator() {
+  const el = document.getElementById('lastCheckIndicator');
+  if (!el) return;
+  api('/api/system/alerts/check/history?limit=5').then(d => {
+    if (d.error || !d.history || d.history.length === 0) { el.innerHTML = ''; return; }
+    const latest = d.history[0];
+    const alertBadge = latest.total_alerts > 0
+      ? '<span class="badge fail">触发 ' + latest.total_alerts + ' 个告警</span>'
+      : '<span class="badge ok">无告警触发</span>';
+    // 相对时间(X 分钟/小时前)
+    const agoSec = Math.max(0, Math.floor(Date.now() / 1000) - (latest.ts_epoch || 0));
+    let ago;
+    if (agoSec < 60) ago = agoSec + ' 秒前';
+    else if (agoSec < 3600) ago = Math.floor(agoSec / 60) + ' 分钟前';
+    else ago = Math.floor(agoSec / 3600) + ' 小时前';
+    el.innerHTML = '<div style="background:#f0f7ff;border:1px solid #d6e9ff;border-radius:6px;padding:8px 12px;font-size:12px;color:#2c3e50;display:flex;justify-content:space-between;align-items:center">' +
+      '<span>🕐 上次巡检: <b>' + ago + '</b>(' + esc(latest.ts || '') + ') ' + alertBadge + '</span>' +
+      '<span onclick="showCheckHistoryModal()" style="cursor:pointer;color:#3498db;text-decoration:underline">查看巡检历史(' + d.total + ' 次) ›</span></div>';
+  }).catch(() => { el.innerHTML = ''; });
+}
+
+// 巡检历史回顾弹窗(0.1.1-12 功能拓展): 显示最近几次巡检的触发汇总
+function showCheckHistoryModal() {
+  showModal('巡检历史', '<div class="loading">加载中...</div>');
+  api('/api/system/alerts/check/history?limit=10').then(d => {
+    if (d.error) {
+      showModal('巡检历史', '<div class="error">' + esc(d.error) + '</div><div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn" onclick="hideModal()">关闭</button></div>');
+      return;
+    }
+    const history = d.history || [];
+    let html = '<p style="font-size:12px;color:#7f8c8d;margin-bottom:10px">一键巡检结果自动保留最近 20 次(各规则触发数与总览), 供回看历史巡检结论。</p>';
+    if (history.length === 0) {
+      html += '<p style="color:#95a5a6;padding:2em;text-align:center">(暂无巡检记录——执行一次一键巡检后开始记录)</p>';
+    } else {
+      html += '<div style="max-height:360px;overflow-y:auto">';
+      history.forEach(rec => {
+        const alertBadge = rec.total_alerts > 0
+          ? '<span class="badge fail">触发 ' + rec.total_alerts + '</span>'
+          : '<span class="badge ok">无告警</span>';
+        // 各规则触发标记(只显示触发的规则名)
+        const triggered = Object.entries(rec.checks || {}).filter(([k, v]) => v && v.alerted).map(([k]) => k);
+        html += '<div style="border:1px solid #ecf0f1;border-radius:6px;padding:8px 12px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center">' +
+          '<span style="font-size:12px;color:#555">' + esc(rec.ts || '') + '</span>' +
+          '<span style="font-size:12px">' + alertBadge +
+          (triggered.length > 0 ? ' <span style="color:#95a5a6">(' + esc(triggered.join(', ')) + ')</span>' : '') +
+          (rec.total_sent > 0 ? ' <span class="badge ok">发送 ' + rec.total_sent + '</span>' : '') +
+          '</span></div>';
+      });
+      html += '</div>';
+    }
+    html += '<div style="display:flex;justify-content:flex-end;margin-top:10px">' +
+      '<button class="btn" onclick="hideModal()">关闭</button></div>';
+    showModal('巡检历史(共 ' + (d.total || 0) + ' 次)', html);
+  }).catch(() => {
+    showModal('巡检历史', '<div class="error">加载巡检历史失败</div><div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn" onclick="hideModal()">关闭</button></div>');
+  });
+}
+
 // 一键巡检(文件完整性/证书/安全更新/关键服务 全部告警检查)
 function runAlertChecks() {
   const resultEl = document.getElementById('alertCheckResult');
@@ -4685,6 +4747,8 @@ function runAlertChecks() {
     body: JSON.stringify({})}).then(d => {
     if (d.error) { resultEl.innerHTML = '<div class="error">巡检失败: ' + esc(d.error) + '</div>'; return; }
     renderAlertCheckResult(d);
+    // 巡检后刷新上次巡检指示(新结果已落盘)
+    loadLastCheckIndicator();
     // 巡检后刷新告警历史(新触发的告警会记录)
     setTimeout(() => { if (document.getElementById('alertChannelsTable')) loadAlertConfig(); }, 500);
   }).catch(e => {
