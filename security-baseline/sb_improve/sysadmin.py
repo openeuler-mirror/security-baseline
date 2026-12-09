@@ -3775,3 +3775,186 @@ def set_sysctl_param(key, value, persist=True):
     except Exception:
         pass
     return True, "内核参数 %s 已设为 %s(%s): %s" % (key, value, desc, persist_msg)
+
+
+# ============ 审计日志读取与统计(0.1.1-11 功能扩充 D) ============
+
+_AUDIT_LOG_FILE = "/var/log/audit/audit.log"
+
+# 审计事件类型中文映射(常见 type 值 → 说明)
+_AUDIT_TYPE_NAMES = {
+    "SYSCALL": "系统调用",
+    "EXECVE": "命令执行",
+    "USER_AUTH": "用户认证",
+    "USER_LOGIN": "用户登录",
+    "USER_LOGOUT": "用户登出",
+    "USER_ACCT": "账户操作",
+    "USER_CMD": "用户命令",
+    "CRED_ACQ": "获取凭证",
+    "CRED_DISP": "释放凭证",
+    "CRED_REFR": "刷新凭证",
+    "LOGIN": "登录",
+    "LOGOUT": "登出",
+    "AVC": "SELinux 拒绝",
+    "SERVICE_START": "服务启动",
+    "SERVICE_STOP": "服务停止",
+    "CONFIG_CHANGE": "配置变更",
+    "DAC_VIOLATION": "DAC 越权",
+    "MAC_STATUS": "MAC 状态",
+    "ANOM_ABEND": "异常终止",
+    "ADD_USER": "添加用户",
+    "DEL_USER": "删除用户",
+    "ADD_GROUP": "添加组",
+    "DEL_GROUP": "删除组",
+    "CHGRP_ID": "改组 ID",
+    "CHUSER_ID": "改用户 ID",
+    "USR_CONFIG": "用户配置",
+    "GRP_CONFIG": "组配置",
+    "NETFILTER_CFG": "防火墙配置",
+    "CRYPTO_KEY_USER": "加密密钥",
+    "SYSTEM_BOOT": "系统启动",
+    "SYSTEM_RUNLEVEL": "运行级别",
+    "SYSTEM_SHUTDOWN": "系统关机",
+}
+
+
+def _parse_audit_line(line):
+    """解析单行 audit.log 记录(提取 type/time/关键字段)。
+
+    audit.log 格式: type=TYPE msg=audit(epoch.seq:serial): key=value ...
+    返回 {type, ts_epoch, serial, fields: {key: value}} 或 None(非记录行)。
+    """
+    line = line.strip()
+    if not line or "=" not in line:
+        return None
+    try:
+        # 提取 type
+        rec_type = None
+        ts_epoch = 0
+        serial = 0
+        if line.startswith("type="):
+            first, _, rest = line.partition(" ")
+            rec_type = first.split("=", 1)[1]
+        # 提取 msg=audit(epoch.seq:serial)
+        import re
+        m = re.search(r"msg=audit\((\d+)\.(\d+):(\d+)\)", line)
+        if m:
+            ts_epoch = int(m.group(1))
+            serial = int(m.group(3))
+        # 提取关键字段(常见有用的: exe/comm/uid/auid/ses/res/result/success)
+        fields = {}
+        for key in ("exe", "comm", "uid", "auid", "ses", "res", "result",
+                    "success", "terminal", "hostname", "addr", "name", "path"):
+            mm = re.search(r'\b%s=("[^"]*"|\S+)' % key, line)
+            if mm:
+                fields[key] = mm.group(1).strip('"')
+        if rec_type is None and not fields:
+            return None
+        return {"type": rec_type or "UNKNOWN", "ts_epoch": ts_epoch,
+                "serial": serial, "fields": fields}
+    except (ValueError, IndexError):
+        return None
+
+
+def get_audit_log_stats(hours=24, limit=500):
+    """读取系统审计日志并按类型统计(0.1.1-11 功能扩充 D)。
+
+    从 /var/log/audit/audit.log 流式读取最近记录(不加载全文件防 OOM),
+    按 type 分组统计数量, 并返回最近 N 条事件明细。
+
+    参数:
+      hours  统计最近 N 小时的事件(默认 24, 范围 1~168)
+      limit  返回明细的最大条数(默认 500, 范围 10~2000)
+    返回:
+      {file_exists, total_parsed, type_stats: [{type, name, count}],
+       recent: [{ts, type, name, summary}], hours, note}
+      file_exists=False 时提示 auditd 未安装/未启用。
+    """
+    result = {
+        "file_exists": False, "total_parsed": 0, "type_stats": [],
+        "recent": [], "hours": hours, "note": "",
+    }
+    if not os.path.exists(_AUDIT_LOG_FILE):
+        result["note"] = "auditd 未安装或未启用(日志文件不存在: %s)" % _AUDIT_LOG_FILE
+        return result
+    result["file_exists"] = True
+    # 范围防护
+    hours = max(1, min(int(hours or 24), 168))
+    limit = max(10, min(int(limit or 500), 2000))
+    result["hours"] = hours
+
+    # 时间阈值(仅统计最近 N 小时)
+    cutoff = time.time() - hours * 3600
+
+    # 流式读尾部(大文件不全量加载; 用 deque 保最后 N 行做解析)
+    from collections import deque
+    tail = deque(maxlen=20000)  # 解析最近 2 万行(足够覆盖 24h 典型量)
+    try:
+        from file_utils import check_file_size
+        try:
+            check_file_size(_AUDIT_LOG_FILE, max_size=200 * 1024 * 1024)  # 200MB
+            with open(_AUDIT_LOG_FILE, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    tail.append(line)
+        except ValueError:
+            # 超大文件: 流式读尾部(deque 内存恒定)
+            with open(_AUDIT_LOG_FILE, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    tail.append(line)
+    except (IOError, OSError) as e:
+        result["note"] = "读取审计日志失败: %s" % e
+        return result
+
+    # 解析 + 按类型统计 + 收集最近事件
+    from collections import Counter
+    type_counter = Counter()
+    recent = []
+    parsed = 0
+    for line in tail:
+        rec = _parse_audit_line(line)
+        if rec is None:
+            continue
+        # 时间过滤(仅最近 N 小时; ts_epoch=0 的无法判断时间, 跳过)
+        if rec["ts_epoch"] > 0 and rec["ts_epoch"] < cutoff:
+            continue
+        parsed += 1
+        rtype = rec["type"]
+        type_counter[rtype] += 1
+        recent.append(rec)
+
+    result["total_parsed"] = parsed
+    # 类型统计(按数量降序)
+    type_stats = []
+    for rtype, count in type_counter.most_common(20):
+        type_stats.append({
+            "type": rtype,
+            "name": _AUDIT_TYPE_NAMES.get(rtype, rtype),
+            "count": count,
+        })
+    result["type_stats"] = type_stats
+    # 最近事件(按时间倒序取 limit 条, 组装摘要)
+    recent_sorted = sorted(recent, key=lambda r: r.get("ts_epoch", 0), reverse=True)[:limit]
+    recent_out = []
+    for rec in recent_sorted:
+        f = rec.get("fields", {})
+        # 组装人类可读摘要(命令/用户/结果)
+        summary_parts = []
+        if f.get("comm"):
+            summary_parts.append("命令: %s" % f["comm"])
+        if f.get("exe"):
+            summary_parts.append("路径: %s" % f["exe"])
+        if f.get("auid"):
+            summary_parts.append("用户: %s" % f["auid"])
+        if f.get("res") or f.get("result") or f.get("success"):
+            res = f.get("res") or f.get("result") or f.get("success")
+            summary_parts.append("结果: %s" % res)
+        summary = ", ".join(summary_parts) if summary_parts else "(无关键字段)"
+        recent_out.append({
+            "ts": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(rec["ts_epoch"])) if rec["ts_epoch"] > 0 else "-",
+            "ts_epoch": rec["ts_epoch"],
+            "type": rec["type"],
+            "name": _AUDIT_TYPE_NAMES.get(rec["type"], rec["type"]),
+            "summary": summary,
+        })
+    result["recent"] = recent_out
+    return result

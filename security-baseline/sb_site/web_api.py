@@ -2935,6 +2935,34 @@ def api_system_sysctl_param_set(request):
         return _error("设置内核参数失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/auditd/log")
+def api_system_auditd_log(request):
+    """读取系统审计日志并按类型统计(0.1.1-11 功能扩充 D)。
+
+    查询参数:
+      hours  统计最近 N 小时事件(默认 24, 范围 1~168)
+      limit  明细最大条数(默认 500, 范围 10~2000)
+    返回 {file_exists, total_parsed, type_stats: [{type, name, count}],
+          recent: [{ts, type, name, summary}], hours, note}:
+    type_stats 按事件类型分组统计(供图表); recent 最近事件明细(供列表)。
+    file_exists=False 时提示 auditd 未安装/未启用。
+    """
+    hours = 24
+    limit = 500
+    if hasattr(request, "query_get"):
+        raw_hours = request.query_get("hours")
+        if raw_hours and str(raw_hours).isdigit():
+            hours = max(1, min(int(raw_hours), 168))
+        raw_limit = request.query_get("limit")
+        if raw_limit and str(raw_limit).isdigit():
+            limit = max(10, min(int(raw_limit), 2000))
+    try:
+        import sysadmin
+        return _json(sysadmin.get_audit_log_stats(hours=hours, limit=limit))
+    except Exception as e:
+        return _error("读取审计日志失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/perf/history")
 def api_system_perf_history(request):
     """性能监控历史(最近 N 小时的采样点, 供趋势图展示)。
