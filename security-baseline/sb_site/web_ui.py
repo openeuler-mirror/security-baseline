@@ -294,8 +294,13 @@ tr:hover { background: #f8f9fa; }
       <div class="actions">
         <button class="btn btn-primary" onclick="showScheduleModal()">➕ 创建任务</button>
         <button class="btn btn-warning" onclick="loadSchedule()">🔄 刷新</button>
+        <span style="margin-left:auto;display:flex;gap:6px">
+          <button class="btn btn-sm" id="scheduleViewList" onclick="setScheduleView('list')" style="background:#3498db;color:#fff">📋 列表</button>
+          <button class="btn btn-sm" id="scheduleViewCal" onclick="setScheduleView('calendar')">📅 日历</button>
+        </span>
       </div>
       <div id="scheduleTable"><div class="loading">加载中...</div></div>
+      <div id="scheduleCalendar" style="display:none"></div>
     </div>
 
     <div id="tab-logs" class="tab-content">
@@ -1602,22 +1607,129 @@ function restoreSnap(sid) {
   });
 }
 
+// schedule 数据缓存(0.1.1-11 功能优化: 日历视图用)
+let scheduleJobsCache = [];
+let scheduleViewMode = 'list';  // list / calendar
+let scheduleCalMonth = null;    // 日历当前显示月份(Date 对象)
+
 function loadSchedule() {
   api('/api/schedule').then(d => {
+    scheduleJobsCache = d.jobs || [];
     let html = '<table><thead><tr><th>任务ID</th><th>动作</th><th>执行时间</th><th>加固项</th><th>状态</th><th>操作</th></tr></thead><tbody>';
-    if (d.jobs.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6">暂无任务</td></tr>';
-    d.jobs.forEach(j => {
+    if (scheduleJobsCache.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6">暂无任务</td></tr>';
+    scheduleJobsCache.forEach(j => {
       const dt = new Date(j.run_at * 1000).toLocaleString();
       html += '<tr><td>' + esc(j.job_id.substring(0, 18)) + '...</td><td>' + esc(j.action) + '</td>' +
         '<td>' + dt + '</td><td>' + (j.item_ids.join(',') || '全部') + '</td>' +
         '<td>' + j.status + '</td>' +
         '<td>' + (j.status === 'pending' ?
-          '<button class="btn btn-danger btn-sm" onclick="cancelJob(\\'' + j.job_id + '\\')">取消</button>' : '-') +
+          '<button class="btn btn-danger btn-sm" onclick="cancelJob(\' + j.job_id + '\')">取消</button>' : '-') +
         '</td></tr>';
     });
     html += '</tbody></table>';
     document.getElementById('scheduleTable').innerHTML = html;
+    // 日历模式下同步刷新日历(0.1.1-11 功能优化)
+    if (scheduleViewMode === 'calendar') renderScheduleCalendar();
   });
+}
+
+// 切换列表/日历视图(0.1.1-11 功能优化)
+function setScheduleView(mode) {
+  scheduleViewMode = mode;
+  const listEl = document.getElementById('scheduleTable');
+  const calEl = document.getElementById('scheduleCalendar');
+  const listBtn = document.getElementById('scheduleViewList');
+  const calBtn = document.getElementById('scheduleViewCal');
+  if (mode === 'calendar') {
+    listEl.style.display = 'none';
+    calEl.style.display = 'block';
+    calBtn.style.background = '#3498db'; calBtn.style.color = '#fff';
+    listBtn.style.background = ''; listBtn.style.color = '';
+    renderScheduleCalendar();
+  } else {
+    listEl.style.display = 'block';
+    calEl.style.display = 'none';
+    listBtn.style.background = '#3498db'; listBtn.style.color = '#fff';
+    calBtn.style.background = ''; calBtn.style.color = '';
+  }
+}
+
+// 日历月份导航(0.1.1-11 功能优化)
+function scheduleCalNav(delta) {
+  if (!scheduleCalMonth) scheduleCalMonth = new Date();
+  scheduleCalMonth = new Date(scheduleCalMonth.getFullYear(), scheduleCalMonth.getMonth() + delta, 1);
+  renderScheduleCalendar();
+}
+
+// 渲染定时任务日历(0.1.1-11 功能优化): 月历格子 + 每日任务点标记
+function renderScheduleCalendar() {
+  const el = document.getElementById('scheduleCalendar');
+  if (!scheduleCalMonth) scheduleCalMonth = new Date();
+  const year = scheduleCalMonth.getFullYear();
+  const month = scheduleCalMonth.getMonth();
+  const firstDay = new Date(year, month, 1);
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const startWeekday = firstDay.getDay();
+  // 按日分组任务(仅 pending 任务显示, 历史任务不进日历)
+  const jobsByDay = {};
+  const now = Date.now() / 1000;
+  scheduleJobsCache.forEach(j => {
+    if (j.status !== 'pending') return;
+    const d = new Date(j.run_at * 1000);
+    if (d.getFullYear() === year && d.getMonth() === month) {
+      const day = d.getDate();
+      if (!jobsByDay[day]) jobsByDay[day] = [];
+      jobsByDay[day].push(j);
+    }
+  });
+  const monthNames = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
+  let html = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">' +
+    '<button class="btn btn-sm" onclick="scheduleCalNav(-1)">‹ 上月</button>' +
+    '<h3 style="margin:0">' + year + ' 年 ' + monthNames[month] + '</h3>' +
+    '<button class="btn btn-sm" onclick="scheduleCalNav(1)">下月 ›</button></div>';
+  html += '<table style="width:100%;border-collapse:collapse;background:#fff">' +
+    '<thead><tr>' + ['日', '一', '二', '三', '四', '五', '六'].map(dd =>
+      '<th style="padding:8px;background:#f8f9fa;border:1px solid #ecf0f1;font-size:12px">' + dd + '</th>').join('') + '</tr></thead><tbody>';
+  const today = new Date();
+  const isToday = (day) => day === today.getDate() && month === today.getMonth() && year === today.getFullYear();
+  let day = 1;
+  for (let row = 0; row < 6; row++) {
+    html += '<tr>';
+    for (let col = 0; col < 7; col++) {
+      if ((row === 0 && col < startWeekday) || day > daysInMonth) {
+        html += '<td style="padding:6px;border:1px solid #ecf0f1;background:#fafafa;height:70px;vertical-align:top"></td>';
+      } else {
+        const isTd = isToday(day);
+        const dayJobs = jobsByDay[day] || [];
+        const cellStyle = isTd ? 'background:#eff6fd;border:2px solid #3498db;' : 'border:1px solid #ecf0f1;';
+        html += '<td style="padding:4px;' + cellStyle + 'height:70px;vertical-align:top;font-size:12px">' +
+          '<div style="font-weight:' + (isTd ? '700' : '400') + ';color:' + (isTd ? '#3498db' : '#555') + '">' + day + '</div>';
+        dayJobs.slice(0, 3).forEach(j => {
+          const isPast = j.run_at < now;
+          const dotColor = isPast ? '#e74c3c' : '#27ae60';
+          const actionName = j.action === 'cancel' ? '取消加固' : '恢复加固';
+          const items = j.item_ids.join(',') || '全部';
+          const time = new Date(j.run_at * 1000).toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'});
+          html += '<div style="font-size:10px;color:' + dotColor + ';margin-top:2px;cursor:help;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" ' +
+            'title="' + esc(actionName + ' | ' + time + ' | 项: ' + items) + '">' +
+            '● ' + time + ' ' + esc(actionName) + '</div>';
+        });
+        if (dayJobs.length > 3) {
+          html += '<div style="font-size:10px;color:#7f8c8d;margin-top:1px">+' + (dayJobs.length - 3) + ' 更多</div>';
+        }
+        html += '</td>';
+        day++;
+      }
+    }
+    html += '</tr>';
+    if (day > daysInMonth) break;
+  }
+  html += '</tbody></table>';
+  const pendingCount = scheduleJobsCache.filter(j => j.status === 'pending').length;
+  html += '<div style="font-size:12px;color:#7f8c8d;margin-top:8px">' +
+    '<span style="color:#27ae60">● 待执行</span> / <span style="color:#e74c3c">● 已过期</span>' +
+    ' | 共 ' + pendingCount + ' 个待执行任务(悬停查看详情, 历史任务见列表视图)</div>';
+  el.innerHTML = html;
 }
 
 
