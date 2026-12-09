@@ -13,7 +13,7 @@
 #     doc/                        # 文档与示例模板
 #     security-baseline.spec      # RPM spec
 #     Makefile README.md ...      # 构建与说明文件
-#     *.service *.timer           # systemd 单元
+#     systemd/*.service *.timer # systemd 单元
 
 set -e
 
@@ -60,9 +60,9 @@ for f in \
   "$TOP_DIR/security-baseline/sb_site/web_api.py" \
   "$TOP_DIR/security-baseline/security-baseline-launcher" \
   "$TOP_DIR/security-baseline.spec" \
-  "$TOP_DIR/security-baseline.service" \
-  "$TOP_DIR/security-baseline-check.timer" \
-  "$TOP_DIR/security-baseline-schedule.timer" \
+  "$TOP_DIR/systemd/security-baseline.service" \
+  "$TOP_DIR/systemd/security-baseline-check.timer" \
+  "$TOP_DIR/systemd/security-baseline-schedule.timer" \
   "$TOP_DIR/doc/examples/items.d/custom-ssh-banner.json" \
   "$TOP_DIR/doc/declarative-template.md" \
   "$TOP_DIR/README.md" \
