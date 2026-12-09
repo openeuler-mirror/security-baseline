@@ -2884,6 +2884,16 @@ def _load_alert_config():
                             config[section][key] = val
                     else:
                         config[section][key] = val
+        # 顶层标量键合并(0.1.1-12 缺陷修复): 此前只合并 channels/rules 两个 section,
+        # 导致 maintenance_until / 全局 cooldown_seconds 等顶层键在保存后重新加载时被静默丢弃
+        # (冷却/维护窗口配置无法持久化的根因)。保留顶层标量(int/float/str/bool/None),
+        # 拒绝嵌套 dict/list(防未知结构注入, 嵌套配置仍走 channels/rules 合并通道)。
+        for key, val in data.items():
+            if key in ("channels", "rules"):
+                continue
+            if isinstance(val, (dict, list)):
+                continue
+            config[key] = val
         return config
     except (json.JSONDecodeError, IOError, OSError, ValueError):
         return json.loads(json.dumps(DEFAULT_ALERT_CONFIG))
@@ -3033,6 +3043,63 @@ def get_alert_config():
           script: {enabled, path}}, rules: {rule_name: {enabled, level, description}}}。
     """
     return _load_alert_config()
+
+
+def set_maintenance_window(duration_minutes):
+    """开启告警维护窗口(0.1.1-12 功能拓展): 指定分钟数内抑制所有告警发送(仅记录历史)。
+
+    参数 duration_minutes: 维护时长(分钟), 1~1440(24h)。传 0 表示立即关闭维护窗口。
+    返回 (success, message, until_ts)。until_ts 为维护截止 Unix 时间戳(0=已关闭)。
+    运维变更/批量加固前开启, 防预期内告警风暴; 到期自动失效(无需手动关)。
+    """
+    config = _load_alert_config()
+    try:
+        mins = int(duration_minutes)
+    except (TypeError, ValueError):
+        return False, "维护时长必须是整数分钟", 0
+    mins = max(0, min(mins, 1440))
+    until_ts = int(time.time()) + mins * 60 if mins > 0 else 0
+    config["maintenance_until"] = until_ts
+    ok, msg = _save_alert_config(config)
+    if not ok:
+        return False, msg, 0
+    try:
+        import audit_log
+        if until_ts > 0:
+            audit_log.record("set_maintenance_window", 0, "success",
+                             detail="维护窗口 %d 分钟(至 %s)" % (
+                                 mins, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(until_ts))))
+        else:
+            audit_log.record("set_maintenance_window", 0, "success", detail="关闭维护窗口")
+    except Exception:
+        pass
+    if until_ts > 0:
+        return True, "维护窗口已开启: %d 分钟内抑制告警发送(至 %s)" % (
+            mins, time.strftime("%H:%M:%S", time.localtime(until_ts))), until_ts
+    return True, "维护窗口已关闭, 告警恢复正常发送", 0
+
+
+def get_maintenance_status():
+    """查询当前维护窗口状态(0.1.1-12 功能拓展)。
+
+    返回 {active: bool, until: int(时间戳), remaining_seconds: int, until_str: str}。
+    过期自动视为未激活(惰性失效, 无需清理任务)。
+    """
+    config = _load_alert_config()
+    until_ts = config.get("maintenance_until") or 0
+    try:
+        until_ts = int(until_ts)
+    except (TypeError, ValueError):
+        until_ts = 0
+    now_ts = int(time.time())
+    active = until_ts > now_ts
+    remaining = (until_ts - now_ts) if active else 0
+    return {
+        "active": active,
+        "until": until_ts if active else 0,
+        "remaining_seconds": remaining,
+        "until_str": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(until_ts)) if active else "",
+    }
 
 
 def update_alert_channel(channel, settings):
@@ -3502,6 +3569,28 @@ def trigger_alert(rule_name, title, message, source=""):
             "sent": 0,
             "channels": [],
             "message": "告警规则 '%s' 未启用, 仅记录历史" % rule_name,
+        }
+    # 维护窗口检查(0.1.1-12): 维护期间抑制所有告警发送(仅记录历史), 防变更风暴轰炸。
+    # maintenance_until 存于告警配置(Unix 时间戳, 0=未开启); 过期自动失效。
+    maint_until = config.get("maintenance_until") or 0
+    try:
+        maint_until = int(maint_until)
+    except (TypeError, ValueError):
+        maint_until = 0
+    now_ts = int(time.time())
+    if maint_until > now_ts:
+        left = maint_until - now_ts
+        _record_alert_history(rule.get("level", "medium"), title, message,
+                              source=source, sent=False, channels=[],
+                              detail="维护窗口期间抑制发送(剩 %ds, 至 %s)" % (
+                                  left, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(maint_until))))
+        return {
+            "triggered": False,
+            "sent": 0,
+            "channels": [],
+            "maintenance": True,
+            "maintenance_until": maint_until,
+            "message": "维护窗口期间, 告警已抑制(剩 %ds)" % left,
         }
     # 冷却检查(0.1.1-12): 冷却期内跳过发送, 仅记录历史(标注 cooled)
     remaining, cd = _alert_cooldown_remaining(rule_name, rule, config)
