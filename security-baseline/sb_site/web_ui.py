@@ -1331,6 +1331,15 @@ function confirmFixItem(id) {
         '<small style="color:#7f8c8d">' + esc(p.detail) + '</small></li>';
     });
     html += '</ul>' +
+      '<div style="margin-top:12px;padding:10px;background:#eff6fd;border-left:4px solid #3498db;border-radius:4px;font-size:13px">' +
+      '<label style="font-weight:normal"><input type="checkbox" id="tempFix" onchange="document.getElementById('tempDuration').disabled=!this.checked"> [临时] 临时加固(到期自动回滚)</label> ' +
+      '<select id="tempDuration" disabled style="padding:4px;margin-left:6px">' +
+      '<option value="600">10 分钟</option>' +
+      '<option value="1800" selected>30 分钟</option>' +
+      '<option value="3600">1 小时</option>' +
+      '<option value="7200">2 小时</option>' +
+      '<option value="86400">24 小时</option>' +
+      '</select></div>' +
       '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:15px">' +
       '<button class="btn" onclick="hideModal()">取消</button>' +
       '<button class="btn btn-success" onclick="doFixItem('' + id + '')">确认加固</button></div>';
@@ -1345,13 +1354,26 @@ function fixItem(id) {
 
 // 实际执行加固并展示还原命令
 function doFixItem(id) {
+  // 读取临时加固选项(0.1.1-11 功能扩充 A 前端): 勾选临时加固时带 temp_duration
+  const tempCb = document.getElementById('tempFix');
+  const tempDuration = (tempCb && tempCb.checked)
+    ? parseInt((document.getElementById('tempDuration') || {}).value || 0)
+    : 0;
   hideModal();
-  showToast('正在加固编号 ' + id + '...', 'info');
+  showToast('正在加固编号 ' + id + (tempDuration > 0 ? '(临时 ' + Math.round(tempDuration / 60) + ' 分钟)' : '') + '...', 'info');
+  const body = {ids: [parseInt(id)]};
+  if (tempDuration > 0) body.temp_duration = tempDuration;
   api('/api/fix', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ids: [parseInt(id)]})}).then(d => {
+    body: JSON.stringify(body)}).then(d => {
     if (d.error) { showToast(d.error, 'error'); return; }
     let msg = '加固完成: ' + d.done + ' 成功';
-    if (d.snapshot_id) {
+    // 临时设置反馈(0.1.1-11): 显示回滚时间或无回滚警告
+    if (d.temp_duration && d.rollback_at) {
+      msg += ', ⏱️ 临时设置, ' + d.rollback_at + ' 自动回滚';
+      showToast(msg, 'success');
+    } else if (d.warning) {
+      showToast(d.warning, 'error');
+    } else if (d.snapshot_id) {
       msg += ', 快照: ' + d.snapshot_id;
       // 展示还原命令弹窗
       showRestoreCommand(d.snapshot_id, id);
