@@ -56,28 +56,25 @@ def test_no_bare_quote_concat_in_rendered_js():
     assert not bad, "渲染后存在裸引号拼接(点击必 ReferenceError): %s" % bad[:3]
 
 
-def test_no_literal_newline_in_js_strings():
-    """渲染后不得有 JS 字符串内字面换行(单引号串跨行即 SyntaxError)。"""
+def test_historical_escape_signatures_rendered_correctly():
+    """对历史 bug 的确定特征做断言(替代不可靠的引号配对启发式)。
+
+    曾经的真实 bug:
+    - escJs 正则源码 /\\\\/g 被非 raw 三引号吞成 /\/g(未闭合, 面板全灭);
+      修复后渲染结果必须含 /\\/g(浏览器视角: 单反斜杠正则)。
+    - textContent 处 JS 字符串跨字面多行; 修复后必须含 '\\n' 转义拼接。
+    - onclick 裸拼接 ('' + 已由 test_no_bare_quote_concat_in_rendered_js 覆盖。
+    更全面的语法兜底由 test_rendered_js_passes_node_check 权威承担。
+    """
     js = _rendered_js()
-    # 启发式: 逐行找奇数个未配对单引号(字符串未闭合跨行的典型特征)。
-    # 转义密集行(esc/escJs 这类含大量正则与转义引号的工具函数)启发式
-    # 不可靠且已由 node --check 权威覆盖, 直接跳过; 本测试专注拦截
-    # 手写 HTML 拼接处(占此类 bug 全部实例)的字面换行。
-    regex_lit = re.compile(r"/(?:\\.|[^/\\\n])+/[gimsuy]*")
-    suspicious = []
-    for ln, line in enumerate(js.split("\n"), 1):
-        s = line.strip()
-        if not s or s.startswith("//"):
-            continue
-        if s.startswith("return String(s).replace("):
-            continue  # esc/escJs 转义函数体, 交给 node --check 权威校验
-        no_regex = regex_lit.sub("", line)
-        stripped = no_regex.replace("\\'", "").replace('\\"', "")
-        if stripped.count("'") % 2 == 1 and not s.endswith(
-                ("+", ",", "{", "(", "\\", "?", ":")):
-            suspicious.append((ln, s[:60]))
-    assert not suspicious, \
-        "渲染后存在疑似字符串内字面换行(单引号未闭合): %s" % suspicious[:5]
+    # Python repr: 渲染后 JS 中 /\/g 即源码四个字符 / \ \ / g
+    assert "/\\\\/g" in js, \
+        "escJs 反斜杠正则被 Python 吞转义(应为 /\\/g), raw 前缀可能丢失"
+    assert "replace(/\\\\/g" in js, \
+        "escJs 未按预期渲染 replace(/\\/g, ...): 可能重新引入转义回归"
+    # 字符串内字面换行的历史位置现在必须用 \n 转义拼接
+    assert "'\\n[exit: '" in js or "\\n[exit:" in js, \
+        "textContent 输出拼装缺少 \\n 转义(曾为字面换行 SyntaxError)"
 
 
 def test_rendered_js_passes_node_check():

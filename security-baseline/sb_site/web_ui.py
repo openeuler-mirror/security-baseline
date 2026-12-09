@@ -3717,7 +3717,12 @@ function loadAlertConfig() {
     if (d.error) { document.getElementById('alertChannelsTable').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     alertConfigData = d;
     renderAlertChannels(d.channels || {});
-    renderAlertRules(d.rules || {});
+    // 并行拉静默状态(失败不阻断规则表渲染, 静默徽章缺失可接受)
+    api('/api/system/alerts/silence').then(s => {
+      const silMap = {};
+      if (!s.error) (s.silenced || []).forEach(x => { silMap[x.rule] = x; });
+      renderAlertRules(d.rules || {}, silMap);
+    }).catch(() => renderAlertRules(d.rules || {}, {}));
     loadMaintenanceStatus();
     // 渠道启用状态徽章
     const badge = document.getElementById('alertChannelBadge');
@@ -3793,6 +3798,39 @@ function setMaintenanceWindow(minutes) {
   });
 }
 
+// 规则静默设置弹窗(0.1.1-12 静默功能, 风格与维护窗口一致)
+function showSilenceModal(ruleName) {
+  const html = '<h3>静默规则: ' + esc(ruleName) + '</h3>' +
+    '<p style="font-size:12px;color:#7f8c8d;margin-bottom:12px">该规则告警在静默期间仅记录历史不发送(用于已知误报/已介入处理时降噪), 到期自动恢复。与维护窗口(全停)/规则禁用(永久)互补。</p>' +
+    '<div class="form-group"><label>快捷时长</label><div style="display:flex;gap:8px;flex-wrap:wrap">' +
+    '<button class="btn btn-sm" onclick="setSilence(\'' + ruleName + '\', 30)">30 分钟</button>' +
+    '<button class="btn btn-sm" onclick="setSilence(\'' + ruleName + '\', 60)">1 小时</button>' +
+    '<button class="btn btn-sm" onclick="setSilence(\'' + ruleName + '\', 240)">4 小时</button>' +
+    '<button class="btn btn-sm" onclick="setSilence(\'' + ruleName + '\', 1440)">1 天</button></div></div>' +
+    '<div class="form-group"><label>自定义(分钟, 1~10080)</label><input id="silenceCustom" type="number" min="1" max="10080" value="60" style="width:120px"> ' +
+    '<button class="btn btn-sm btn-primary" onclick="setSilence(\'' + ruleName + '\', parseInt(document.getElementById(\'silenceCustom\').value))">静默</button></div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">' +
+    '<button class="btn" onclick="hideModal()">关闭</button></div>';
+  showModal('静默告警规则', html);
+}
+
+function setSilence(ruleName, minutes) {
+  if (!minutes || isNaN(minutes) || minutes < 1) { showToast('请输入有效分钟数(1~10080)', 'error'); return; }
+  api('/api/system/alerts/silence', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({rule: ruleName, duration_minutes: minutes})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) { hideModal(); loadAlertConfig(); }
+  });
+}
+
+function cancelSilence(ruleName) {
+  api('/api/system/alerts/silence', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({rule: ruleName, duration_minutes: 0})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) loadAlertConfig();
+  });
+}
+
 function closeMaintenanceWindow() {
   api('/api/system/alerts/maintenance', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({duration_minutes: 0})}).then(d => {
@@ -3828,17 +3866,26 @@ function renderAlertChannels(channels) {
   document.getElementById('alertChannelsTable').innerHTML = html;
 }
 
-// 告警规则表(启用状态/级别/说明)
-function renderAlertRules(rules) {
+// 告警规则表(启用状态/级别/说明 + 静默状态与操作, 0.1.1-12 静默功能)
+// silences: {rule: {until_str, remaining_seconds}} 静默状态映射(可空)
+function renderAlertRules(rules, silences) {
+  silences = silences || {};
   let html = '<h4>告警规则(' + Object.keys(rules).length + ' 个)</h4>';
   html += '<table><thead><tr><th>规则</th><th>说明</th><th>启用状态</th><th>级别</th><th>操作</th></tr></thead><tbody>';
   for (const [key, rule] of Object.entries(rules)) {
+    const sil = silences[key];
     const enabledBadge = rule && rule.enabled ? '<span class="badge ok">启用</span>' : '<span class="badge medium">禁用</span>';
     const levelBadge = _alertLevelBadge(rule && rule.level);
+    // 静默徽章: 显示剩余分钟与截止时间(惰性恢复, 到期自动消失)
+    const silenceBadge = sil ? ' <span class="badge low" title="静默期间该规则告警仅记录历史不发送, 到期自动恢复">🔕 静默 ' + Math.ceil(sil.remaining_seconds / 60) + '分</span>' : '';
+    const silenceBtn = sil
+      ? '<button class="btn btn-sm" onclick="cancelSilence(\'' + key + '\')" title="取消静默(至 ' + esc(sil.until_str || '') + '), 立即恢复告警">🔔 恢复</button> '
+      : '<button class="btn btn-sm" onclick="showSilenceModal(\'' + key + '\')" title="临时静默该规则(仅记录历史不发送, 到期自动恢复)">🔕 静默</button> ';
     html += '<tr><td><code style="font-size:12px">' + esc(key) + '</code></td>' +
-      '<td style="font-size:12px">' + (rule && rule.description || '-') + '</td>' +
+      '<td style="font-size:12px">' + (rule && rule.description || '-') + silenceBadge + '</td>' +
       '<td>' + enabledBadge + '</td><td>' + levelBadge + '</td>' +
-      '<td><button class="btn btn-' + (rule && rule.enabled ? 'warning' : 'success') + ' btn-sm" onclick="toggleAlertRule(\'' + key + '\',' + (rule && rule.enabled ? 'false' : 'true') + ')">' + (rule && rule.enabled ? '禁用' : '启用') + '</button> ' +
+      '<td>' + silenceBtn +
+      '<button class="btn btn-' + (rule && rule.enabled ? 'warning' : 'success') + ' btn-sm" onclick="toggleAlertRule(\'' + key + '\',' + (rule && rule.enabled ? 'false' : 'true') + ')">' + (rule && rule.enabled ? '禁用' : '启用') + '</button> ' +
       '<button class="btn btn-primary btn-sm" onclick="showRuleEditor(\'' + key + '\')" title="统一编辑启用状态与告警级别">✏️ 编辑</button></td></tr>';
   }
   html += '</tbody></table>';
