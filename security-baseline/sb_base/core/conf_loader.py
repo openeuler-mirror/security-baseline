@@ -30,6 +30,7 @@ _SUPPORTED_KEYS = {
     "notify_script": ("notify_script", str),
     "daemon_web": ("daemon_web", lambda x: x.lower() not in ("off", "false", "0", "no")),
     "web_port": ("web_port", int),
+    "web_host": ("web_host", str),
     "parallel": ("parallel", lambda x: x.lower() in ("on", "true", "1", "yes")),
     "parallel_workers": ("parallel_workers", int),
     "pre_fix_hook": ("pre_fix_hook", str),
