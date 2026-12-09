@@ -3896,6 +3896,8 @@ function showRuleEditor(ruleName) {
     disk_full: '磁盘使用率超过阈值时触发',
     inode_full: 'inode 使用率超过阈值时触发(海量小文件场景 inode 先尽于空间)',
     service_failed: '关键服务运行状态异常时触发(systemd is-active 非 active)',
+    cpu_high: 'CPU 使用率连续 N 次超阈值时触发(防抖, 瞬时尖峰不告警)',
+    mem_high: '内存使用率超阈值时触发(泄漏/占用通常持续, 单次即告警)',
   };
   const levels = [['critical', '严重(立即处理)'], ['high', '高(优先处理)'], ['medium', '中(常规关注)'], ['low', '低(信息提示)']];
   let optionsHtml = '';
@@ -3921,6 +3923,18 @@ function showRuleEditor(ruleName) {
     const curThreshold = (policyData && policyData.policy && policyData.policy.alert && policyData.policy.alert.update_min_count) || 1;
     thresholdHtml = '<div class="form-group"><label>最小更新数告警阈值(个, 1~100)</label>' +
       '<input id="reThreshold" type="number" min="1" max="100" value="' + curThreshold + '" style="width:100px"></div>';
+  } else if (ruleName === 'cpu_high') {
+    const alertPol = (policyData && policyData.policy && policyData.policy.alert) || {};
+    const curThreshold = alertPol.cpu_percent || 90;
+    const curStreak = alertPol.cpu_streak || 3;
+    thresholdHtml = '<div class="form-group"><label>CPU 使用率告警阈值(%, 50~100)</label>' +
+      '<input id="reThreshold" type="number" min="50" max="100" value="' + curThreshold + '" style="width:100px"></div>' +
+      '<div class="form-group"><label>连续超阈值次数(防抖, 1~20)</label>' +
+      '<input id="reThreshold2" type="number" min="1" max="20" value="' + curStreak + '" style="width:100px"></div>';
+  } else if (ruleName === 'mem_high') {
+    const curThreshold = (policyData && policyData.policy && policyData.policy.alert && policyData.policy.alert.mem_percent) || 90;
+    thresholdHtml = '<div class="form-group"><label>内存使用率告警阈值(%, 50~100)</label>' +
+      '<input id="reThreshold" type="number" min="50" max="100" value="' + curThreshold + '" style="width:100px"></div>';
   }
   // 冷却秒数(0.1.1-12 功能拓展): 防止同一规则在持续异常时每轮巡检重复发送。
   const curCooldown = (rule && rule.cooldown_seconds !== undefined && rule.cooldown_seconds !== null) ? rule.cooldown_seconds : 0;
@@ -3967,21 +3981,32 @@ function saveRuleEditor(ruleName) {
     });
   };
   if (thresholdEl) {
-    const thresholdVal = parseInt(thresholdEl.value);
-    const policyKey = ruleName === 'disk_full' ? 'alert.disk_percent' : ruleName === 'inode_full' ? 'alert.inode_percent' : ruleName === 'security_update' ? 'alert.update_min_count' : 'alert.cert_days';
-    // 先保存阈值到 policy(与后端告警检查共用阈值源), 再保存规则启用/级别
-    api('/api/policy', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({key: policyKey, value: thresholdVal})}).then(d => {
-      if (d.error) {
-        showToast('阈值保存失败: ' + d.error, 'error');
-        return;
-      }
-      // 阈值保存成功后同步 policyData 缓存(下次编辑读到新值)
-      if (policyData && policyData.policy && policyData.policy.alert) {
-        policyData.policy.alert[policyKey.split('.')[1]] = thresholdVal;
-      }
-      doSaveRule();
-    });
+    // 阈值键值对列表(0.1.1-12 功能拓展): cpu_high 双字段(阈值+连续次数), 其余单字段。
+    const pairs = [];
+    const policyKey = ruleName === 'disk_full' ? 'alert.disk_percent' : ruleName === 'inode_full' ? 'alert.inode_percent' : ruleName === 'security_update' ? 'alert.update_min_count' : ruleName === 'cpu_high' ? 'alert.cpu_percent' : ruleName === 'mem_high' ? 'alert.mem_percent' : 'alert.cert_days';
+    pairs.push([policyKey, parseInt(thresholdEl.value)]);
+    const threshold2El = document.getElementById('reThreshold2');
+    if (threshold2El) {
+      pairs.push(['alert.cpu_streak', parseInt(threshold2El.value)]);
+    }
+    // 串行保存所有阈值到 policy(与后端告警检查共用阈值源), 全部成功后保存规则启用/级别
+    const savePairs = (idx) => {
+      if (idx >= pairs.length) { doSaveRule(); return; }
+      const key = pairs[idx][0], val = pairs[idx][1];
+      api('/api/policy', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({key: key, value: val})}).then(d => {
+        if (d.error) {
+          showToast('阈值保存失败: ' + d.error, 'error');
+          return;
+        }
+        // 阈值保存成功后同步 policyData 缓存(下次编辑读到新值)
+        if (policyData && policyData.policy && policyData.policy.alert) {
+          policyData.policy.alert[key.split('.')[1]] = val;
+        }
+        savePairs(idx + 1);
+      });
+    };
+    savePairs(0);
   } else {
     doSaveRule();
   }
