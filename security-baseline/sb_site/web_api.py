@@ -2996,6 +2996,23 @@ def api_system_sysctl_restore_baseline(request):
         return _error("恢复内核参数基线失败: %s" % e, 500)
 
 
+@route("POST", "/api/system/alerts/restore-backup")
+def api_system_alerts_restore_backup(request):
+    """恢复告警配置的上次备份(0.1.1-11 功能优化)。
+
+    _save_alert_config 写入前自动备份 .bak, 此端点一键回滚到上次修改前
+    状态(改错 webhook URL/脚本路径导致告警失联时救命)。高危操作记录审计日志。
+    """
+    try:
+        import sysadmin
+        success, msg = sysadmin.restore_alert_config_backup()
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("恢复告警配置备份失败: %s" % e, 500)
+
+
 @route("POST", "/api/system/auditd/restore-backup")
 def api_system_auditd_restore_backup(request):
     """恢复 auditd.conf 的上次备份(0.1.1-11 功能优化)。
@@ -3465,8 +3482,17 @@ def api_policy_set(request):
         return _error("缺少必填参数 value")
     try:
         import policy_config as pc
+        # 变更前值(供审计日志对比, 0.1.1-11 功能优化: 策略变更追溯)
+        old_value = pc.get_policy(key, None)
         ok, msg = pc.set_policy(key, body["value"])
         if ok:
+            # 策略变更审计日志(0.1.1-11 功能优化: 变更前后值对比, 供追溯)
+            try:
+                import audit_log
+                audit_log.record("policy_change", 0, "success",
+                                 detail="策略 %s: %s → %s" % (key, old_value, body["value"]))
+            except Exception:
+                pass
             return _json({"success": True, "key": key, "value": body["value"], "message": msg})
         # REST 语义修复: set_policy 的类型/输入校验失败("需要 X 类型"/"非法")
         # 是客户端输入错误应 400, 不是服务器内部错误 500;

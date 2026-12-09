@@ -2875,9 +2875,20 @@ def _load_alert_config():
 
 
 def _save_alert_config(config):
-    """保存告警配置(原子写, 权限 600)。返回 (success, message)。"""
+    """保存告警配置(原子写, 权限 600, 写入前自动备份 .bak)。返回 (success, message)。
+
+    备份机制(0.1.1-11 功能优化): 写入前把当前配置复制为 .bak,
+    改错配置导致告警失联(如 webhook URL 改错)可用 restore_alert_config_backup 一键回滚。
+    """
     try:
         os.makedirs(os.path.dirname(_ALERT_CONFIG_FILE), exist_ok=True)
+        # 写入前备份当前配置(0.1.1-11 功能优化)
+        if os.path.exists(_ALERT_CONFIG_FILE):
+            try:
+                import shutil
+                shutil.copy2(_ALERT_CONFIG_FILE, _ALERT_CONFIG_FILE + ".bak")
+            except OSError:
+                pass  # 备份失败不阻塞保存(告警配置可用性优先)
         tmp = _ALERT_CONFIG_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(config, f, ensure_ascii=False, indent=2)
@@ -2886,6 +2897,31 @@ def _save_alert_config(config):
         return True, "告警配置已保存"
     except (IOError, OSError) as e:
         return False, "保存告警配置失败: %s" % e
+
+
+def restore_alert_config_backup():
+    """恢复告警配置的上次备份(.bak 文件)。
+
+    返回 (success, message)。用于改错告警渠道配置(webhook URL/脚本路径改错
+    导致告警失联)后一键回滚到上次修改前的状态。高危操作记录审计日志。
+    """
+    bak = _ALERT_CONFIG_FILE + ".bak"
+    if not os.path.exists(bak):
+        return False, "无备份文件(%s), 无法恢复(备份在首次保存配置时自动创建)" % bak
+    try:
+        import shutil
+        shutil.copy2(bak, _ALERT_CONFIG_FILE)
+        os.chmod(_ALERT_CONFIG_FILE, 0o600)
+        # 审计日志
+        try:
+            import audit_log
+            audit_log.record("restore_alert_config", 0, "success",
+                             detail="恢复告警配置上次备份")
+        except Exception:
+            pass
+        return True, "告警配置已恢复到上次备份"
+    except (IOError, OSError) as e:
+        return False, "恢复备份失败: %s" % e
 
 
 def get_alert_config():
