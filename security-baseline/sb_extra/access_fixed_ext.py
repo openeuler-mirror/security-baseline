@@ -319,17 +319,37 @@ class DISABLE_ANON_ROOT_LOGIN(BaseFix):  # 禁用匿名 root 登录(SSH)
         return flags[-1]
 
 
-class ENABLE_UMASK_027_SYSTEM(BaseFix):  # 系统级 umask 027
+def _access_umask_policy():
+    """读取 umask 值(policy session.umask, 默认 027)。
+    格式校验: 3~4 位八进制数字字符串(如 022/027/077/0027), 非法回退 027。
+    供 ENABLE_UMASK_027_SYSTEM 参数化(0.1.1-11): run/suggestion 统一用同一参数,
+    与内置 REBUILD_UMASK #7/等保 DEFAULT_UMASK_027 #356 同源(session.umask 键复用)。"""
+    try:
+        from policy_config import get_policy
+        val = get_policy("session.umask", "027")
+        s = str(val).strip()
+        if s and all(c in "01234567" for c in s) and 3 <= len(s) <= 4:
+            return s
+        return "027"
+    except Exception:
+        return "027"  # policy 读取失败回退默认(保证加固可用)
+
+
+class ENABLE_UMASK_027_SYSTEM(BaseFix):  # 系统级 umask(参数化)
     def __init__(self):
         super().__init__()
         self.id = 308
         self.path = "/etc/profile"
-        self.description = "系统级 umask 027(新文件默认 750)"
+        # 参数化(0.1.1-11): umask 值从 policy session.umask 读取(默认 027,
+        # 与内置 REBUILD_UMASK #7/等保 DEFAULT_UMASK_027 #356 同源, 三处 umask 一致)
+        um = _access_umask_policy()
+        self.description = "系统级 umask %s(新文件默认收紧)" % um
         self.severity = "medium"
-        self.suggestion = "/etc/profile 设 umask 027, 新文件默认权限 750 防敏感文件被其他用户读取"
+        self.suggestion = "/etc/profile 设 umask %s, 收紧新文件默认权限防敏感文件被其他用户读取" % um
 
     def run(self):
-        line = "umask 027"
+        # run 时重读 policy(支持热更新)
+        line = "umask %s" % _access_umask_policy()
         flags = grep_find("^umask", self.path)
         if flags:
             for flag in flags:
