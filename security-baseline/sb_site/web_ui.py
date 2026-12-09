@@ -679,6 +679,7 @@ tr:hover { background: #f8f9fa; }
         <button class="btn btn-danger" onclick="resetPolicy()" title="重置全部策略为默认值">↩️ 重置为默认</button>
         <button class="btn btn-primary" onclick="exportConfig()" title="导出策略/告警渠道/定时任务配置为 JSON 文件, 供跨环境迁移">📤 导出配置包</button>
         <button class="btn btn-success" onclick="showImportConfig()" title="从导出的 JSON 配置包还原策略/告警/定时任务">📥 导入配置包</button>
+        <button class="btn btn-warning" onclick="showPolicyHistory()" title="查看最近的策略变更记录(谁改了哪个键, 变更前后值)">📜 变更历史</button>
       </div>
       <div class="actions" style="margin-bottom:8px">
         <input type="search" id="policySearch" placeholder="搜索策略键/说明/加固项..." oninput="onPolicyFilterChange()" style="flex:1;max-width:280px">
@@ -4574,6 +4575,27 @@ function loadPolicy() {
     if (d.error) { showToast(d.error, 'error'); return; }
     policyData = d;
     renderPolicy(d);
+  });
+}
+
+// 策略变更历史查看(0.1.1-11 功能优化): 从时间线端点过滤 policy_change 记录
+function showPolicyHistory() {
+  api('/api/timeline?type=policy_change&limit=50').then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const entries = d.entries || [];
+    let html = '<h3>策略变更历史(最近 ' + entries.length + ' 条)</h3>';
+    if (entries.length === 0) {
+      html += '<p style="color:#95a5a6;padding:2em;text-align:center">(无策略变更记录)</p>';
+    } else {
+      html += '<table><thead><tr><th>时间</th><th>操作者</th><th>变更内容</th></tr></thead><tbody>';
+      entries.forEach(e => {
+        html += '<tr><td style="font-size:12px;white-space:nowrap">' + esc(e.ts || '-') + '</td>' +
+          '<td style="font-size:12px">' + esc(e.operator || 'web') + '</td>' +
+          '<td style="font-size:12px;word-break:break-all">' + esc(e.detail || '-') + '</td></tr>';
+      });
+      html += '</tbody></table>';
+    }
+    showModal('策略变更历史', html);
   });
 }
 
