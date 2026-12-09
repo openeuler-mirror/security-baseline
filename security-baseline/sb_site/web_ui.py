@@ -2429,15 +2429,36 @@ function onSvcSearchChange() {
 }
 
 function renderSysServices(services) {
-  let html = '<table><thead><tr><th>服务名</th><th>状态</th><th>开机自启</th><th>描述</th><th>操作</th></tr></thead><tbody>';
-  if (services.length === 0) html += '<tr><td colspan="5" style="text-align:center;color:#95a5a6;padding:2em">无匹配服务</td></tr>';
+  // 批量操作(0.1.1-12 功能拓展): 表头加全选框, 每行加复选框(危险服务禁选);
+  // 危险服务(sshd/dbus 等)不允许批量 stop/restart(防锁死管理通道), 禁选保护
+  const protectedServices = ['sshd.service', 'dbus.service', 'systemd-logind.service',
+    'systemd-journald.service', 'systemd-udevd.service'];
+  let html = '<div class="actions" style="margin-bottom:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+    '<span style="font-size:13px;color:#555">批量操作(勾选服务后):</span>' +
+    '<select id="batchServiceAction" style="padding:5px">' +
+    '<option value="restart">重启</option>' +
+    '<option value="start">启动</option>' +
+    '<option value="stop">停止</option>' +
+    '<option value="reload">重载</option></select>' +
+    '<button class="btn btn-warning btn-sm" onclick="execBatchServiceAction()" title="对勾选的服务批量执行操作(上限 20 个, 危险服务已禁选)">▶️ 执行批量操作</button>' +
+    '<button class="btn btn-sm" onclick="clearBatchServiceSelection()" title="清除所有勾选">✕ 清除勾选</button>' +
+    '<span id="batchServiceCount" style="color:#7f8c8d;font-size:12px;margin-left:auto"></span></div>' +
+    '<div id="batchServiceResult" style="display:none;margin-bottom:10px"></div>';
+  html += '<table><thead><tr><th style="width:30px"><input type="checkbox" id="batchServiceSelectAll" onchange="toggleBatchServiceSelectAll()" title="全选/全不选(危险服务除外)"></th><th>服务名</th><th>状态</th><th>开机自启</th><th>描述</th><th>操作</th></tr></thead><tbody>';
+  if (services.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6;padding:2em">无匹配服务</td></tr>';
   services.slice(0, 100).forEach(s => {
     const statusBadge = s.status === 'active' ? '<span class="badge ok">运行中</span>'
       : s.status === 'failed' ? '<span class="badge fail">失败</span>'
       : '<span class="badge medium">' + esc(s.status || 'inactive') + '</span>';
     const enabledBadge = s.enabled === 'enabled' ? '<span class="badge low">自启</span>'
       : s.enabled === 'disabled' ? '<span style="color:#95a5a6">禁用</span>' : '<span style="color:#95a5a6">-</span>';
-    html += '<tr><td><code>' + esc(s.name) + '</code></td><td>' + statusBadge + '</td><td>' + enabledBadge + '</td>' +
+    const fullName = s.name.endsWith('.service') ? s.name : s.name + '.service';
+    const isProtected = protectedServices.indexOf(fullName) >= 0;
+    const checkbox = isProtected
+      ? '<input type="checkbox" disabled title="关键服务(批量操作禁选, 防锁死管理通道)">'
+      : '<input type="checkbox" class="batch-svc-cb" value="' + esc(s.name) + '" onchange="updateBatchServiceCount()">';
+    html += '<tr><td style="text-align:center">' + checkbox + '</td>' +
+      '<td><code>' + esc(s.name) + '</code>' + (isProtected ? ' <span style="font-size:11px;color:#c0392b" title="关键服务, 批量操作禁选">🔒</span>' : '') + '</td><td>' + statusBadge + '</td><td>' + enabledBadge + '</td>' +
       '<td style="font-size:12px;color:#7f8c8d">' + esc((s.description || '').substring(0, 40)) + '</td>' +
       '<td><button class="btn btn-primary btn-sm" onclick="viewServiceDetail(\'' + escJs(s.name) + '\')">详情</button> ' +
       (s.status === 'active'
@@ -2447,6 +2468,76 @@ function renderSysServices(services) {
   html += '</tbody></table>';
   if (services.length > 100) html += '<div class="hint" style="color:#7f8c8d;font-size:12px;padding:8px">仅显示前 100 个, 共 ' + services.length + ' 个(用搜索过滤)</div>';
   document.getElementById('sysServicesTable').innerHTML = html;
+  updateBatchServiceCount();  // 渲染后同步勾选计数(0.1.1-12)
+}
+
+// 批量服务操作(0.1.1-12 功能拓展): 勾选计数/全选/清除/执行
+function updateBatchServiceCount() {
+  const countEl = document.getElementById('batchServiceCount');
+  if (!countEl) return;
+  const checked = document.querySelectorAll('.batch-svc-cb:checked').length;
+  const total = document.querySelectorAll('.batch-svc-cb').length;
+  countEl.textContent = checked > 0 ? ('已勾选 ' + checked + '/' + total + ' 个服务') : '';
+  // 全选框状态同步(部分勾选时 indeterminate)
+  const allCb = document.getElementById('batchServiceSelectAll');
+  if (allCb) {
+    allCb.checked = total > 0 && checked === total;
+    allCb.indeterminate = checked > 0 && checked < total;
+  }
+}
+
+function toggleBatchServiceSelectAll() {
+  const allCb = document.getElementById('batchServiceSelectAll');
+  const target = allCb ? allCb.checked : false;
+  // 只作用于可勾选的(危险服务 disabled 不动)
+  document.querySelectorAll('.batch-svc-cb').forEach(cb => { cb.checked = target; });
+  updateBatchServiceCount();
+}
+
+function clearBatchServiceSelection() {
+  document.querySelectorAll('.batch-svc-cb').forEach(cb => { cb.checked = false; });
+  const allCb = document.getElementById('batchServiceSelectAll');
+  if (allCb) { allCb.checked = false; allCb.indeterminate = false; }
+  updateBatchServiceCount();
+}
+
+function execBatchServiceAction() {
+  const names = [];
+  document.querySelectorAll('.batch-svc-cb:checked').forEach(cb => names.push(cb.value));
+  if (names.length === 0) { showToast('请先勾选要操作的服务', 'error'); return; }
+  if (names.length > 20) { showToast('批量上限 20 个服务(当前勾选 ' + names.length + ' 个), 请减少勾选', 'error'); return; }
+  const action = (document.getElementById('batchServiceAction') || {}).value || 'restart';
+  const actionNames = {restart: '重启', start: '启动', stop: '停止', reload: '重载'};
+  const actionName = actionNames[action] || action;
+  // 停止是高危操作(可能中断服务), 二次确认; 其他操作也确认(批量动作)
+  const warnExtra = action === 'stop' ? '\n⚠️ 停止服务可能导致依赖它的功能不可用!' : '';
+  if (!confirm('确认批量' + actionName + ' ' + names.length + ' 个服务?\n\n' + names.slice(0, 8).join(', ') + (names.length > 8 ? ' 等' : '') + warnExtra)) return;
+  const resultEl = document.getElementById('batchServiceResult');
+  resultEl.style.display = 'block';
+  resultEl.innerHTML = '<div class="loading">正在批量' + actionName + ' ' + names.length + ' 个服务…</div>';
+  api('/api/system/services/batch-action', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({names: names, action: action})}).then(d => {
+    if (d.error) { resultEl.innerHTML = '<div class="error">批量操作失败: ' + esc(d.error) + '</div>'; return; }
+    // 结果展示: 总数徽章 + 逐个服务结果(失败的高亮)
+    const summaryBadge = d.failed > 0
+      ? '<span class="badge fail">' + d.done + ' 成功 ' + d.failed + ' 失败</span>'
+      : '<span class="badge ok">全部 ' + d.done + ' 个成功</span>';
+    let rowsHtml = '';
+    (d.results || []).forEach(r => {
+      const badge = r.success ? '<span class="badge ok">成功</span>' : '<span class="badge fail">失败</span>';
+      rowsHtml += '<tr' + (r.success ? '' : ' class="row-fail"') + '><td><code style="font-size:12px">' + esc(r.name) + '</code></td>' +
+        '<td>' + badge + '</td><td style="font-size:12px;color:#7f8c8d">' + esc(r.message || '-') + '</td></tr>';
+    });
+    resultEl.innerHTML = '<div style="background:#f8f9fa;border-radius:6px;padding:12px">' +
+      '<div style="margin-bottom:8px"><b>批量' + actionName + '结果</b> ' + summaryBadge + '</div>' +
+      '<table style="margin:0"><thead><tr><th>服务</th><th>结果</th><th>详情</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>';
+    showToast(d.message || '批量操作完成', d.failed > 0 ? 'error' : 'success');
+    // 刷新服务列表(状态已变化)并清除勾选
+    clearBatchServiceSelection();
+    setTimeout(() => { if (typeof loadSysServices === 'function') loadSysServices(); }, 1000);
+  }).catch(() => {
+    resultEl.innerHTML = '<div class="error">批量操作请求失败</div>';
+  });
 }
 
 function viewServiceDetail(name) {
