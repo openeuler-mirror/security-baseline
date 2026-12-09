@@ -26,7 +26,7 @@ yum install security-baseline-*.rpm   # 或一次装全部 4 个
 ```
 
 > 子包依赖: extra/improve 依赖 base; site 依赖 base+extra+improve。
-> 缺包优雅降级(未装 extra 自动只用内置 22 项)。详见 [../docs/PACKAGING.md](../docs/PACKAGING.md)。
+> 缺包优雅降级(未装 extra 自动只用内置 22 项)。详见 [PACKAGING.md](PACKAGING.md)。
 
 ### 二进制安装(setup.py, Docker 镜像内使用)
 
