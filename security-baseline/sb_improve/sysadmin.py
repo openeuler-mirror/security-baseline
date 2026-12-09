@@ -3870,44 +3870,93 @@ def _send_wecom_alert(webhook_keys, payload):
     }, ensure_ascii=False).encode("utf-8")
     success_count = 0
     errors = []
+    attempts = 1 + _ALERT_SEND_RETRIES
     for key in webhook_keys:
+        # URL 用 %s 拼接真实 key(历史缺陷修复: 原为字面量 key=*** 且 % key 无转换符,
+        # 导致 wecom 发送一直 TypeError 从未成功——脱敏样例被误当真实源码写入)
         url = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=%s" % key
-        # _http_post_json 返回 (ok, status, resp_text, err)
-        ok, status, text, err = _http_post_json(url, body, timeout=10)
-        if ok and text:
-            try:
-                resp_data = json.loads(text)
-                if resp_data.get("errcode") == 0:
-                    success_count += 1
-                else:
-                    errors.append("errcode=%s" % resp_data.get("errcode"))
-            except json.JSONDecodeError:
-                errors.append("响应非 JSON")
-        elif ok and status in (200, 201, 204):
+        # 网络类失败重试(0.1.1-12 功能拓展): 与 webhook 同款策略, per-key 独立重试;
+        # 业务错误(errcode!=0)/HTTP 错误不重试(对端明确拒绝, 重试无意义)
+        key_ok = False
+        key_err = "未知错误"
+        for i in range(attempts):
+            if i > 0:
+                time.sleep(_ALERT_SEND_BACKOFF[min(i - 1, len(_ALERT_SEND_BACKOFF) - 1)])
+            # _http_post_json 返回 (ok, status, resp_text, err)
+            ok, status, text, err = _http_post_json(url, body, timeout=10)
+            if ok and text:
+                try:
+                    resp_data = json.loads(text)
+                    if resp_data.get("errcode") == 0:
+                        key_ok = True
+                        break
+                    key_err = "errcode=%s" % resp_data.get("errcode")
+                    break  # 业务错误(如 key 无效): 不重试
+                except json.JSONDecodeError:
+                    key_err = "响应非 JSON"
+                    break  # 响应格式错: 不重试
+            elif ok and status in (200, 201, 204):
+                key_ok = True
+                break
+            else:
+                key_err = (err or "HTTP %s" % status)[:50]
+                if not _is_retryable_http_failure(ok, status):
+                    break  # 非网络类失败: 不重试
+        if key_ok:
             success_count += 1
         else:
-            errors.append((err or "HTTP %s" % status)[:50])
+            errors.append(key_err)
     if success_count > 0:
         return True, "企业微信发送成功(%d/%d)" % (success_count, len(webhook_keys))
     return False, "企业微信发送失败: %s" % "; ".join(errors[:2])
 
 
 
+# 告警发送重试策略(0.1.1-12 功能拓展): 网络抖动/对方临时不可用时不丢告警。
+# 仅重试网络类失败(ok=False, 无 HTTP 状态码——连接失败/超时/DNS/SSL);
+# HTTP 错误(有状态码, 含 4xx/5xx)不重试(重试也改不了响应, 且可能放大对方压力);
+# 配置错误(URL 空)不重试。默认重试 2 次(共 3 次尝试), 退避 1s/2s。
+_ALERT_SEND_RETRIES = 2
+_ALERT_SEND_BACKOFF = (1, 2)  # 各次重试前的等待秒数
+
+def _is_retryable_http_failure(ok, status):
+    """判断 HTTP 发送失败是否值得重试(网络类失败才重试)。"""
+    # ok=False 且无 HTTP 状态码 = 连接失败/超时/DNS/SSL 错误(网络抖动, 重试可能成功);
+    # ok=False 有状态码 = HTTP 错误响应(对端明确拒绝, 重试无意义);
+    # ok=True 任何情况都不算"需重试的失败"(由调用方判断状态码是否接受)
+    return (not ok) and status is None
+
+
 def _send_webhook_alert(url, payload):
-    """发送自定义 webhook 告警(POST JSON 到自定义 URL)。
+    """发送自定义 webhook 告警(POST JSON 到自定义 URL, 网络失败有限重试)。
 
     返回 (success, message)。
     软依赖增强: _http_post_json 优先用 requests, 降级 urllib(标准库)。
+    重试策略(0.1.1-12): 仅网络类失败(无 HTTP 状态码)重试 _ALERT_SEND_RETRIES 次,
+    退避 1s/2s; HTTP 错误与配置错误不重试; 最终失败返回原错误(不阻断主流程)。
     """
     if not url:
         return False, "webhook 未配置 url"
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    ok, status, text, err = _http_post_json(url, body, timeout=10)
-    if ok and status in (200, 201, 204):
-        return True, "webhook 发送成功(HTTP %d)" % status
-    if ok:
-        return False, "webhook 返回非成功状态码: HTTP %d" % status
-    return False, "webhook 发送失败: %s" % (err or "未知错误")[:80]
+    attempts = 1 + _ALERT_SEND_RETRIES
+    last_err = "未知错误"
+    for i in range(attempts):
+        if i > 0:
+            time.sleep(_ALERT_SEND_BACKOFF[min(i - 1, len(_ALERT_SEND_BACKOFF) - 1)])
+        ok, status, text, err = _http_post_json(url, body, timeout=10)
+        if ok and status in (200, 201, 204):
+            if i > 0:
+                return True, "webhook 发送成功(HTTP %d, 第 %d 次尝试)" % (status, i + 1)
+            return True, "webhook 发送成功(HTTP %d)" % status
+        if ok:
+            # HTTP 错误响应(有状态码): 不重试, 直接返回
+            return False, "webhook 返回非成功状态码: HTTP %d" % status
+        last_err = (err or "未知错误")[:80]
+        if not _is_retryable_http_failure(ok, status):
+            break  # 非网络类失败, 不重试
+    if attempts > 1:
+        return False, "webhook 发送失败(重试 %d 次仍失败): %s" % (_ALERT_SEND_RETRIES, last_err)
+    return False, "webhook 发送失败: %s" % last_err
 
 
 
