@@ -279,7 +279,7 @@ def get_service_status(name):
 
     返回 {name, status, enabled, pid, memory, uptime, description, logs}。
     """
-    if not name or not name.replace(".service", "").replace("-", "").replace("_", "").replace(".", "").isalnum():
+    if not _valid_service_name(name):
         return {"error": "非法服务名"}
     if not name.endswith(".service"):
         name = name + ".service"
@@ -322,6 +322,19 @@ def get_service_status(name):
     return result
 
 
+# 服务名严格校验(ASCII 字母数字+._-): isalnum() 允许 Unicode 字母(中文/全角),
+# 虽不构成 shell 注入(systemctl 自然拒绝), 但校验语义不严谨; 统一为显式正则。
+_SERVICE_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
+
+
+def _valid_service_name(name):
+    """校验服务名是否合法(纯 ASCII, 字母开头, 可含 . _ -)。
+
+    替代原 isalnum() 链式替换: 语义更明确、拒绝 Unicode 字母、长度有上限。
+    """
+    return bool(name) and bool(_SERVICE_NAME_RE.match(name))
+
+
 def service_action(name, action):
     """服务操作(start/stop/restart/reload/enable/disable)。
 
@@ -331,7 +344,7 @@ def service_action(name, action):
     valid_actions = ("start", "stop", "restart", "reload", "enable", "disable")
     if action not in valid_actions:
         return False, "非法操作: %s(可选 %s)" % (action, "/".join(valid_actions))
-    if not name or not name.replace(".service", "").replace("-", "").replace("_", "").replace(".", "").isalnum():
+    if not _valid_service_name(name):
         return False, "非法服务名"
     if not name.endswith(".service"):
         name = name + ".service"
@@ -480,7 +493,8 @@ def query_package(name):
 
     返回 {name, version, description, install_date, size, files_count}。
     """
-    if not name or not name.replace("-", "").replace("_", "").replace(".", "").replace("+", "").isalnum():
+    # 包名校验: ASCII 字母开头, 可含 . _ - +(如 libstdc++/gcc-c++), 长度上限
+    if not name or not re.match(r"^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$", name):
         return {"error": "非法包名"}
     result = {"name": name}
     if shutil.which("rpm"):
