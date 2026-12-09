@@ -496,22 +496,28 @@ class SSH_LOGIN_GRACE_TIME(BaseFix):  # 等保 8.1.4.1 c) 登录宽限期
         super().__init__()
         self.id = 351
         self.path = SSHD_CONFIG
-        self.description = "等保2.0: SSH 登录宽限期不超过60秒"
+        # 参数化(0.1.1-11): 宽限秒数从 policy session.login_grace_time 读取(默认 30,
+        # 与内置 SSH_LOGIN_GRACE_TIME #248 同源), run/check/suggestion 统一用同一参数
+        grace = _djb_int_policy("session.login_grace_time", 30, 10, 120)
+        self.description = "等保2.0: SSH 登录宽限期不超过%d秒" % grace
         self.severity = "low"
-        self.suggestion = "LoginGraceTime 60, 缩短认证等待窗口防慢速攻击"
+        self.suggestion = "LoginGraceTime %d, 缩短认证等待窗口防慢速攻击" % grace
 
     def check(self):
         if not _file_exists(SSHD_CONFIG):
             return False
+        # 参数化判定: 阈值从 policy 读取(与 run 同一参数); 语义保持"≤目标值即通过"
+        grace = _djb_int_policy("session.login_grace_time", 30, 10, 120)
         flags = grep_find("^LoginGraceTime", SSHD_CONFIG)
         for flag in flags:
             parts = flag.split()
-            if len(parts) >= 2 and parts[-1].rstrip('sm').isdigit() and int(parts[-1].rstrip('sm')) <= 60:
+            if len(parts) >= 2 and parts[-1].rstrip('sm').isdigit() and int(parts[-1].rstrip('sm')) <= grace:
                 return True
         return False
 
     def run(self):
-        _set_kv(SSHD_CONFIG, "LoginGraceTime", "60")
+        # run 时重读 policy(支持热更新)
+        _set_kv(SSHD_CONFIG, "LoginGraceTime", str(_djb_int_policy("session.login_grace_time", 30, 10, 120)))
 
     def recovery(self, backup_path=Initial_dir):
         # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
@@ -524,22 +530,28 @@ class SSH_MAX_AUTH_TRIES(BaseFix):  # 等保 8.1.4.1 c) 认证尝试次数
         super().__init__()
         self.id = 352
         self.path = SSHD_CONFIG
-        self.description = "等保2.0: SSH 单次连接最大认证尝试不超过4次"
+        # 参数化(0.1.1-11): 认证尝试次数从 policy ssh.max_auth_tries 读取(默认 4,
+        # 与内置 SSH_MAX_AUTH_TRIES #241 同源), run/check/suggestion 统一用同一参数
+        tries = _djb_int_policy("ssh.max_auth_tries", 4, 2, 10)
+        self.description = "等保2.0: SSH 单次连接最大认证尝试不超过%d次" % tries
         self.severity = "medium"
-        self.suggestion = "MaxAuthTries 4, 限制单连接暴力尝试"
+        self.suggestion = "MaxAuthTries %d, 限制单连接暴力尝试" % tries
 
     def check(self):
         if not _file_exists(SSHD_CONFIG):
             return False
+        # 参数化判定: 阈值从 policy 读取(与 run 同一参数); 语义保持"≤目标值即通过"
+        tries = _djb_int_policy("ssh.max_auth_tries", 4, 2, 10)
         flags = grep_find("^MaxAuthTries", SSHD_CONFIG)
         for flag in flags:
             parts = flag.split()
-            if len(parts) >= 2 and parts[-1].isdigit() and int(parts[-1]) <= 4:
+            if len(parts) >= 2 and parts[-1].isdigit() and int(parts[-1]) <= tries:
                 return True
         return False
 
     def run(self):
-        _set_kv(SSHD_CONFIG, "MaxAuthTries", "4")
+        # run 时重读 policy(支持热更新)
+        _set_kv(SSHD_CONFIG, "MaxAuthTries", str(_djb_int_policy("ssh.max_auth_tries", 4, 2, 10)))
 
     def recovery(self, backup_path=Initial_dir):
         # 从备份恢复原始内容(初始有行恢复行,初始无行回到无行;
