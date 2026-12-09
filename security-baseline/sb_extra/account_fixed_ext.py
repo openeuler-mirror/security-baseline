@@ -208,30 +208,40 @@ class SECURE_CONSOLE(BaseFix):  # 限制 root 仅在安全终端登录
         return ",".join(content) if content else "(空)"
 
 
-class ACCOUNT_LOCK_TIME(BaseFix):  # 账户锁定时间(失败后锁定 10 分钟)
+class ACCOUNT_LOCK_TIME(BaseFix):  # 账户锁定时间(失败后锁定时长参数化)
     def __init__(self):
         super().__init__()
         self.id = 204
         self.path = "/etc/pam.d/system-auth"
-        self.description = "账户锁定时间(失败后锁定 10 分钟)"
+        # 参数化(0.1.1-11): deny/unlock_time 复用 policy login_lock.* 键(与 LOGIN_USER_FALSE
+        # 一致, 两处锁定时长同源, 避免改了一处另一处不一致), run/check/suggestion 统一
+        deny = _acct_int_policy("login_lock.deny", 5, 3, 10)
+        unlock = _acct_int_policy("login_lock.unlock_time", 600, 60, 3600)
+        self.description = "账户锁定时间(失败后锁定 %d 秒)" % unlock
         self.severity = "medium"
-        self.suggestion = "配置 pam_faillock.so unlock_time=600, 失败后锁定 10 分钟"
+        self.suggestion = "配置 pam_faillock.so deny=%d unlock_time=%d, 失败后锁定 %d 秒" % (
+            deny, unlock, unlock)
 
     def run(self):
-        line = "auth required pam_faillock.so preauth silent deny=5 unlock_time=600"
+        # run 时重读 policy(支持热更新), deny/unlock_time 从 policy login_lock.* 读取
+        deny = _acct_int_policy("login_lock.deny", 5, 3, 10)
+        unlock = _acct_int_policy("login_lock.unlock_time", 600, 60, 3600)
+        line = "auth required pam_faillock.so preauth silent deny=%d unlock_time=%d" % (deny, unlock)
         flags = grep_find("pam_faillock.so.*preauth", self.path)
         if not flags:
             append_line(line, self.path)
         else:
             for flag in flags:
-                if "unlock_time=600" not in flag:
+                if ("unlock_time=%d" % unlock) not in flag:
                     sed_replace(flag, line, self.path)
 
     def recovery(self, backup_path=Initial_dir):
         remove_line("pam_faillock.so", self.path)
 
     def check(self):
-        flags = grep_find("pam_faillock.so.*unlock_time=600", self.path)
+        # 参数化判定: 目标 unlock_time 从 policy 读取(与 run 同一参数), 配置不一致时按配置判定
+        unlock = _acct_int_policy("login_lock.unlock_time", 600, 60, 3600)
+        flags = grep_find("pam_faillock.so.*unlock_time=%d" % unlock, self.path)
         return flags != []
 
     def current_config(self):
