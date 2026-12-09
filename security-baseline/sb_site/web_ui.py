@@ -1575,17 +1575,39 @@ function loadSnapshots() {
     html += '<table><thead><tr><th>快照ID</th><th>创建时间</th><th>加固项</th><th>文件数</th><th>标签</th><th>操作</th></tr></thead><tbody>';
     if (d.snapshots.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6">暂无快照</td></tr>';
     d.snapshots.forEach(s => {
+      // 基线标签状态(0.1.1-11 功能优化): 决定按钮文案与样式
+      const isBaseline = (s.tags || []).indexOf('baseline') >= 0;
+      const tagsDisplay = s.tags.length > 0
+        ? s.tags.map(t => t === 'baseline'
+          ? '<span class="badge" style="background:#e67e22;color:#fff;padding:2px 6px;border-radius:3px;font-size:11px">baseline</span>'
+          : '<span style="font-size:11px;color:#7f8c8d">' + esc(t) + '</span>').join(' ')
+        : '-';
+      const baselineBtn = isBaseline
+        ? '<button class="btn btn-sm" onclick="toggleBaseline('' + s.snapshot_id + ''', true)" title="取消基线标签(恢复参与轮转)">🔓 取消基线</button> '
+        : '<button class="btn btn-success btn-sm" onclick="toggleBaseline('' + s.snapshot_id + ''', false)" title="标记为基线快照(轮转时保留不删, 供历史对比)">🔒 打基线</button> ';
       html += '<tr><td>' + esc(s.snapshot_id) + '</td><td>' + esc(s.created_at) + '</td>' +
         '<td>' + s.fix_ids.join(',') + '</td><td>' + s.file_count + '</td>' +
-        '<td>' + (s.tags.join(',') || '-') + '</td>' +
+        '<td>' + tagsDisplay + '</td>' +
         '<td>' +
-        '<button class="btn btn-primary btn-sm" onclick="viewSnapshot('' + s.snapshot_id + '')">详情</button> ' +
-        '<button class="btn btn-warning btn-sm" onclick="restoreSnap('' + s.snapshot_id + '')">还原</button> ' +
-        '<button class="btn btn-danger btn-sm" onclick="deleteSnap('' + s.snapshot_id + '')">删除</button>' +
+        '<button class="btn btn-primary btn-sm" onclick="viewSnapshot('' + s.snapshot_id + ''')">详情</button> ' +
+        '<button class="btn btn-warning btn-sm" onclick="restoreSnap('' + s.snapshot_id + ''')">还原</button> ' +
+        baselineBtn +
+        '<button class="btn btn-danger btn-sm" onclick="deleteSnap('' + s.snapshot_id + ''')">删除</button>' +
         '</td></tr>';
     });
     html += '</tbody></table>';
     document.getElementById('snapshotsTable').innerHTML = html;
+  });
+}
+
+// 标记/取消基线快照(0.1.1-11 功能优化): 调用 /api/mark-baseline
+function toggleBaseline(sid, unmark) {
+  const action = unmark ? '取消基线标签(恢复参与轮转)' : '标记为基线快照(轮转时保留不删)';
+  if (!confirm('确定' + action + '吗?\n快照: ' + sid)) return;
+  api('/api/mark-baseline', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({snapshot: sid, unmark: unmark})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) loadSnapshots();
   });
 }
 
