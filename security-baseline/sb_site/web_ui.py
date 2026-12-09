@@ -698,6 +698,9 @@ tr:hover { background: #f8f9fa; }
         <button class="btn btn-primary" onclick="exportConfig()" title="导出策略/告警渠道/定时任务配置为 JSON 文件, 供跨环境迁移">📤 导出配置包</button>
         <button class="btn btn-success" onclick="showImportConfig()" title="从导出的 JSON 配置包还原策略/告警/定时任务">📥 导入配置包</button>
         <button class="btn btn-warning" onclick="showPolicyHistory()" title="查看最近的策略变更记录(谁改了哪个键, 变更前后值)">📜 变更历史</button>
+        <button class="btn btn-primary" onclick="exportPolicy()" title="只导出策略单文件(用户覆盖部分+元信息), 适合单独备份策略或多机同步">📤 导出策略</button>
+        <button class="btn btn-success" onclick="importPolicy()" title="从策略单文件还原; 支持深合并(默认)或整体替换, 导入前自动备份 policy.json.bak">📥 导入策略</button>
+        <input type="file" id="policyFileInput" accept=".json" style="display:none" onchange="_handlePolicyFile(this)">
       </div>
       <div class="actions" style="margin-bottom:8px">
         <input type="search" id="policySearch" placeholder="搜索策略键/说明/加固项..." oninput="onPolicyFilterChange()" style="flex:1;max-width:280px">
@@ -5098,6 +5101,46 @@ function loadPolicy() {
     policyData = d;
     renderPolicy(d);
   });
+}
+
+// 策略单文件导出/导入(0.1.1-12 功能拓展): 与配置包(策略+告警+定时任务三模块)互补,
+// 只含策略用户覆盖部分, 文件小适合单独备份/多机同步; 导入前服务端自动备份 policy.json.bak。
+function exportPolicy() {
+  showToast('正在导出策略...', 'info');
+  const a = document.createElement('a');
+  a.href = '/api/policy/export';
+  a.download = '';  // 服务端 Content-Disposition 提供文件名 policy-export-<hostname>.json
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+function importPolicy() {
+  document.getElementById('policyFileInput').click();
+}
+
+function _handlePolicyFile(input) {
+  const file = input.files[0];
+  if (!file) return;
+  // 二次确认: 选择深合并(默认, 只覆盖文件里的键) 或整体替换(清空其他用户改动)
+  const merge = confirm(
+    '导入策略文件: ' + file.name + '\n\n' +
+    '点「确定」= 深合并模式: 只覆盖文件里出现的策略键, 其余改动保留\n' +
+    '点「取消」= 整体替换模式: 文件内容成为全部策略覆盖(其他自定义键丢失)\n\n' +
+    '(导入前服务端会自动备份 policy.json.bak)');
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    api('/api/policy/import', {
+      method: 'POST',
+      body: JSON.stringify({config: e.target.result, merge: merge})
+    }).then(d => {
+      if (d.error) { showToast(d.error, 'error'); return; }
+      showToast(d.message || '策略导入成功', 'success');
+      loadPolicy();  // 刷新策略表
+    });
+  };
+  reader.readAsText(file);
+  input.value = '';  // 允许重复选同一文件
 }
 
 // 策略变更历史查看(0.1.1-11 功能优化): 从时间线端点过滤 policy_change 记录
