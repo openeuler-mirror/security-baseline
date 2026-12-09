@@ -4024,6 +4024,9 @@ def get_audit_log_stats(hours=24, limit=500):
             "type": rec["type"],
             "name": _AUDIT_TYPE_NAMES.get(rec["type"], rec["type"]),
             "summary": summary,
+            # 0.1.1-11 功能优化: 完整字段供前端详情弹窗展示
+            # (exe/comm/uid/auid/ses/res/result/success/terminal/hostname/addr/name/path)
+            "fields": f,
         })
     result["recent"] = recent_out
     return result
