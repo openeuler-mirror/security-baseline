@@ -111,7 +111,7 @@ rpmbuild -ba security-baseline.spec \
 
 **铁律**：被依赖少的包**不得**模块级 import 依赖多的包
 （base 不得 import extra/improve/site；extra/improve 不得 import site）。
-跨包调用一律用函数内局部 import + try/except 降级。详见 `docs/LOCKING.md`
+跨包调用一律用函数内局部 import + try/except 降级。详见 `doc/LOCKING.md`
 同级的依赖方向约定。
 
 ## 版本同步

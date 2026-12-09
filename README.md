@@ -14,7 +14,7 @@ security-baseline是天翼云科技有限公司孵化的自主创新项目，旨
 # 构建 RPM(产出 4 个子包: base/extra/improve/site)
 rpmbuild -ba security-baseline.spec
 
-# 按需安装(0.1.1-10 起拆分为 4 个子包, 详见 docs/PACKAGING.md):
+# 按需安装(0.1.1-10 起拆分为 4 个子包, 详见 doc/PACKAGING.md):
 #   最小化(只要基础加固):     yum install security-baseline-0*.rpm
 #   全功能(含 Web 面板, 推荐): yum install security-baseline-site-0*.rpm
 #     (site 依赖 base+extra+improve, 自动带齐)
@@ -71,7 +71,7 @@ security-baseline/
 └── sb_site/     # Web 包: HTTP 服务/118 API/面板/认证/沙箱(依赖 base+extra+improve)
 ```
 
-> 按需安装，缺包优雅降级；详见 [docs/PACKAGING.md](docs/PACKAGING.md)。
+> 按需安装，缺包优雅降级；详见 [doc/PACKAGING.md](doc/PACKAGING.md)。
 
 #### 功能特性
 
@@ -137,7 +137,7 @@ security-baseline/
 | Web 面板(全功能) | `yum install security-baseline-site-0*.rpm` | 全部(自动带齐其他三包) |
 
 > 子包依赖: extra/improve 依赖 base; site 依赖 base+extra+improve。
-> 缺包优雅降级(如未装 extra 自动只用内置 22 项)。详见 [docs/PACKAGING.md](docs/PACKAGING.md)。
+> 缺包优雅降级(如未装 extra 自动只用内置 22 项)。详见 [doc/PACKAGING.md](doc/PACKAGING.md)。
 
 #### 从源码运行(开发/调试)
 ```bash
