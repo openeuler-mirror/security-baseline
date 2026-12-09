@@ -3692,18 +3692,36 @@ function saveChannelConfig(channel) {
 
 // 测试渠道发送(配置弹窗内测试按钮)
 function testChannelFromModal(channel) {
+  // 测试前置(0.1.1-11 功能优化): 先静默保存当前输入, 测试通过后提示确认;
+  // 测试失败时明确告知配置已保存但不可达(用户可继续修改或恢复备份)
+  const inputSnapshot = _snapshotChannelInputs(channel);
   saveChannelConfigSilent(channel, () => {
+    showToast('正在测试 ' + channel + ' 渠道...', 'info');
     api('/api/system/alerts/test', {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({channel: channel, title: '测试告警', message: '这是一条来自 security-baseline 的测试告警消息, 验证通知渠道配置是否正常。'})}).then(d => {
       const results = d.results || [];
       if (d.success && results.length > 0 && results[0].success) {
-        showToast('测试告警发送成功(' + channel + ')', 'success');
+        showToast('✓ 测试告警发送成功(' + channel + '), 配置已保存并可正常使用', 'success');
       } else {
         const errMsg = results.length > 0 ? results[0].message : (d.error || '发送失败');
-        showToast('测试告警发送失败: ' + errMsg, 'error');
+        // 测试失败: 明确提示配置已保存但不可达, 给恢复备份指引(0.1.1-11 功能优化)
+        showToast('✗ 测试告警发送失败: ' + errMsg + '。配置已保存但不可达, 请检查后重新测试, 或点"恢复备份"回滚', 'error');
       }
     });
   });
+}
+
+// 快照渠道弹窗当前输入(0.1.1-11 功能优化): 供测试失败时对比/恢复参考
+function _snapshotChannelInputs(channel) {
+  const snap = {enabled: document.getElementById('ccEnabled') ? document.getElementById('ccEnabled').checked : false};
+  if (channel === 'wecom') {
+    snap.webhook_keys = (document.getElementById('ccWebhookKeys') || {}).value || '';
+  } else if (channel === 'webhook') {
+    snap.url = (document.getElementById('ccWebhookUrl') || {}).value || '';
+  } else if (channel === 'script') {
+    snap.path = (document.getElementById('ccScriptPath') || {}).value || '';
+  }
+  return snap;
 }
 
 // 静默保存渠道配置(测试前先保存, 不弹 toast)
