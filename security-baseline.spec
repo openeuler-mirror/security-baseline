@@ -192,15 +192,15 @@ find $RPM_BUILD_ROOT/usr/share/security-baseline -name '__pycache__' -type d -ex
 find $RPM_BUILD_ROOT/usr/share/security-baseline -name '*.pyc' -delete 2>/dev/null || true
 
 # systemd unit 文件(base 装核心 3 个, improve 装调度 2 个)
-install -m 644 %{_builddir}/%{name}/security-baseline.service \
+install -m 644 %{_builddir}/%{name}/systemd/security-baseline.service \
   $RPM_BUILD_ROOT%{_unitdir}/security-baseline.service
-install -m 644 %{_builddir}/%{name}/security-baseline-check.service \
+install -m 644 %{_builddir}/%{name}/systemd/security-baseline-check.service \
   $RPM_BUILD_ROOT%{_unitdir}/security-baseline-check.service
-install -m 644 %{_builddir}/%{name}/security-baseline-check.timer \
+install -m 644 %{_builddir}/%{name}/systemd/security-baseline-check.timer \
   $RPM_BUILD_ROOT%{_unitdir}/security-baseline-check.timer
-install -m 644 %{_builddir}/%{name}/security-baseline-schedule.service \
+install -m 644 %{_builddir}/%{name}/systemd/security-baseline-schedule.service \
   $RPM_BUILD_ROOT%{_unitdir}/security-baseline-schedule.service
-install -m 644 %{_builddir}/%{name}/security-baseline-schedule.timer \
+install -m 644 %{_builddir}/%{name}/systemd/security-baseline-schedule.timer \
   $RPM_BUILD_ROOT%{_unitdir}/security-baseline-schedule.timer
 
 # 声明式模板目录(用户放置自定义加固项)与示例模板
