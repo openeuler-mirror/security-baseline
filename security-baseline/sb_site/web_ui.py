@@ -3752,15 +3752,20 @@ function _handleAlertConfigFile(input) {
 
 let alertConfigData = null;
 
-// 告警统计看板(0.1.1-12 功能拓展): 级别分布/发送率/24h 趋势迷你柱图
+// 告警统计看板(0.1.1-12 功能拓展): 级别分布/发送率/趋势迷你柱图
+// 支持时间范围切换(24h/7d/30d, 0.1.1-12 功能拓展): 看长期告警态势
 // 失败不阻断(catch 清空容器), 历史为空时显示引导提示
-function loadAlertStats() {
+function loadAlertStats(hours) {
   const container = document.getElementById('alertStatsCards');
   if (!container) return;
-  api('/api/system/alerts/stats?hours=24').then(d => {
+  // 时间范围(缺省从缓存读, 默认 24h)
+  if (hours === undefined) hours = window._alertStatsHours || 24;
+  window._alertStatsHours = hours;
+  const hoursLabel = hours >= 24 ? Math.round(hours / 24) + ' 天' : hours + ' 小时';
+  api('/api/system/alerts/stats?hours=' + hours).then(d => {
     if (d.error) { container.innerHTML = ''; return; }
     if (!d.total) {
-      container.innerHTML = '<div style="background:#f8f9fa;border:1px dashed #dfe4ea;border-radius:6px;padding:14px;text-align:center;color:#95a5a6;font-size:13px">最近 24 小时无告警记录 ✓ 系统运行平稳</div>';
+      container.innerHTML = '<div style="background:#f8f9fa;border:1px dashed #dfe4ea;border-radius:6px;padding:14px;text-align:center;color:#95a5a6;font-size:13px">最近 ' + hoursLabel + '无告警记录 ✓ 系统运行平稳</div>' + _alertStatsRangeButtons(hours);
       return;
     }
     const bl = d.by_level || {};
@@ -3794,10 +3799,20 @@ function loadAlertStats() {
       bars += '<rect x="' + x + '" y="' + y + '" width="' + barW + '" height="' + h + '" fill="' + color + '" rx="1"><title>' + i + 'h 前: ' + c + ' 条</title></rect>';
     });
     const trend = '<div style="background:#fff;border:1px solid #ecf0f1;border-radius:6px;padding:10px 12px;margin-top:10px">' +
-      '<div style="font-size:12px;color:#7f8c8d;margin-bottom:6px">24 小时告警趋势(左旧右新, 共 ' + d.total + ' 条, 已发送 ' + d.sent + ' / 抑制 ' + d.suppressed + ')</div>' +
+      '<div style="font-size:12px;color:#7f8c8d;margin-bottom:6px">最近 ' + hoursLabel + '告警趋势(左旧右新, 共 ' + d.total + ' 条, 已发送 ' + d.sent + ' / 抑制 ' + d.suppressed + ')</div>' +
       '<svg width="100%" height="' + chartH + '" viewBox="0 0 ' + chartW + ' ' + chartH + '" style="display:block">' + bars + '</svg></div>';
-    container.innerHTML = '<div style="display:flex;gap:10px;flex-wrap:wrap">' + levelCards + rateCard + '</div>' + trend;
+    container.innerHTML = '<div style="display:flex;gap:10px;flex-wrap:wrap">' + levelCards + rateCard + '</div>' + trend + _alertStatsRangeButtons(hours);
   }).catch(() => { container.innerHTML = ''; });
+}
+
+// 统计看板时间范围切换按钮(0.1.1-12 功能拓展): 24h/7d/30d
+function _alertStatsRangeButtons(currentHours) {
+  const ranges = [[24, '24 小时'], [168, '7 天'], [720, '30 天']];
+  const btns = ranges.map(function(r) {
+    const active = r[0] === currentHours;
+    return '<button class="btn btn-sm' + (active ? ' btn-primary' : '') + '" onclick="loadAlertStats(' + r[0] + ')"' + (active ? ' disabled' : '') + '>' + r[1] + '</button>';
+  }).join(' ');
+  return '<div style="margin-top:8px;font-size:12px;color:#7f8c8d">时间范围: ' + btns + '</div>';
 }
 
 // 告警摘要弹窗(0.1.1-12 功能拓展): 预览摘要后一键发送到渠道
