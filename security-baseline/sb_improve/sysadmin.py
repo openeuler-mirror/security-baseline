@@ -2924,6 +2924,50 @@ def restore_alert_config_backup():
         return False, "恢复备份失败: %s" % e
 
 
+def _validate_alert_channel_config(channel, settings, current_cfg):
+    """校验告警渠道配置格式(0.1.1-11 功能优化)。
+
+    参数:
+      channel      渠道名(wecom/webhook/script)
+      settings     本次要更新的字段
+      current_cfg  当前渠道配置(合并 settings 前的值, 用于校验最终生效值)
+    返回 (valid, error_msg): valid=False 时 error_msg 为具体格式错误原因。
+    仅在启用渠道时调用(禁用时配置格式可任意, 不影响告警发送)。
+    """
+    import re
+    # 合并 settings 到 current_cfg 得最终生效值
+    final = dict(current_cfg)
+    final.update(settings)
+    if channel == "webhook":
+        url = str(final.get("url", "")).strip()
+        if not url:
+            return False, "webhook URL 为空(启用 webhook 必须配置 URL)"
+        if not re.match(r'^https?://', url):
+            return False, "webhook URL 必须以 http:// 或 https:// 开头: %s" % url[:50]
+        if len(url) > 2048:
+            return False, "webhook URL 过长(最大 2048 字符)"
+    elif channel == "script":
+        path = str(final.get("path", "")).strip()
+        if not path:
+            return False, "脚本路径为空(启用 script 必须配置脚本路径)"
+        if not path.startswith("/"):
+            return False, "脚本路径必须是绝对路径(以 / 开头): %s" % path[:50]
+        if ".." in path:
+            return False, "脚本路径含路径穿越(..): %s" % path[:50]
+    elif channel == "wecom":
+        keys = final.get("webhook_keys", [])
+        if not isinstance(keys, list) or len(keys) == 0:
+            return False, "企业微信 webhook_keys 为空(启用 wecom 必须至少配置 1 个 key)"
+        # 校验每个 key 非空且格式合理(企业微信 key 是 hex 字符串)
+        for k in keys:
+            ks = str(k).strip()
+            if not ks:
+                return False, "webhook_keys 含空 key"
+            if len(ks) < 8:
+                return False, "webhook key 过短(应为企业微信机器人的完整 key): %s" % ks[:20]
+    return True, ""
+
+
 def get_alert_config():
     """获取当前告警配置(通知渠道与告警规则, 供前端展示)。
 
@@ -2952,6 +2996,12 @@ def update_alert_channel(channel, settings):
         "webhook": ("enabled", "url"),
         "script": ("enabled", "path"),
     }
+    # 格式验证(0.1.1-11 功能优化): 启用前校验配置格式, 防改错导致告警失联
+    # (webhook URL 必须是 http(s), 脚本路径必须是绝对路径, wecom key 必须非空)
+    if settings.get("enabled"):
+        valid, verr = _validate_alert_channel_config(channel, settings, config["channels"][channel])
+        if not valid:
+            return False, "配置格式错误: %s" % verr
     for key, val in settings.items():
         if key in allowed_fields.get(channel, ()):
             config["channels"][channel][key] = val

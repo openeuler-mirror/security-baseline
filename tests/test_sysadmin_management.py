@@ -94,16 +94,22 @@ def test_update_alert_channel_invalid_channel():
 
 
 def test_update_alert_channel_whitelist_fields():
-    """更新告警渠道白名单字段过滤(只允许 enabled/webhook_keys/webhook_url/script_path)。"""
+    """更新告警渠道白名单字段过滤(只允许 enabled/webhook_keys/webhook_url/script_path)。
+
+    注: 0.1.1-11 起启用渠道需配置齐全(webcom 需 webhook_keys 非空),
+    此测试提供合法 keys 以聚焦验证白名单过滤(非格式校验场景)。
+    """
     tmp = _setup()
     try:
-        # 尝试设置非白名单字段(应被过滤)
-        success, msg = sa.update_alert_channel('wecom', {'enabled': True, 'malicious_field': 'evil'})
+        # 尝试设置非白名单字段(应被过滤); 提供合法 webhook_keys 满足启用格式校验
+        success, msg = sa.update_alert_channel('wecom', {
+            'enabled': True, 'webhook_keys': ['a1b2c3d4e5f6g7h8'], 'malicious_field': 'evil'})
         assert success is True  # 白名单字段正常更新
         config = sa.get_alert_config()
         wecom = config['channels']['wecom']
         assert 'malicious_field' not in wecom  # 非白名单字段被过滤
         assert wecom['enabled'] is True  # 白名单字段正常更新
+        assert wecom['webhook_keys'] == ['a1b2c3d4e5f6g7h8']  # 白名单字段正常保存
     finally:
         _teardown(tmp)
 
