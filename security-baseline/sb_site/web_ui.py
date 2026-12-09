@@ -4429,10 +4429,17 @@ function loadAlertHistory(level, source) {
       ? ' | 来源: <select onchange="loadAlertHistory(undefined, this.value)" style="padding:2px 4px;font-size:12px">' + sourceOptions + '</select>'
       : '';
     const hasFilter = window._alertHistoryLevel || window._alertHistorySource;
+    // 补发入口(0.1.1-12 功能拓展): 历史里有未送达告警(sent=False 且非冷却/维护抑制)
+    // 时显示一键补发按钮——渠道临时故障恢复后补发丢失告警
+    const unsentCount = history.filter(h => !h.sent && !(h.detail && (h.detail.indexOf('冷却') !== -1 || h.detail.indexOf('维护') !== -1 || h.detail.indexOf('静默') !== -1))).length;
+    const resendBtn = unsentCount > 0
+      ? '<button class="btn btn-warning btn-sm" onclick="resendFailedAlerts()" title="补发最近 24h 内未送达的告警到启用渠道(渠道临时故障恢复后用, 标题带[补发]标注)">📤 补发未送达(' + unsentCount + ')</button> '
+      : '';
     let html = '<div style="display:flex;justify-content:space-between;align-items:center">' +
       '<h3 style="margin:0">告警历史(' + (d.total || 0) + ' 条)</h3>' +
+      '<div>' + resendBtn +
       (history.length > 0 ? '<button class="btn btn-primary btn-sm" onclick="exportAlertHistory()">📥 导出 CSV</button>' : '') +
-      '</div>' +
+      '</div></div>' +
       '<p style="font-size:13px;color:#7f8c8d">级别统计(点击筛选): ' +
       '<span onclick="loadAlertHistory(\'critical\')" style="color:#c0392b;cursor:pointer;text-decoration:underline" title="只看严重告警">严重 ' + (levelCount.critical || 0) + '</span> / ' +
       '<span onclick="loadAlertHistory(\'high\')" style="color:#e67e22;cursor:pointer;text-decoration:underline" title="只看高级告警">高 ' + (levelCount.high || 0) + '</span> / ' +
@@ -4477,6 +4484,17 @@ function loadAlertHistory(level, source) {
 
 // 告警历史批量导出 CSV(0.1.1-11 功能优化): 导出当前缓存的告警供取证分析,
 // 若已按级别过滤则只导出该级别(与当前查看的过滤状态一致)
+// 一键补发未送达告警(0.1.1-12 功能拓展): 渠道故障恢复后补发丢失告警
+function resendFailedAlerts() {
+  if (!confirm('确认补发最近 24 小时内未送达的告警?\n(标题带 [补发] 标注, 发送到全部启用渠道, 最多 10 条)')) return;
+  api('/api/system/alerts/resend', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({limit: 10, hours: 24})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    showToast(d.message || ('补发完成: ' + d.resent + '/' + d.attempted + ' 条'), d.resent > 0 ? 'success' : 'error');
+    if (d.resent > 0) loadAlertHistory();  // 刷新历史显示最新状态
+  });
+}
+
 function exportAlertHistory() {
   // 服务端 CSV 导出优先(0.1.1-12 功能拓展): 调用 /api/system/alerts/history/export,
   // 数据更全(上限 5000 条 vs 前端缓存 100)、含详情列、服务端审计留痕。级别过滤经 query 传递。
