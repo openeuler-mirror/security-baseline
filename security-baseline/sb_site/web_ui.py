@@ -3954,10 +3954,17 @@ function loadAlertHistory(level) {
   });
 }
 
-// 告警历史批量导出 CSV(0.1.1-11 功能优化): 导出当前缓存的全部告警供取证分析
+// 告警历史批量导出 CSV(0.1.1-11 功能优化): 导出当前缓存的告警供取证分析,
+// 若已按级别过滤则只导出该级别(与当前查看的过滤状态一致)
 function exportAlertHistory() {
-  const history = window._alertHistoryCache || [];
+  let history = window._alertHistoryCache || [];
   if (history.length === 0) { showToast('无告警历史可导出', 'error'); return; }
+  // 级别过滤继承(0.1.1-11 功能优化): 当前查看若按级别过滤, 导出也只含该级别
+  const activeLevel = window._alertHistoryLevel || '';
+  if (activeLevel) {
+    history = history.filter(h => h.level === activeLevel);
+    if (history.length === 0) { showToast('当前级别(' + activeLevel + ')无告警可导出', 'error'); return; }
+  }
   const levelNames = {critical: '严重', high: '高', medium: '中', low: '低'};
   // CSV 头 + 逐行(含时间/级别/标题/内容/来源/发送状态/渠道)
   const rows = [['时间', '级别', '标题', '内容', '来源', '发送状态', '渠道']];
@@ -3980,7 +3987,9 @@ function exportAlertHistory() {
   const blob = new Blob(['\ufeff' + csv], {type: 'text/csv;charset=utf-8'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'alert-history-' + new Date().toISOString().slice(0, 10) + '.csv';
+  // 文件名含级别标记(0.1.1-11 功能优化): 按级别导出时文件名带级别
+  const levelSuffix = activeLevel ? '-' + activeLevel : '';
+  a.download = 'alert-history' + levelSuffix + '-' + new Date().toISOString().slice(0, 10) + '.csv';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
