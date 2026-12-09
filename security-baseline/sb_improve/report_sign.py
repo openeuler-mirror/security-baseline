@@ -23,8 +23,9 @@ import json
 import os
 import secrets
 import time
+from config import CONFIG_DIR
 
-SIGN_KEY_FILE = "/etc/security-baseline/report_sign_key"
+SIGN_KEY_FILE = os.path.join(CONFIG_DIR, "report_sign_key")
 SIGN_MARKER_PREFIX = "<!--SB-SIGN:"
 SIGN_MARKER_SUFFIX = "-->"
 

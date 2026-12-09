@@ -22,8 +22,9 @@ import json
 import os
 import secrets
 import time
+from config import CONFIG_DIR
 
-USERS_FILE = "/etc/security-baseline/users.json"
+USERS_FILE = os.path.join(CONFIG_DIR, "users.json")
 SESSION_TTL = 8 * 3600  # 会话有效期 8 小时(滑动过期)
 PBKDF2_ITERATIONS = 100000  # PBKDF2 迭代次数(防彩虹表/暴力破解)
 MAX_LOGIN_FAILURES = 5  # 连续失败次数上限

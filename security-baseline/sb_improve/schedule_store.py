@@ -21,8 +21,9 @@ Authors:
 import json
 import os
 import time
+from config import CONFIG_DIR
 
-SCHEDULE_DIR = "/etc/security-baseline"
+SCHEDULE_DIR = CONFIG_DIR
 SCHEDULE_FILE = os.path.join(SCHEDULE_DIR, "schedule.json")
 
 # 任务状态
