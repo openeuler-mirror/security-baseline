@@ -3802,7 +3802,26 @@ function loadAlertStats(hours) {
     const trend = '<div style="background:#fff;border:1px solid #ecf0f1;border-radius:6px;padding:10px 12px;margin-top:10px">' +
       '<div style="font-size:12px;color:#7f8c8d;margin-bottom:6px">最近 ' + hoursLabel + '告警趋势(左旧右新, 共 ' + d.total + ' 条, 已发送 ' + d.sent + ' / 抑制 ' + d.suppressed + ')</div>' +
       '<svg width="100%" height="' + chartH + '" viewBox="0 0 ' + chartW + ' ' + chartH + '" style="display:block">' + bars + '</svg></div>';
-    container.innerHTML = '<div style="display:flex;gap:10px;flex-wrap:wrap">' + levelCards + rateCard + '</div>' + trend + _alertStatsRangeButtons(hours);
+    // 来源 TOP(0.1.1-12 功能拓展): 横向条图展示哪类告警最高频, 指导运维优化对应规则
+    const bySource = d.by_source || {};
+    const sourceEntries = Object.entries(bySource).slice(0, 6);
+    let sourceTopHtml = '';
+    if (sourceEntries.length > 0) {
+      const maxSrc = Math.max.apply(null, sourceEntries.map(function(e) { return e[1]; }));
+      let srcBars = '';
+      sourceEntries.forEach(function(e, i) {
+        const pct = Math.round(e[1] * 100 / d.total);
+        const w = Math.max(4, Math.round((e[1] / maxSrc) * 220));
+        const color = i === 0 ? '#e74c3c' : '#3498db';
+        srcBars += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:12px">' +
+          '<span style="width:80px;color:#555;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(e[0]) + '">' + esc(e[0]) + '</span>' +
+          '<div style="background:' + color + ';height:14px;width:' + w + 'px;border-radius:2px"></div>' +
+          '<span style="color:#7f8c8d">' + e[1] + ' 条(' + pct + '%)</span></div>';
+      });
+      sourceTopHtml = '<div style="background:#fff;border:1px solid #ecf0f1;border-radius:6px;padding:10px 12px;margin-top:10px">' +
+        '<div style="font-size:12px;color:#7f8c8d;margin-bottom:8px">高频告警来源 TOP ' + sourceEntries.length + '(指导优化对应规则/巡检)</div>' + srcBars + '</div>';
+    }
+    container.innerHTML = '<div style="display:flex;gap:10px;flex-wrap:wrap">' + levelCards + rateCard + '</div>' + trend + sourceTopHtml + _alertStatsRangeButtons(hours);
   }).catch(() => { container.innerHTML = ''; });
 }
 
