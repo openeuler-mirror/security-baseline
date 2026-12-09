@@ -22,8 +22,9 @@ Authors:
 import json
 import os
 import time
+from config import LOG_DIR as _SB_LOG_DIR
 
-TRACK_DIR = "/var/log/security-baseline"
+TRACK_DIR = _SB_LOG_DIR
 TRACK_FILE = os.path.join(TRACK_DIR, "commands.log")
 
 # 命令 -> 逆命令映射表(常见有状态命令)

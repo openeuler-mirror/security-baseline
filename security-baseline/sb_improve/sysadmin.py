@@ -25,7 +25,7 @@ import subprocess
 import time
 
 from do_shell import run_shell
-from config import CONFIG_DIR
+from config import CONFIG_DIR, LOG_DIR
 
 
 def _run(cmd, timeout=15):
@@ -2585,7 +2585,7 @@ def get_sysctl_security_params():
 # ---------------- 性能监控历史 ----------------
 
 # 性能历史数据存储(JSON Lines 格式, 每行一个采样点)
-_PERF_HISTORY_FILE = "/var/log/security-baseline/perf_history.jsonl"
+_PERF_HISTORY_FILE = os.path.join(LOG_DIR, "perf_history.jsonl")
 # 历史保留条数(默认 288 条, 约 24 小时 @5 分钟间隔)
 _PERF_HISTORY_MAX = 288
 
@@ -2800,7 +2800,7 @@ def clear_perf_history():
 
 # 告警配置存储(通知渠道/告警规则/告警历史)
 _ALERT_CONFIG_FILE = os.path.join(CONFIG_DIR, "alert_config.json")
-_ALERT_HISTORY_FILE = "/var/log/security-baseline/alert_history.jsonl"
+_ALERT_HISTORY_FILE = os.path.join(LOG_DIR, "alert_history.jsonl")
 _ALERT_HISTORY_MAX = 500
 
 # 默认告警配置(通知渠道与告警规则)
