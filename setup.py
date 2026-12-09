@@ -142,9 +142,8 @@ setup(
             'ACKNOWLEDGMENTS.md',
             'LICENSE',
         ]),
-        ('/usr/share/man/man8', [
-            'doc/security-baseline.8',
-        ]),
+        # 注: man page(doc/security-baseline.8)尚未编写, 暂不安装;
+        # 编写后恢复 ('/usr/share/man/man8', ['doc/security-baseline.8'])。
     ],
     # 入口脚本: launcher 负责把 4 个子包目录加入 sys.path 并委托 main.py 运行
     # (main.py 是脚本式 __main__ 块而非 def main(), 无法用 console_scripts 入口点,
