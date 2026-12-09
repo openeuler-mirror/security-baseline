@@ -3873,6 +3873,32 @@ def _alert_escalation_mark(rule_name, count):
     _alert_escalation_save(state)
 
 
+def get_alert_escalation_status():
+    """查询各规则当前升级计数状态(0.1.1-12 升级策略, 供前端展示)。
+
+    返回 {escalations: [{rule, count, last_ts, last_str}], count}:
+    只含计数>0 且未过 24h 惰性恢复期的规则(即当前处于"持续触发"状态的)。
+    """
+    state = _alert_escalation_load()
+    now = int(time.time())
+    items = []
+    for name, entry in state.items():
+        if not isinstance(entry, dict):
+            continue
+        count = int(entry.get("count", 0))
+        last_ts = int(entry.get("last_ts", 0))
+        if count <= 0 or now - last_ts >= _ALERT_ESCALATION_RESET_SECONDS:
+            continue
+        items.append({
+            "rule": name,
+            "count": count,
+            "last_ts": last_ts,
+            "last_str": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(last_ts)),
+        })
+    items.sort(key=lambda x: -x["count"])
+    return {"escalations": items, "count": len(items)}
+
+
 def reset_alert_escalation(rule_name=None):
     """手动重置升级计数(运维处理完问题后确认归零, 0.1.1-12 功能拓展)。
 
