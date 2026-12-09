@@ -28,6 +28,7 @@ Authors:
 #   }
 import json
 import os
+from config import CONFIG_DIR
 
 # 默认分组: 现有 22 个内置加固项
 DEFAULT_GROUP = "default"
@@ -248,7 +249,7 @@ BUILTIN_GROUPS = {
 
 # 自定义分组文件位置(按优先级从高到低)
 CUSTOM_GROUP_PATHS = [
-    "/etc/security-baseline/groups.json",
+    os.path.join(CONFIG_DIR, "groups.json"),
     os.path.expanduser("~/.security-baseline/groups.json"),
 ]
 

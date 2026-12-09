@@ -25,6 +25,7 @@ import subprocess
 import time
 
 from do_shell import run_shell
+from config import CONFIG_DIR
 
 
 def _run(cmd, timeout=15):
@@ -1964,7 +1965,7 @@ DEFAULT_WATCH_FILES = [
 ]
 
 # 文件完整性基线存储(文件路径 -> {md5, mtime, size, mode, checked_at})
-_BASELINE_FILE = "/etc/security-baseline/file_integrity_baseline.json"
+_BASELINE_FILE = os.path.join(CONFIG_DIR, "file_integrity_baseline.json")
 
 
 def _load_baseline():
@@ -2798,7 +2799,7 @@ def clear_perf_history():
 # ---------------- 告警通知管理 ----------------
 
 # 告警配置存储(通知渠道/告警规则/告警历史)
-_ALERT_CONFIG_FILE = "/etc/security-baseline/alert_config.json"
+_ALERT_CONFIG_FILE = os.path.join(CONFIG_DIR, "alert_config.json")
 _ALERT_HISTORY_FILE = "/var/log/security-baseline/alert_history.jsonl"
 _ALERT_HISTORY_MAX = 500
 

@@ -23,8 +23,9 @@ import os
 import subprocess
 import time
 import socket
+from config import CONFIG_DIR
 
-DEFAULT_NOTIFY_SCRIPT = "/etc/security-baseline/notify.sh"
+DEFAULT_NOTIFY_SCRIPT = os.path.join(CONFIG_DIR, "notify.sh")
 
 
 def _get_notify_script():

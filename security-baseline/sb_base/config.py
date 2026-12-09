@@ -10,6 +10,13 @@ import os
 import secrets
 import string
 
+# ==================== 统一路径常量(0.1.1-11 缺陷修复) ====================
+# 此前 /etc/security-baseline 与 /var/log/security-baseline 在 12+ 个模块硬编码,
+# 改目录需改 12 处且易漏。统一收敛到 config(底层模块, 无循环导入风险)供全项目引用。
+# 环境变量可覆盖(测试/容器化部署), 缺省保持原硬编码值不改行为。
+CONFIG_DIR = os.environ.get("SB_CONFIG_DIR", "/etc/security-baseline")
+LOG_DIR = os.environ.get("SB_LOG_DIR", "/var/log/security-baseline")
+
 
 def safe_print(*args, **kwargs):
     """管道安全的 print(P2-5): config 是底层模块(被 base_function 导入),
