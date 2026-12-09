@@ -121,11 +121,7 @@ def test_summary_empty():
 # ---------- render_html: HTML 渲染 ----------
 
 def test_render_html_structure():
-    """HTML 报告含标题/数据/基本结构, 是合法 HTML 文档。
-
-    注意: render_html 按 high/medium/low 分组渲染, critical 级别不在分组内
-    (已知行为, 本测试用 high); critical 项在 HTML 报告中缺失是待修复问题。
-    """
+    """HTML 报告含标题/数据/基本结构, 是合法 HTML 文档。"""
     items = _make_items((1, "禁用 root SSH", "/etc/ssh/sshd_config", "high", "", "yes"))
     rows = report.collect_report_data(items, {1: False})
     html = report.render_html(rows, title="测试报告")
@@ -134,6 +130,24 @@ def test_render_html_structure():
     assert "禁用 root SSH" in html
     # 基本 HTML 结构
     assert "<html" in html.lower() or "<!doctype" in html.lower()
+
+
+def test_render_html_critical_items_appear():
+    """critical 级别加固项必须出现在 HTML 报告(回归: 曾被分组循环漏掉)。
+
+    0.1.1-12 修复前: render_html 只按 high/medium/low 分组, critical 项
+    在 HTML 报告里整个消失——critical 恰恰是最重要的项, 绝不能丢。
+    """
+    items = _make_items(
+        (1, "严重级加固项", "/etc/critical.conf", "critical", "", "bad"),
+        (2, "高危级加固项", "/etc/high.conf", "high", "", "ok"),
+    )
+    rows = report.collect_report_data(items, {1: False, 2: False})
+    html = report.render_html(rows)
+    assert "严重级加固项" in html, "critical 项未出现在 HTML 报告(分组循环遗漏)"
+    assert "高危级加固项" in html
+    assert "严重" in html  # critical 分组标题
+    assert "sev-critical" in html  # critical 徽章样式
 
 
 def test_render_html_escapes_content():
