@@ -91,17 +91,34 @@ class SSH_PROTOCOL_2(BaseFix):  # 强制 SSH 协议版本 2
         return "Protocol %s" % (v if v else "(默认 2)")
 
 
+def _ssh_int_policy(key, default, lo, hi):
+    """读取 SSH 数值策略(policy ssh.*, 类型守卫 + 范围钳制 + 默认兜底)。
+    供 SSH_MAX_AUTH_TRIES/SSH_IDLE_TIMEOUT 参数化(0.1.1-11): run/check/suggestion
+    统一用同一参数(配置不一致时按配置执行与判定)。"""
+    try:
+        from policy_config import get_policy
+        val = get_policy("ssh.%s" % key, default)
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return default
+        return max(lo, min(int(val), hi))
+    except Exception:
+        return default  # policy 读取失败回退默认(保证加固可用)
+
+
 class SSH_MAX_AUTH_TRIES(BaseFix):  # SSH 最大认证尝试次数
     def __init__(self):
         super().__init__()
         self.id = 241
         self.path = SSHD_CONF
-        self.description = "SSH 最大认证尝试次数(3 次)"
+        # 参数化(0.1.1-11): 认证尝试次数从 policy ssh.max_auth_tries 读取(默认 4,
+        # 与原硬编码 3 对齐为 policy 默认值, 消除代码/policy 两方不一致)
+        tries = _ssh_int_policy("max_auth_tries", 4, 2, 10)
+        self.description = "SSH 最大认证尝试次数(%d 次)" % tries
         self.severity = "medium"
-        self.suggestion = "MaxAuthTries 3, 限制认证尝试防暴力破解"
+        self.suggestion = "MaxAuthTries %d, 限制认证尝试防暴力破解" % tries
 
     def run(self):
-        _sshd_set("MaxAuthTries", "3")
+        _sshd_set("MaxAuthTries", str(_ssh_int_policy("max_auth_tries", 4, 2, 10)))
 
     def recovery(self, backup_path=Initial_dir):
         # 从备份恢复 sshd_config 原始内容(初始有行恢复行,初始无行回到无行;
@@ -110,7 +127,7 @@ class SSH_MAX_AUTH_TRIES(BaseFix):  # SSH 最大认证尝试次数
         run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def check(self):
-        return _sshd_get("MaxAuthTries") == "3"
+        return _sshd_get("MaxAuthTries") == str(_ssh_int_policy("max_auth_tries", 4, 2, 10))
 
     def current_config(self):
         v = _sshd_get("MaxAuthTries")
@@ -148,13 +165,18 @@ class SSH_IDLE_TIMEOUT(BaseFix):  # SSH 空闲超时断开
         super().__init__()
         self.id = 243
         self.path = SSHD_CONF
-        self.description = "SSH 空闲超时断开(300 秒)"
+        # 参数化(0.1.1-11): 空闲超时 2 参数从 policy ssh.idle_interval/idle_count_max
+        # 读取(默认 300s/0 次), run/check/suggestion 统一用同一组参数
+        interval = _ssh_int_policy("idle_interval", 300, 60, 3600)
+        count_max = _ssh_int_policy("idle_count_max", 0, 0, 10)
+        self.description = "SSH 空闲超时断开(%d 秒)" % interval
         self.severity = "medium"
-        self.suggestion = "ClientAliveInterval 300 + ClientAliveCountMax 0, 空闲 300s 断开"
+        self.suggestion = ("ClientAliveInterval %d + ClientAliveCountMax %d, 空闲 %ds 断开"
+                           % (interval, count_max, interval))
 
     def run(self):
-        _sshd_set("ClientAliveInterval", "300")
-        _sshd_set("ClientAliveCountMax", "0")
+        _sshd_set("ClientAliveInterval", str(_ssh_int_policy("idle_interval", 300, 60, 3600)))
+        _sshd_set("ClientAliveCountMax", str(_ssh_int_policy("idle_count_max", 0, 0, 10)))
 
     def recovery(self, backup_path=Initial_dir):
         # 从备份恢复 sshd_config 原始内容(初始有行恢复行,初始无行回到无行;
@@ -163,7 +185,8 @@ class SSH_IDLE_TIMEOUT(BaseFix):  # SSH 空闲超时断开
         run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def check(self):
-        return _sshd_get("ClientAliveInterval") == "300" and _sshd_get("ClientAliveCountMax") == "0"
+        return (_sshd_get("ClientAliveInterval") == str(_ssh_int_policy("idle_interval", 300, 60, 3600))
+                and _sshd_get("ClientAliveCountMax") == str(_ssh_int_policy("idle_count_max", 0, 0, 10)))
 
     def current_config(self):
         interval = _sshd_get("ClientAliveInterval") or "默认"
