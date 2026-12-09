@@ -4663,7 +4663,13 @@ function runImportConfig() {
   if (document.getElementById('impAlert').checked) sections.push('alert');
   if (document.getElementById('impSchedule').checked) sections.push('schedule');
   if (sections.length === 0) { showToast('至少勾选一个导入范围', 'error'); return; }
-  if (!confirm('确定导入配置包吗? 将覆盖对应的现有配置(导入前建议先导出备份)。')) return;
+  // 导入前预览(0.1.1-11 功能优化): 显示将导入的内容统计与变更数, 二次确认
+  const preview = _buildImportPreview(pkg, sections);
+  if (!preview.valid) { showToast(preview.error, 'error'); return; }
+  const confirmMsg = '确定导入配置包吗? 将覆盖对应的现有配置。\n\n' +
+    '📦 导入内容预览:\n' + preview.summary + '\n\n' +
+    '⚠️ 建议先导出当前配置备份。';
+  if (!confirm(confirmMsg)) return;
   const resultEl = document.getElementById('impResult');
   resultEl.innerHTML = '<div class="loading">导入中...</div>';
   api('/api/config-import?sections=' + sections.join(','), {
@@ -4690,6 +4696,47 @@ function runImportConfig() {
     if (e && e.need_login) return;
     resultEl.innerHTML = '<div class="error">导入请求失败</div>';
   });
+}
+
+// 导入前预览构建(0.1.1-11 功能优化): 统计配置包内容并对比当前值的变更数
+function _buildImportPreview(pkg, sections) {
+  if (!pkg || pkg.format !== 'security-baseline-config') {
+    return {valid: false, error: '非法配置包: 缺少 format=security-baseline-config 标识'};
+  }
+  const parts = [];
+  // policy 部分: 统计键数与变更数(与当前 policyData 对比)
+  if (sections.includes('policy') && pkg.policy) {
+    let keyCount = 0, changeCount = 0;
+    const curPolicy = (policyData && policyData.policy) || {};
+    for (const sec in pkg.policy) {
+      const kv = pkg.policy[sec];
+      if (typeof kv !== 'object') continue;
+      for (const k in kv) {
+        keyCount++;
+        const curVal = curPolicy[sec] && curPolicy[sec][k];
+        if (curVal !== kv[k]) changeCount++;
+      }
+    }
+    parts.push('策略配置: ' + keyCount + ' 键(' + changeCount + ' 个与当前值不同将变更)');
+  }
+  // alert 部分: 统计渠道数与规则数
+  if (sections.includes('alert') && pkg.alert_config) {
+    const channels = (pkg.alert_config.channels || {});
+    const rules = (pkg.alert_config.rules || {});
+    const enabledChannels = Object.keys(channels).filter(c => channels[c] && channels[c].enabled).length;
+    parts.push('告警配置: ' + Object.keys(channels).length + ' 渠道(' + enabledChannels + ' 启用), ' +
+      Object.keys(rules).length + ' 规则');
+  }
+  // schedule 部分: 统计任务数
+  if (sections.includes('schedule') && pkg.schedule_jobs) {
+    const jobs = pkg.schedule_jobs || [];
+    const pendingJobs = jobs.filter(j => j && j.status === 'pending').length;
+    parts.push('定时任务: ' + jobs.length + ' 个(' + pendingJobs + ' 待执行)');
+  }
+  if (parts.length === 0) {
+    return {valid: false, error: '配置包无可导入内容(勾选的范围内无数据)'};
+  }
+  return {valid: true, summary: parts.join('\n')};
 }
 
 function loadPolicy() {
