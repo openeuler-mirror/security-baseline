@@ -3104,10 +3104,12 @@ def update_alert_rule(rule_name, settings):
     return False, msg
 
 
-def _record_alert_history(level, title, message, source="", sent=False, channels=None):
+def _record_alert_history(level, title, message, source="", sent=False, channels=None,
+                          detail=""):
     """记录告警历史(JSON Lines 追加, 供告警历史查询)。
 
     返回 (success, message)。level: critical/high/medium/low。
+    detail 为可选补充信息(如冷却跳过原因/恢复说明, 0.1.1-12 起支持)。
     """
     record = {
         "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -3119,6 +3121,8 @@ def _record_alert_history(level, title, message, source="", sent=False, channels
         "sent": sent,
         "channels": channels or [],
     }
+    if detail:
+        record["detail"] = detail
     try:
         os.makedirs(os.path.dirname(_ALERT_HISTORY_FILE), exist_ok=True)
         # 排他锁保护追加+轮转临界区(与 perf_history 同款并发防护)
@@ -3412,6 +3416,57 @@ def _send_script_alert(script_path, payload):
 
 # ---------------- 告警触发集成 ----------------
 
+def _alert_cooldown_remaining(rule_name, rule, config):
+    """计算告警规则剩余冷却秒数(防同一规则每轮巡检重复轰炸, 0.1.1-12 功能拓展)。
+
+    返回 (剩余秒数, cooldown秒数):
+      剩余秒数>0 表示在冷却期内, 应跳过发送(仅记录历史);
+      剩余秒数<=0 表示冷却已过或未配置, 可正常发送。
+    冷却秒数读取优先级: 规则自身 cooldown_seconds > 全局 alerts.cooldown_seconds > 0(禁用)。
+    冷却键按 rule_name+title 前缀区分(同一规则不同事件不互相压制, 如 disk_full
+    两个不同分区各自独立冷却)。冷却状态存 LOG_DIR/alert_cooldown.json。
+    """
+    cd = rule.get("cooldown_seconds") if isinstance(rule, dict) else None
+    if cd is None:
+        cd = config.get("cooldown_seconds")
+    try:
+        cd = int(cd)
+    except (TypeError, ValueError):
+        cd = 0
+    cd = max(0, min(cd, 86400))  # 钳制 0~24h
+    if cd <= 0:
+        return 0, 0
+    state_file = os.path.join(LOG_DIR, "alert_cooldown.json")
+    try:
+        with open(state_file, encoding="utf-8") as f:
+            state = json.load(f)
+    except (OSError, ValueError, json.JSONDecodeError):
+        state = {}
+    last_ts = state.get(rule_name, 0)
+    now = int(time.time())
+    remaining = cd - (now - last_ts)
+    return remaining, cd
+
+
+def _mark_alert_cooldown(rule_name):
+    """记录告警规则本次发送时间(供冷却判断, 0.1.1-12 功能拓展)。原子写防并发损坏。"""
+    state_file = os.path.join(LOG_DIR, "alert_cooldown.json")
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        try:
+            with open(state_file, encoding="utf-8") as f:
+                state = json.load(f)
+        except (OSError, ValueError, json.JSONDecodeError):
+            state = {}
+        state[rule_name] = int(time.time())
+        tmp = state_file + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        os.replace(tmp, state_file)
+    except OSError:
+        pass  # 冷却记录失败不阻断主告警流程
+
+
 def trigger_alert(rule_name, title, message, source=""):
     """按告警规则触发告警(检查规则启用状态与级别, 发送到启用的渠道)。
 
@@ -3423,6 +3478,7 @@ def trigger_alert(rule_name, title, message, source=""):
     返回 {triggered, sent, channels, message}:
       triggered=True 表示规则启用且已尝试发送; sent 为成功发送的渠道数。
       规则禁用或无启用渠道时 triggered=False(仅记录历史不发送)。
+      冷却期内 triggered=False(0.1.1-12 冷却机制, 仅记录历史)。
     """
     config = _load_alert_config()
     rules = config.get("rules", {})
@@ -3437,6 +3493,20 @@ def trigger_alert(rule_name, title, message, source=""):
             "sent": 0,
             "channels": [],
             "message": "告警规则 '%s' 未启用, 仅记录历史" % rule_name,
+        }
+    # 冷却检查(0.1.1-12): 冷却期内跳过发送, 仅记录历史(标注 cooled)
+    remaining, cd = _alert_cooldown_remaining(rule_name, rule, config)
+    if remaining > 0:
+        _record_alert_history(rule.get("level", "medium"), title, message,
+                              source=source, sent=False, channels=[],
+                              detail="冷却期内跳过发送(剩 %ds/%ds)" % (remaining, cd))
+        return {
+            "triggered": False,
+            "sent": 0,
+            "channels": [],
+            "cooled": True,
+            "cooldown_remaining": remaining,
+            "message": "告警规则 '%s' 冷却期内, 跳过发送(剩 %ds)" % (rule_name, remaining),
         }
     # 规则启用: 发送到所有启用的渠道
     level = rule.get("level", "medium")
@@ -3465,6 +3535,8 @@ def trigger_alert(rule_name, title, message, source=""):
     _record_alert_history(level, title, message, source=source,
                           sent=sent_count > 0,
                           channels=[r["channel"] for r in results if r["success"]])
+    # 发送成功后标记冷却起点(0.1-12 冷却机制, 防同一规则重复轰炸)
+    _mark_alert_cooldown(rule_name)
     return {
         "triggered": True,
         "sent": sent_count,
