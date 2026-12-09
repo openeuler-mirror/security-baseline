@@ -465,6 +465,9 @@ tr:hover { background: #f8f9fa; }
           <button class="btn btn-warning" onclick="loadAlertHistory()">📜 告警历史</button>
           <button class="btn btn-success" onclick="runAlertChecks()">🔍 一键巡检</button>
           <button class="btn btn-warning" onclick="restoreAlertConfigBackup()" title="恢复告警配置到上次保存前的备份(改错 webhook URL/脚本路径导致告警失联时救命)">↩️ 恢复备份</button>
+          <button class="btn btn-primary" onclick="exportAlertConfig()" title="导出告警配置为 JSON 文件(多渠道+规则+阈值), 供多机同步或备份">📤 导出配置</button>
+          <button class="btn btn-primary" onclick="importAlertConfig()" title="从 JSON 文件导入告警配置(自动备份当前, 字段白名单+格式校验)">📥 导入配置</button>
+          <input type="file" id="alertConfigFileInput" accept=".json" style="display:none" onchange="_handleAlertConfigFile(this)">
           <span id="alertChannelBadge" class="sec-badge" style="display:none"></span>
           <button class="btn btn-sm btn-warning" onclick="showMaintenanceModal()" title="维护窗口: 指定时长内抑制所有告警发送(运维变更/批量加固防告警风暴)" style="margin-left:8px">🛠️ 维护窗口</button>
         </div>
@@ -3621,6 +3624,48 @@ function restoreAlertConfigBackup() {
     showToast(d.message || d.error, d.error ? 'error' : 'success');
     if (!d.error) loadAlertConfig();
   });
+}
+
+// 告警配置导出(0.1.1-12 功能拓展): 服务端生成 JSON 附件(含 _meta 元信息), 供多机同步/备份
+function exportAlertConfig() {
+  const a = document.createElement('a');
+  a.href = '/api/system/alerts/config/export';
+  a.download = '';  // 文件名由服务端 Content-Disposition 决定
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  showToast('正在导出告警配置(多渠道+规则+阈值)…', 'success');
+}
+
+// 告警配置导入(0.1.1-12 功能拓展): 弹文件选择, 读取后提交服务端校验导入
+function importAlertConfig() {
+  document.getElementById('alertConfigFileInput').click();
+}
+
+function _handleAlertConfigFile(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  if (!confirm('确定从 "' + file.name + '" 导入告警配置吗?\n将自动备份当前配置, 渠道/规则经白名单+格式校验后覆盖。')) {
+    input.value = '';  // 取消则重置 input(允许再次选同一文件)
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    const text = e.target.result;
+    api('/api/system/alerts/config/import', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({config: text})}).then(d => {
+      showToast(d.message || d.error, d.error ? 'error' : 'success');
+      if (!d.error) loadAlertConfig();
+    }).catch(err => {
+      showToast('导入失败: ' + err, 'error');
+    });
+    input.value = '';  // 导入后重置 input
+  };
+  reader.onerror = function() {
+    showToast('读取文件失败', 'error');
+    input.value = '';
+  };
+  reader.readAsText(file);
 }
 
 let alertConfigData = null;
