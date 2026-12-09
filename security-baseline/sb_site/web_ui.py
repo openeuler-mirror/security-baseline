@@ -2431,10 +2431,152 @@ function createSandbox() {
   });
 }
 
+// ============ 隔离环境模拟终端(0.1.1-12 功能拓展) ============
+// 真终端体验: 累积历史输出 / 提示符 / 回车执行 / clear/help/exit / 上下键翻历史
+let _sandboxTerm = { sid: null, history: [], histIdx: -1, lines: [] };
+const _TERM_MAX_LINES = 300;  // 终端缓冲区上限(防长会话 DOM 臃肿)
+
+function _termPrompt() {
+  return 'root@' + (_sandboxTerm.sid || 'sandbox') + ':~# ';
+}
+
+function _termRender() {
+  const el = document.getElementById('execResult');
+  if (!el) return;
+  el.style.display = 'block';
+  // 渲染全部历史行(含命令行与输出行), 滚动到底部
+  el.innerHTML = _sandboxTerm.lines.map(l => {
+    if (l.t === 'cmd') {
+      return '<div style="color:#7dcea0">' + esc(l.s) + '</div>';
+    }
+    if (l.t === 'err') {
+      return '<div style="color:#f1948a">' + esc(l.s) + '</div>';
+    }
+    if (l.t === 'sys') {
+      return '<div style="color:#85c1e9">' + esc(l.s) + '</div>';
+    }
+    return '<div style="white-space:pre-wrap;word-break:break-all">' + esc(l.s) + '</div>';
+  }).join('');
+  el.scrollTop = el.scrollHeight;
+}
+
+function _termPush(type, text) {
+  (text || '').split('\n').forEach(line => {
+    _sandboxTerm.lines.push({ t: type, s: line });
+  });
+  // 缓冲区上限: 超出丢弃最老行
+  if (_sandboxTerm.lines.length > _TERM_MAX_LINES) {
+    _sandboxTerm.lines = _sandboxTerm.lines.slice(-_TERM_MAX_LINES);
+  }
+}
+
 function selectSandbox(sid) {
   document.getElementById('currentSandbox').textContent = sid;
   document.getElementById('sandboxExec').style.display = 'block';
+  // 初始化终端状态并打印欢迎行(0.1.1-12 模拟终端)
+  _sandboxTerm = { sid: sid, history: [], histIdx: -1, lines: [] };
+  _termPush('sys', 'security-baseline 隔离环境模拟终端(沙箱: ' + sid + ')');
+  _termPush('sys', '命令在隔离环境中执行, 不影响宿主机。输入 help 查看可用命令, exit 关闭终端。');
+  _termPush('sys', '');
+  _termRender();
+  const input = document.getElementById('execCommand');
+  if (input) {
+    input.value = '';
+    input.placeholder = '输入命令, 回车执行(help 查看终端命令)';
+    setTimeout(() => input.focus(), 100);
+  }
 }
+
+// 终端本地命令(clear/help/exit)与远程命令(发 /api/sandbox/exec)
+function execInSandbox() {
+  const input = document.getElementById('execCommand');
+  const cmd = (input.value || '').trim();
+  if (!cmd) return;
+  const sid = _sandboxTerm.sid || document.getElementById('currentSandbox').textContent;
+  // 记录到历史(上下键翻阅用)
+  _sandboxTerm.history.push(cmd);
+  _sandboxTerm.histIdx = _sandboxTerm.history.length;
+  input.value = '';
+  // 打印命令行(带提示符)
+  _termPush('cmd', _termPrompt() + cmd);
+  const lower = cmd.toLowerCase();
+  // 本地终端命令(不发后端)
+  if (lower === 'clear') {
+    _sandboxTerm.lines = [];
+    _termRender();
+    return;
+  }
+  if (lower === 'help') {
+    _termPush('sys', '终端内置命令:');
+    _termPush('sys', '  clear   清空终端输出');
+    _termPush('sys', '  help    显示本帮助');
+    _termPush('sys', '  exit    关闭终端(回到沙箱列表)');
+    _termPush('sys', '  history 显示本次会话已执行的命令');
+    _termPush('sys', '其他命令将在隔离环境执行(上下方向键翻阅历史命令)');
+    _termRender();
+    return;
+  }
+  if (lower === 'history') {
+    _sandboxTerm.history.forEach((h, i) => _termPush('out', '  ' + (i + 1) + '  ' + h));
+    _termRender();
+    return;
+  }
+  if (lower === 'exit') {
+    document.getElementById('sandboxExec').style.display = 'none';
+    document.getElementById('currentSandbox').textContent = '';
+    showToast('已关闭沙箱 ' + sid + ' 的终端', 'success');
+    return;
+  }
+  // 远程命令: 发隔离环境执行(输出追加不覆盖)
+  _termPush('sys', '(执行中...)');
+  _termRender();
+  api('/api/sandbox/exec', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({sandbox_id: sid, command: cmd})}).then(d => {
+    // 移除"执行中"占位行
+    if (_sandboxTerm.lines.length && _sandboxTerm.lines[_sandboxTerm.lines.length - 1].s === '(执行中...)') {
+      _sandboxTerm.lines.pop();
+    }
+    if (d.error) {
+      _termPush('err', '[执行失败] ' + d.error);
+    } else {
+      if (d.stdout) _termPush('out', d.stdout.replace(/\n$/, ''));
+      if (d.stderr) _termPush('err', d.stderr.replace(/\n$/, ''));
+      if (d.exit_code !== 0) _termPush('err', '[exit: ' + d.exit_code + ']');
+    }
+    _termRender();
+  }).catch(() => {
+    if (_sandboxTerm.lines.length && _sandboxTerm.lines[_sandboxTerm.lines.length - 1].s === '(执行中...)') {
+      _sandboxTerm.lines.pop();
+    }
+    _termPush('err', '[请求失败] 无法连接沙箱服务');
+    _termRender();
+  });
+}
+
+// 终端键盘事件: 回车执行, 上下键翻阅历史(0.1.1-12 模拟终端)
+document.addEventListener('keydown', function(e) {
+  const input = document.getElementById('execCommand');
+  if (!input || document.activeElement !== input) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    execInSandbox();
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (_sandboxTerm.histIdx > 0) {
+      _sandboxTerm.histIdx--;
+      input.value = _sandboxTerm.history[_sandboxTerm.histIdx] || '';
+    }
+  } else if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (_sandboxTerm.histIdx < _sandboxTerm.history.length - 1) {
+      _sandboxTerm.histIdx++;
+      input.value = _sandboxTerm.history[_sandboxTerm.histIdx] || '';
+    } else {
+      _sandboxTerm.histIdx = _sandboxTerm.history.length;
+      input.value = '';
+    }
+  }
+});
 
 function destroySandbox(sid) {
   if (!confirm('确定销毁隔离环境 ' + sid + ' 吗?')) return;
