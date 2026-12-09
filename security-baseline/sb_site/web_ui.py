@@ -954,11 +954,31 @@ function showLoginOverlay() {
     '<div class="form-group"><label>密码</label><input id="loginPass" type="password" autocomplete="current-password" placeholder="密码"></div>' +
     '<div id="loginError" class="login-error"></div>' +
     '<button class="btn btn-primary login-btn" onclick="doLogin()">登 录</button>' +
+    // 忘记密码指引(0.1.1-12 功能拓展): 展示 CLI 重置命令, 默认折叠避免干扰;
+    // 点击展开显示命令(用户复制到 root 终端执行即可重置, 无需改 users.json)
+    '<div style="margin-top:14px;text-align:center">' +
+    '<span onclick="document.getElementById(\'forgotPwdHint\').style.display=document.getElementById(\'forgotPwdHint\').style.display===\'none\'?\'block\':\'none\'" style="cursor:pointer;color:#7f8c8d;font-size:12px;text-decoration:underline">忘记密码?</span>' +
+    '<div id="forgotPwdHint" style="display:none;margin-top:10px;background:#f8f9fa;border:1px solid #ecf0f1;border-radius:6px;padding:10px;text-align:left">' +
+    '<div style="font-size:12px;color:#555;margin-bottom:6px">在服务器上以 root 执行以下命令重置密码:</div>' +
+    '<code id="forgotPwdCmd" style="display:block;background:#2c3e50;color:#a9dfbf;padding:8px 10px;border-radius:4px;font-size:12px;word-break:break-all;cursor:pointer" onclick="_copyForgotCmd(this)" title="点击复制命令">security-baseline --mode set-password --opt admin</code>' +
+    '<div style="font-size:11px;color:#95a5a6;margin-top:6px">按提示输入新密码(至少 8 位), 立即生效; 或一次性指定: <code style="background:#eee;padding:1px 4px;border-radius:3px">--opt admin:新密码</code></div>' +
+    '</div></div>' +
     '</div>';
   overlay.style.display = 'flex';
   // 回车提交登录
   document.getElementById('loginPass').onkeydown = (e) => { if (e.key === 'Enter') doLogin(); };
   setTimeout(() => document.getElementById('loginUser').focus(), 100);
+}
+
+// 忘记密码命令复制(0.1.1-12 功能拓展): 点击命令复制到剪贴板
+function _copyForgotCmd(el) {
+  const text = el.textContent;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => {
+      el.style.background = '#27ae60';
+      setTimeout(() => { el.style.background = '#2c3e50'; }, 600);
+    }).catch(() => {});
+  }
 }
 
 function doLogin() {
