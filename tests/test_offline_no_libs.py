@@ -39,10 +39,11 @@ for lib in ("psutil", "requests", "yaml", "rich"):
     except ImportError:
         pass
 
-# 插入 security-baseline 子包目录
-_src = os.path.join(os.environ["SB_SRC"], )
-for s in ("sb_base", "sb_extra", "sb_improve", "sb_site"):
-    sys.path.insert(0, os.path.join(_src, s))
+# 插入 security-baseline 全部源码目录(sb_base 已再分组, 递归加入保持平铺 import 可用)
+_src = os.environ["SB_SRC"]
+for _dirpath, _dirnames, _files in os.walk(_src):
+    _dirnames[:] = [d for d in _dirnames if d != "__pycache__"]
+    sys.path.insert(0, _dirpath)
 
 results = []
 

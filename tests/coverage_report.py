@@ -13,7 +13,10 @@ import time
 import importlib.util
 
 # 把被测代码目录加入 path(security-baseline/security-baseline/)
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'security-baseline'))
+_SRC = os.path.join(os.path.dirname(__file__), "..", "security-baseline")
+for _dirpath, _dirnames, _files in os.walk(_SRC):
+    _dirnames[:] = [d for d in _dirnames if d != "__pycache__"]
+    sys.path.insert(0, _dirpath)
 
 
 def discover_tests(test_dir):

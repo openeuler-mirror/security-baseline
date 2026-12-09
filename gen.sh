@@ -54,7 +54,7 @@ echo "==> 校验 tarball 顶层结构与关键文件"
 tar -tf "$TARBALL" | head -5
 echo "..."
 for f in \
-  "$TOP_DIR/security-baseline/sb_base/main.py" \
+  "$TOP_DIR/security-baseline/sb_base/cli/main.py" \
   "$TOP_DIR/security-baseline/sb_extra/account_fixed_ext.py" \
   "$TOP_DIR/security-baseline/sb_improve/sysadmin.py" \
   "$TOP_DIR/security-baseline/sb_site/web_api.py" \

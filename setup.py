@@ -24,14 +24,24 @@ with open('requirements.txt', 'r', encoding='utf-8') as f:
 with open('requirements-dev.txt', 'r', encoding='utf-8') as f:
     dev_requirements = [line.strip() for line in f if line.strip() and not line.startswith('#')]
 
-# 版本号(从 security-baseline.spec 提取)
-version = '0.1.1-8'
-if os.path.exists('security-baseline.spec'):
+# 版本号: 权威源是 sb_base/cli/main.py 的 VERSION 常量("主-修订"完整形式);
+# 回退从 security-baseline.spec 的 Version: 字段提取(仅主版本, 无修订号)。
+version = None
+_version_file = os.path.join('security-baseline', 'sb_base', 'cli', 'main.py')
+if os.path.exists(_version_file):
+    with open(_version_file, 'r', encoding='utf-8') as f:
+        for line in f:
+            if line.startswith('VERSION'):
+                version = line.split('=', 1)[1].strip().strip('"').strip("'")
+                break
+if version is None and os.path.exists('security-baseline.spec'):
     with open('security-baseline.spec', 'r', encoding='utf-8') as f:
         for line in f:
             if line.startswith('Version:'):
                 version = line.split(':', 1)[1].strip()
                 break
+if version is None:
+    version = '0.1.1'  # 最终兜底(不应到达: main.py 与 spec 均在仓库内)
 
 setup(
     # 包名
