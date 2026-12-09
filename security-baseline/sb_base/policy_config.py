@@ -27,7 +27,9 @@ DEFAULT_POLICY = {
         "min_days": 1,            # 口令最短使用期限(天)
         "warn_age": 7,            # 到期前提醒天数
         "history": 5,             # 禁止使用最近 N 次旧口令
-        "min_class": 3,           # 口令复杂度类别数(大写/小写/数字/特殊)
+        "min_class": 4,           # 口令复杂度强制类别数(4=大小写/数字/特殊全要; 3=不强制特殊;
+                                  #  2=再不强制数字; 1=仅大小写。默认 4 与原硬编码一致)
+        "difok": 3,               # 新旧口令最少不同字符数(pam_pwquality difok, 1~10)
     },
     "login_lock": {
         "deny": 5,                # 连续失败 N 次锁定
@@ -94,8 +96,11 @@ POLICY_ITEM_BINDING = {
         "id": 5, "name": "PASSWD_HISTORY", "desc": "禁止使用最近 N 次旧口令",
         "unit": "次", "min": 0, "max": 24, "type": "int"},
     "password.min_class": {
-        "id": 4, "name": "PASSWD_COMPLEXITY", "desc": "口令复杂度类别数",
+        "id": 5, "name": "SET_CRACK", "desc": "口令复杂度强制类别数(4=四类全要/3=不强制特殊字符)",
         "unit": "类", "min": 1, "max": 4, "type": "int"},
+    "password.difok": {
+        "id": 5, "name": "SET_CRACK", "desc": "新旧口令最少不同字符数(pam_pwquality difok)",
+        "unit": "字符", "min": 1, "max": 10, "type": "int"},
     "login_lock.deny": {
         "id": 6, "name": "LOGIN_LOCK", "desc": "连续失败 N 次锁定",
         "unit": "次", "min": 3, "max": 10, "type": "int"},

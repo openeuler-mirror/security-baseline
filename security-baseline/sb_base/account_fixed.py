@@ -329,31 +329,68 @@ class REBUILD_FILE(
 
 class SET_CRACK(
     BaseFix
-):  # 设置密码组成限制,difok新密码必须和旧密码3位不同,密码组成必须有大小写字母,数字,特殊符号
+):  # 设置密码组成限制(参数化: 复杂度类别数/difok 从 policy password.* 读取)
     def __init__(self):
         super().__init__()
         self.id = 5
         self.path = "/etc/pam.d/system-auth"
         self.description = "用户密码组成相关设定"
         self.severity = "medium"
-        self.suggestion = "启用密码复杂度: 至少包含大小写字母/数字/特殊字符中的三类"
+        # 参数化(0.1.1-11): 复杂度 2 参数从 policy password.min_class/difok 读取,
+        # run/check/suggestion 统一用同一组参数(配置不一致时按配置执行与判定)
+        p = self._crack_policy()
+        self.suggestion = ("启用密码复杂度: 强制 %d 类字符组合 + 新旧密码至少 %d 位不同"
+                           % (p["min_class"], p["difok"]))
+
+    @staticmethod
+    def _crack_policy():
+        """读取密码复杂度参数(policy password.min_class/difok, 类型守卫 + 范围钳制 + 默认兜底)。
+        返回 {min_class, difok}。min_class: 4=四类全要/3=不强制特殊/2=再不强制数字/1=仅大小写。"""
+        result = {"min_class": 4, "difok": 3}
+        try:
+            from policy_config import get_policy
+            for key, (lo, hi) in (("min_class", (1, 4)), ("difok", (1, 10))):
+                val = get_policy("password.%s" % key, result[key])
+                if isinstance(val, bool) or not isinstance(val, (int, float)):
+                    continue
+                result[key] = max(lo, min(int(val), hi))
+        except Exception:
+            pass  # policy 读取失败全用默认(保证加固可用)
+        return result
+
+    @staticmethod
+    def _build_crack_line(p):
+        """按复杂度参数构造 pam_pwquality 配置行(查表法, 消除分支冗余)。
+        credit=-1 表示该类至少出现 1 个; min_class 控制强制类别数:
+          4: dcredit+lcredit+ucredit+ocredit 全强制(四类全要)
+          3: 去 ocredit(大小写+数字, 特殊字符可选)
+          2: 去 dcredit+ocredit(仅大小写, 数字/特殊可选)
+          1: 无 credit 强制(仅 difok 约束新旧差异)
+        排序固定(difok 在前, credit 按 d/l/u/o 顺序, 与历史配置格式一致
+        便于 check 精确匹配; min_class=4 必须与原硬编码行完全一致)。"""
+        credit_table = {
+            4: ["dcredit=-1", "lcredit=-1", "ucredit=-1", "ocredit=-1"],
+            3: ["dcredit=-1", "lcredit=-1", "ucredit=-1"],
+            2: ["lcredit=-1", "ucredit=-1"],
+            1: [],
+        }
+        credits = credit_table.get(p["min_class"], credit_table[4])
+        line = "password    requisite     pam_pwquality.so difok=%d" % p["difok"]
+        if credits:
+            line += " " + " ".join(credits)
+        return line
 
     def run(self):
         # 先备份 system-auth, recovery 恢复原始行(而非删除,
         # 避免初始已有自定义复杂度配置时被删行导致状态不一致)
         backup_file(Initial_dir, self.path)
+        p = self._crack_policy()
+        target = self._build_crack_line(p)  # run 时重读 policy(支持热更新)
         flag = grep_find("^password    requisite     pam_pwquality.so", self.path)
         if flag != []:  # 若检测到满足的行,直接替换后取值即可
-            sed_replace(
-                flag[0],
-                "password    requisite     pam_pwquality.so difok=3 dcredit=-1 lcredit=-1 ucredit=-1 ocredit=-1",
-                self.path,
-            )  # 核实credit
+            sed_replace(flag[0], target, self.path)  # 核实credit
         else:  # 若检测不到,则添加需求的行
-            append_line(
-                "password    requisite     pam_pwquality.so difok=3 dcredit=-1 lcredit=-1 ucredit=-1 ocredit=-1",
-                self.path,
-            )
+            append_line(target, self.path)
 
     def recovery(self, backup_path=Initial_dir):
         # 从备份恢复原始 system-auth 内容(初始有行则恢复该行原参数,
@@ -361,14 +398,11 @@ class SET_CRACK(
         reset_file(backup_path, self.path)
 
     def check(self):
+        # 参数化判定: 目标行从 policy 构造(与 run() 同一组参数), 系统含该行即通过
+        p = self._crack_policy()
+        target = self._build_crack_line(p)
         flag = True
-        if (
-            grep_find(
-                "^password    requisite     pam_pwquality.so difok=3 dcredit=-1 lcredit=-1 ucredit=-1 ocredit=-1",
-                self.path,
-            )
-            == []
-        ):
+        if grep_find("^" + target, self.path) == []:
             flag = False
         return flag
 
