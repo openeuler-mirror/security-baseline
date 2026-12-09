@@ -483,25 +483,50 @@ class AUDITD_ENABLED(BaseFix):  # 等保 8.1.4.3 a) 审计服务启用
         run_shell("systemctl stop auditd >/dev/null 2>&1", False)
 
 
+def _djb_audit_int_policy(key, default, lo, hi):
+    """读取 audit 数值策略(policy audit.*, 类型守卫 + 范围钳制 + 默认兜底)。
+    供 AUDIT_LOG_ROTATION 参数化(0.1.1-11): run/check/suggestion 统一用同一参数,
+    与内置 AUDIT_LOG_ROTATE #291 同源(audit.* 键复用)。"""
+    try:
+        from policy_config import get_policy
+        val = get_policy("audit.%s" % key, default)
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return default
+        return max(lo, min(int(val), hi))
+    except Exception:
+        return default  # policy 读取失败回退默认(保证加固可用)
+
+
 class AUDIT_LOG_ROTATION(BaseFix):  # 等保 8.1.4.3 c) 审计记录保护
     def __init__(self):
         super().__init__()
         self.id = 370
         self.path = AUDITD_CONF
-        self.description = "等保2.0: 审计日志轮转保留不少于6个月"
+        # 参数化(0.1.1-11): 轮转 2 参数从 policy audit.max_log_file/num_logs 读取
+        # (与内置 AUDIT_LOG_ROTATE #291 同源, 两处审计轮转一致)
+        max_file = _djb_audit_int_policy("max_log_file", 100, 10, 1024)
+        num_logs = _djb_audit_int_policy("num_logs", 180, 2, 1024)
+        self.description = "等保2.0: 审计日志轮转(%dMB × %d 份防覆盖丢失)" % (max_file, num_logs)
         self.severity = "medium"
-        self.suggestion = "auditd num_logs/max_log_file 设置, 防日志被覆盖丢失"
+        self.suggestion = "auditd num_logs=%d/max_log_file=%d 设置, 防日志被覆盖丢失" % (
+            num_logs, max_file)
 
     def check(self):
         if not _file_exists(AUDITD_CONF):
             return False
-        return bool(grep_find("^num_logs", AUDITD_CONF)) and \
-            bool(grep_find("^max_log_file", AUDITD_CONF))
+        # 参数化判定: 阈值从 policy 读取(与 run 同一参数), 两参数均达目标值才通过
+        max_file = _djb_audit_int_policy("max_log_file", 100, 10, 1024)
+        num_logs = _djb_audit_int_policy("num_logs", 180, 2, 1024)
+        return bool(grep_find("^num_logs = %d" % num_logs, AUDITD_CONF)) and \
+            bool(grep_find("^max_log_file = %d" % max_file, AUDITD_CONF))
 
     def run(self):
         if _file_exists(AUDITD_CONF):
-            _set_kv(AUDITD_CONF, "max_log_file", "100", sep=" = ")
-            _set_kv(AUDITD_CONF, "num_logs", "180", sep=" = ")
+            # run 时重读 policy(支持热更新)
+            max_file = _djb_audit_int_policy("max_log_file", 100, 10, 1024)
+            num_logs = _djb_audit_int_policy("num_logs", 180, 2, 1024)
+            _set_kv(AUDITD_CONF, "max_log_file", str(max_file), sep=" = ")
+            _set_kv(AUDITD_CONF, "num_logs", str(num_logs), sep=" = ")
             _set_kv(AUDITD_CONF, "max_log_file_action", "ROTATE", sep=" = ")
             run_shell("systemctl restart auditd >/dev/null 2>&1", False)
 
