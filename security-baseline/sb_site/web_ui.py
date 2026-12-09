@@ -1135,8 +1135,16 @@ function updateUserBadge() {
 
 // 检查当前登录状态(页面加载时): 已登录显示用户徽章, 未登录显示登录覆盖层
 function checkLoginStatus() {
-  fetch('/api/current-user', {credentials: 'same-origin'}).then(r => {
+  // 长期 token 优先(0.1.1-12 浏览器授权): 有则带 Authorization header,
+  // 刷新页面时用长期 token 自动登录(不再依赖 8h Cookie 会话, 刷新不失效);
+  // 无长期 token 回退 Cookie 会话(same-origin)。
+  const headers = {};
+  const longToken = _getLongToken();
+  if (longToken) headers['Authorization'] = 'Bearer ' + longToken;
+  fetch('/api/current-user', {credentials: 'same-origin', headers: headers}).then(r => {
     if (r.status === 401) {
+      // 长期 token 失效(被吊销/过期): 清除本地存储, 避免带着坏 token 反复 401
+      if (longToken) _setLongToken('');
       showLoginOverlay();
       return;
     }
