@@ -1490,8 +1490,20 @@ function viewItemPlan(id) {
       '<p><b>危害等级:</b> <span class="badge ' + d.severity + '">' + d.severity + '</span> ' +
       '<b>当前状态:</b> <span class="badge ' + (d.satisfied ? 'ok' : 'fail') + '">' + (d.satisfied ? '满足' : '未通过') + '</span></p>' +
       '<p><b>加固建议:</b> ' + (d.suggestion || '-') + '</p>' +
-      '<p><b>当前配置:</b> <code>' + (d.current_config || '-') + '</code></p>' +
-      '<h4>将修改的配置(' + d.change_plan.length + ' 项):</h4><ul>';
+      '<p><b>当前配置:</b> <code>' + (d.current_config || '-') + '</code></p>';
+    // 参数来源显示(0.1.1-11 功能优化): 参数化项显示"此参数由 policy X 控制, 当前值 Y"
+    const policyKeys = d.policy_keys || [];
+    if (policyKeys.length > 0) {
+      html += '<div style="background:#eff6fd;border-left:4px solid #3498db;padding:10px 14px;border-radius:4px;font-size:13px;margin:10px 0">' +
+        '<b>⚙️ 参数来源(policy 可调):</b><ul style="margin:6px 0 0 18px;padding:0">';
+      policyKeys.forEach(pk => {
+        const rangeText = (pk.min !== null && pk.max !== null) ? '(范围 ' + pk.min + '~' + pk.max + (pk.unit ? ' ' + pk.unit : '') + ')' : '';
+        html += '<li style="margin:3px 0"><code>' + esc(pk.key) + '</code> = <b>' + esc(String(pk.value)) + '</b>' +
+          (pk.unit ? ' ' + esc(pk.unit) : '') + ' <span style="color:#7f8c8d;font-size:12px">' + esc(pk.desc || '') + ' ' + rangeText + '</span></li>';
+      });
+      html += '</ul><div style="font-size:12px;color:#7f8c8d;margin-top:6px">修改路径: 策略配置 tab → 搜索对应键 → 编辑</div></div>';
+    }
+    html += '<h4>将修改的配置(' + d.change_plan.length + ' 项):</h4><ul>';
     if (d.change_plan.length === 0) html += '<li style="color:#95a5a6">(无配置文件修改, 仅命令操作)</li>';
     d.change_plan.forEach(p => {
       html += '<li><code>' + esc(p.file) + '</code> <span class="badge medium">' + esc(p.action) + '</span><br>' +
