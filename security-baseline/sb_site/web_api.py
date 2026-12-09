@@ -789,6 +789,93 @@ def api_snapshot_delete(request):
         return _error("删除快照失败: %s" % e, 500)
 
 
+@route("GET", "/api/snapshots/export")
+def api_snapshot_export(request):
+    """导出快照为 tar.gz 附件下载(0.1.1-12, 跨机迁移/离线归档)。
+
+    查询参数: id 快照 ID(必填)
+    返回 application/gzip + Content-Disposition 附件下载;
+    归档自包含(meta.json + files/*), 导入端不依赖原机任何状态。
+    """
+    snap_id = request.query_get("id", "").strip()
+    if not snap_id:
+        return _error("缺少必填参数 id(快照 ID)", 400)
+    try:
+        import snapshot as snap
+        import tempfile
+        # 导出到临时文件再读回(export_snapshot 写文件; 内存小机器不宜直接 BytesIO 大归档)
+        tmp_dir = tempfile.mkdtemp(prefix="snap-export-")
+        dest = os.path.join(tmp_dir, "snapshot-%s.tar.gz" % snap_id)
+        ok, path_or_err, fc = snap.export_snapshot(snap_id, dest)
+        if not ok:
+            status = 404 if "不存在" in path_or_err else 500
+            return _error(path_or_err, status)
+        with open(dest, "rb") as f:
+            payload = f.read()
+        try:
+            os.remove(dest)
+            os.rmdir(tmp_dir)
+        except OSError:
+            pass
+        from web_server import Response
+        resp = Response(200, payload, "application/gzip")
+        resp.headers["Content-Disposition"] = 'attachment; filename="snapshot-%s.tar.gz"' % snap_id
+        return resp
+    except Exception as e:
+        return _error("导出快照失败: %s" % e, 500)
+
+
+@route("POST", "/api/snapshots/import")
+def api_snapshot_import(request):
+    """从 tar.gz 归档导入快照(0.1.1-12, 跨机迁移/离线还原)。
+
+    请求体 JSON: {"data": "<base64 编码的 tar.gz>", "new_id": "可选自定义 ID",
+                  "overwrite": false}
+    用 base64 而非原始二进制 body: 框架的 request.body 是 utf-8 解码字符串
+    (errors=replace), 二进制会被替换字符破坏(实测 gzip 魔数 0x1f 0x8b 里的
+    0x8b 不是合法 utf-8 起始字节); base64 仅 ASCII 无损。
+    32MB body 上限对应约 24MB 原始归档, 快照通常远小于此。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败", 400)
+    data_b64 = body.get("data", "")
+    if not data_b64:
+        return _error("缺少必填字段 data(base64 编码的 tar.gz)", 400)
+    if len(data_b64) > 34 * 1024 * 1024:
+        return _error("归档过大(base64 后最大 32MB)", 400)
+    import base64
+    try:
+        payload = base64.b64decode(data_b64, validate=True)
+    except (ValueError, TypeError) as e:
+        return _error("base64 解码失败: %s" % e, 400)
+    try:
+        import snapshot as snap
+        import tempfile
+        # import_snapshot 从文件读; 写临时文件(0600, 用完即删)
+        fd, tmp_path = tempfile.mkstemp(prefix="snap-import-", suffix=".tar.gz")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(payload)
+            ok, sid_or_err, restored = snap.import_snapshot(
+                tmp_path, new_id=body.get("new_id") or None,
+                overwrite=bool(body.get("overwrite")))
+        finally:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        if ok:
+            return _json({"success": True, "snapshot_id": sid_or_err,
+                          "restored_files": restored,
+                          "message": "快照导入成功: %s (%d 个文件)" % (sid_or_err, restored)})
+        status = 400 if any(k in sid_or_err for k in ("非法", "缺少", "解析", "不存在", "穿越", "逃逸")) else 500
+        return _error(sid_or_err, status)
+    except Exception as e:
+        return _error("导入快照失败: %s" % e, 500)
+
+
 @route("GET", "/api/snapshots/file-content")
 def api_snapshot_file_content(request):
     """读取快照中单个文件的备份内容(0.1.1-11 功能优化)。
