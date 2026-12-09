@@ -571,6 +571,10 @@ tr:hover { background: #f8f9fa; }
       <div class="sysadmin-section">
         <h3>🛡️ auditd 审计策略 <button class="btn btn-sm btn-warning" onclick="loadAuditdConfig()" style="margin-left:10px">🔄</button>
           <span id="auditdStatusBadge" style="margin-left:8px;font-size:12px"></span></h3>
+        <div class="actions" style="margin-bottom:8px">
+          <button class="btn btn-warning btn-sm" onclick="restoreAuditdBackup()" title="恢复 auditd.conf 到上次修改前的备份(改错配置导致审计丢失时救命)">↩️ 恢复上次备份</button>
+          <span style="font-size:12px;color:#7f8c8d;margin-left:8px">配置修改前自动备份到 auditd.conf.bak</span>
+        </div>
         <div id="auditdConfigTable"><div class="loading">加载中...</div></div>
       </div>
       <div class="sysadmin-section">
@@ -2640,6 +2644,16 @@ function saveAuditdValue(key) {
       hideModal();
       loadAuditdConfig();
     }
+  });
+}
+
+// 恢复 auditd.conf 到上次备份(0.1.1-11 功能优化)
+function restoreAuditdBackup() {
+  if (!confirm('确定恢复 auditd 配置到上次备份吗?\n将覆盖当前配置(改错配置导致审计丢失时使用)。')) return;
+  api('/api/system/auditd/restore-backup', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) loadAuditdConfig();
   });
 }
 

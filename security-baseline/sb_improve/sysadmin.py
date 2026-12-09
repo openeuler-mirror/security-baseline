@@ -4034,3 +4034,35 @@ def restore_sysctl_baseline(keys=None, persist=True):
         "total": len(targets),
         "persist": persist,
     }
+
+
+def restore_auditd_backup():
+    """恢复 auditd.conf 的上次备份(.bak 文件, set_auditd_config 写入前自动创建)。
+
+    返回 (success, message)。用于改错 auditd 配置(如日志写满动作设错导致审计丢失)
+    后一键回滚到上次修改前的状态。高危操作记录审计日志。
+    """
+    bak = _AUDITD_CONF + ".bak"
+    if not os.path.exists(bak):
+        return False, "无备份文件(%s), 无法恢复(备份在首次修改配置时自动创建)" % bak
+    if not os.path.exists(_AUDITD_CONF):
+        return False, "auditd 配置文件不存在: %s" % _AUDITD_CONF
+    try:
+        import shutil
+        shutil.copy2(bak, _AUDITD_CONF)
+        # 重启 auditd 生效
+        restart_msg = "已重启 auditd 生效"
+        try:
+            _run("systemctl restart auditd >/dev/null 2>&1")
+        except Exception:
+            restart_msg = "配置已恢复, 请手动重启 auditd 生效"
+        # 审计日志
+        try:
+            import audit_log
+            audit_log.record("restore_auditd_backup", 0, "success",
+                             detail="恢复 auditd.conf 上次备份")
+        except Exception:
+            pass
+        return True, "auditd 配置已恢复到上次备份, %s" % restart_msg
+    except (IOError, OSError) as e:
+        return False, "恢复备份失败: %s" % e
