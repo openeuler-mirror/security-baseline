@@ -4094,7 +4094,18 @@ function loadAlertHistory(level) {
       html += '<table><thead><tr><th>时间</th><th>级别</th><th>标题</th><th>内容</th><th>来源</th><th>发送状态</th><th>操作</th></tr></thead><tbody>';
       history.forEach((h, idx) => {
         const levelBadge = _alertLevelBadge(h.level);
-        const sentBadge = h.sent ? '<span class="badge ok">已发送</span>' : '<span class="badge medium">未发送</span>';
+        // 发送状态徽章(0.1.1-12 功能优化): 区分已发送/冷却抑制/维护抑制/未发送,
+        // 依据 detail 关键字识别抑制原因(冷却/维护), 让运维看懂“未发送”的具体原因。
+        let sentBadge;
+        if (h.sent) {
+          sentBadge = '<span class="badge ok">已发送</span>';
+        } else if (h.detail && h.detail.indexOf('冷却') !== -1) {
+          sentBadge = '<span class="badge" style="background:#dfe6e9;color:#636e72" title="' + esc(h.detail) + '">❄️ 冷却抑制</span>';
+        } else if (h.detail && (h.detail.indexOf('维护') !== -1 || h.detail.indexOf('抑制') !== -1)) {
+          sentBadge = '<span class="badge" style="background:#fff3cd;color:#856404" title="' + esc(h.detail) + '">🛠️ 维护抑制</span>';
+        } else {
+          sentBadge = '<span class="badge medium">未发送</span>';
+        }
         html += '<tr><td style="font-size:12px">' + (h.ts || '-') + '</td>' +
           '<td>' + levelBadge + '</td>' +
           '<td style="font-size:12px">' + (h.title || '-').substring(0, 30) + '</td>' +
