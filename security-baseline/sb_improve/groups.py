@@ -274,6 +274,9 @@ def _load_custom_groups():
                 "description": str(group.get("description", "自定义分组")),
                 "items": [int(i) for i in group["items"] if isinstance(i, int)],
                 "parent": group.get("parent"),
+                # 保留 _customized 标记(0.1.1-12 功能拓展): 内置分组被覆盖后该标记为 True,
+                # 前端据此显示"内置·已自定义"徽章; 不保留会丢失覆盖状态(本轮单元测试踩坑)
+                "_customized": bool(group.get("_customized", False)),
             }
     merged = dict(BUILTIN_GROUPS)
     merged.update(custom)
@@ -331,7 +334,8 @@ def list_groups():
     result = []
     for name, group in _load_custom_groups().items():
         ids = group_items(name, include_parent=False)
-        result.append((name, group["description"], len(ids), ids, group.get("parent")))
+        result.append((name, group["description"], len(ids), ids, group.get("parent"),
+                       group.get("_customized", False)))
     return result
 
 
@@ -405,20 +409,44 @@ def create_group(name, description="", items=None, parent=None):
 
 
 def update_group(name, description=None, items=None, parent=None):
-    """修改自定义分组(只改自定义分组, 内置分组只读)。"""
-    if name in BUILTIN_GROUPS:
-        return False, "内置分组 '%s' 只读, 不能修改" % name
+    """修改分组(0.1.1-12 功能拓展: 内置分组除 default 外支持编辑覆盖)。
+
+    规则:
+      - default 分组永远只读(它是兜底全量集, 改了会破坏"默认全部加固"语义);
+      - 其余内置分组(account/network/ssh 等)支持编辑: 修改写入自定义文件
+        覆盖内置定义(_load_custom_groups 天然支持同名覆盖), 等效于
+        "自定义该内置分组的成员";
+      - 自定义分组直接改(原逻辑)。
+    内置分组被覆盖后: 前端/详情接口标记为"已自定义"(区分原生内置与覆盖版)。
+    """
+    if name == "default":
+        return False, "default 分组是兜底全量集, 只读不可修改(其余内置分组可编辑覆盖)"
+    is_builtin = name in BUILTIN_GROUPS
     with file_lock(CUSTOM_GROUP_FILE):
         data = _load_custom_file()
-        if name not in data:
+        if name not in data and not is_builtin:
             return False, "分组 '%s' 不存在, 用 create_group 创建" % name
+        # 内置分组编辑: 以内置定义为基线写入自定义文件(覆盖), 保留未修改字段
+        if is_builtin and name not in data:
+            builtin = BUILTIN_GROUPS[name]
+            data[name] = {
+                "description": builtin.get("description", ""),
+                "items": list(builtin.get("items", [])),
+                "parent": builtin.get("parent"),
+                "_customized": True,  # 标记: 该内置分组已被自定义覆盖
+            }
         if description is not None:
             data[name]["description"] = description
         if items is not None:
             data[name]["items"] = _sanitize_item_ids(items)
         if parent is not None:
             data[name]["parent"] = parent
+        # 内置分组被编辑后始终带覆盖标记(即使只改描述)
+        if is_builtin:
+            data[name]["_customized"] = True
         _save_custom_file(data)
+    if is_builtin:
+        return True, "内置分组 '%s' 已自定义覆盖(成员/描述已修改, 覆盖内置定义)" % name
     return True, "分组 '%s' 已更新" % name
 
 

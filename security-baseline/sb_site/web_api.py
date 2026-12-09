@@ -4855,7 +4855,7 @@ def api_groups_list(request):
     try:
         import groups as _groups
         result = []
-        for name, desc, count, ids, parent in _groups.list_groups():
+        for name, desc, count, ids, parent, customized in _groups.list_groups():
             result.append({
                 "name": name,
                 "description": desc,
@@ -4863,6 +4863,7 @@ def api_groups_list(request):
                 "items": ids,
                 "parent": parent,
                 "builtin": name in _groups.BUILTIN_GROUPS,
+                "customized": customized,
             })
         return _json({"groups": result, "total": len(result)})
     except Exception as e:
@@ -4924,10 +4925,12 @@ def api_group_update(request):
     body = request.json() or {}
     try:
         import groups as _groups
-        # 内置分组保护(0.1.1-12): 拒绝改成员(只许改描述), 防"改了被代码覆盖"的困惑
-        if name in _groups.BUILTIN_GROUPS and body.get("items") is not None:
-            return _error("内置分组 '%s' 的成员由代码定义, 不可修改(只能改描述); "
-                          "如需自定义成员组合, 请新建自定义分组" % name, 400)
+        # 内置分组编辑(0.1.1-12 功能拓展): default 只读(兜底全量集), 其余内置分组
+        # 支持编辑——修改写入自定义文件覆盖内置定义(_load_custom_groups 同名覆盖);
+        # 后端这里只拦截 default, 其余交给 update_group 处理覆盖逻辑
+        if name == "default" and body.get("items") is not None:
+            return _error("default 分组是兜底全量集, 只读不可修改; "
+                          "其余内置分组(account/network/ssh 等)支持编辑覆盖", 400)
         ok, msg = _groups.update_group(
             name,
             description=body.get("description"),
