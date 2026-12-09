@@ -699,6 +699,14 @@ tr:hover { background: #f8f9fa; }
 <div class="modal" id="scheduleModal">
   <div class="modal-content">
     <h3>创建定时任务</h3>
+    <!-- 快捷模板(0.1.1-11 功能优化): 一键填充常用场景 -->
+    <div style="margin-bottom:12px;padding:8px;background:#f0fdf4;border-left:4px solid #27ae60;border-radius:4px;font-size:12px">
+      <div style="color:#555;margin-bottom:6px">⚡ 快捷模板(点击填充):</div>
+      <button class="btn btn-sm" onclick="applyScheduleTemplate('cancel-1h')" title="1 小时后取消全部加固(临时试用回滚)">1小时后取消</button>
+      <button class="btn btn-sm" onclick="applyScheduleTemplate('restore-daily')" title="每天 2 点全量恢复加固(每日自动巡检)">每日2点巡检</button>
+      <button class="btn btn-sm" onclick="applyScheduleTemplate('cancel-30m')" title="30 分钟后取消全部加固(快速临时试用)">30分钟后取消</button>
+      <button class="btn btn-sm" onclick="applyScheduleTemplate('restore-weekly')" title="每周日 3 点全量恢复加固(每周自动巡检)">每周巡检</button>
+    </div>
     <div class="form-group">
       <label>动作类型</label>
       <select id="schedAction">
@@ -2113,6 +2121,45 @@ function readSandboxFile() {
 }
 function showScheduleModal() { document.getElementById('scheduleModal').classList.add('show'); }
 function hideScheduleModal() { document.getElementById('scheduleModal').classList.remove('show'); }
+
+// 定时任务快捷模板(0.1.1-11 功能优化): 一键填充常用场景的 action/delay/repeat
+function applyScheduleTemplate(tpl) {
+  const templates = {
+    // 1 小时后取消全部加固(临时试用回滚, 一次性)
+    'cancel-1h': {action: 'cancel', ids: '', delay: 3600, repeat: 0},
+    // 30 分钟后取消全部加固(快速临时试用, 一次性)
+    'cancel-30m': {action: 'cancel', ids: '', delay: 1800, repeat: 0},
+    // 每天 2 点全量恢复加固(每日自动巡检, 86400 秒重复)
+    'restore-daily': {action: 'restore', ids: '', delay: _secondsUntilHour(2), repeat: 86400},
+    // 每周日 3 点全量恢复加固(每周自动巡检, 604800 秒重复)
+    'restore-weekly': {action: 'restore', ids: '', delay: _secondsUntilWeekday(0, 3), repeat: 604800},
+  };
+  const t = templates[tpl];
+  if (!t) return;
+  document.getElementById('schedAction').value = t.action;
+  document.getElementById('schedIds').value = t.ids;
+  document.getElementById('schedDelay').value = t.delay;
+  document.getElementById('schedRepeat').value = t.repeat;
+  showToast('已填充模板: ' + t.action + '(延迟 ' + Math.round(t.delay / 60) + ' 分钟' + (t.repeat > 0 ? ', 每 ' + Math.round(t.repeat / 3600) + ' 小时重复' : ', 一次性') + ')', 'success');
+}
+
+// 计算到指定小时(0~23)的秒数(今天或明天最近的该时刻)
+function _secondsUntilHour(hour) {
+  const now = new Date();
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, 0, 0);
+  if (target <= now) target.setDate(target.getDate() + 1);  // 该时刻已过, 取明天
+  return Math.round((target - now) / 1000);
+}
+
+// 计算到指定星期几(0=周日)指定小时的秒数(本周或下周最近)
+function _secondsUntilWeekday(weekday, hour) {
+  const now = new Date();
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, 0, 0);
+  let daysAhead = (weekday - now.getDay() + 7) % 7;
+  if (daysAhead === 0 && target <= now) daysAhead = 7;  // 今天但该时刻已过, 取下周
+  target.setDate(target.getDate() + daysAhead);
+  return Math.round((target - now) / 1000);
+}
 
 function createSchedule() {
   const ids = document.getElementById('schedIds').value.split(',').map(s => parseInt(s.trim())).filter(n => !isNaN(n));
