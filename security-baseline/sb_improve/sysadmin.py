@@ -5056,6 +5056,64 @@ def test_alert_rule(rule_name):
     }
 
 
+def test_all_alert_rules():
+    """批量试运行全部告警规则(0.1.1-12 功能拓展): 一次看所有规则当前触发状态。
+
+    与单规则试运行(test_alert_rule)互补: 改完整体告警配置(阈值/渠道/启停)后
+    一键批量验证, 返回各规则"会/不会触发"的汇总, 全程拦截实际发送(不真发)。
+    返回 {rules: {name: {triggered, would_alert, detail}}, triggered_count, dry_run}。
+    复用 run_all_alert_checks 的 8 个巡检检测, 但拦截发送(与单规则试运行同机制)。
+    """
+    _RULE_CHECKS = (
+        ("integrity_change", check_and_alert_integrity),
+        ("cert_expiring", check_and_alert_cert_expiry),
+        ("security_update", check_and_alert_security_update),
+        ("service_failed", check_and_alert_service_failed),
+        ("disk_full", check_and_alert_disk_full),
+        ("inode_full", check_and_alert_inode_full),
+        ("cpu_high", check_and_alert_cpu_high),
+        ("mem_high", check_and_alert_mem_high),
+    )
+    # 拦截实际发送(与 test_alert_rule 同机制, finally 恢复防泄漏)
+    original_send = _send_alert_to_channel
+    intercepted = {"count": 0}
+    def _dry_run_send(channel, cfg, title, message):
+        intercepted["count"] += 1
+        return True, "dry-run(批量试运行拦截)"
+    results = {}
+    try:
+        globals()['_send_alert_to_channel'] = _dry_run_send
+        for name, check_fn in _RULE_CHECKS:
+            try:
+                r = check_fn()
+                triggered = bool(r.get("alerted")) if isinstance(r, dict) else False
+                detail_parts = []
+                for key in ("over", "failed", "expiring", "count", "threshold"):
+                    if isinstance(r, dict) and key in r:
+                        detail_parts.append("%s=%s" % (key, r[key]))
+                results[name] = {
+                    "triggered": triggered,
+                    "would_alert": triggered,
+                    "detail": ", ".join(detail_parts) if detail_parts else r.get("message", "") if isinstance(r, dict) else "",
+                }
+            except Exception as e:
+                results[name] = {"triggered": False, "would_alert": False,
+                                 "error": "%s: %s" % (type(e).__name__, e)}
+    finally:
+        globals()['_send_alert_to_channel'] = original_send
+    triggered_count = sum(1 for r in results.values() if r.get("triggered"))
+    return {
+        "rules": results,
+        "triggered_count": triggered_count,
+        "total_rules": len(results),
+        "dry_run": True,
+        "intercepted_sends": intercepted["count"],
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "message": "批量试运行: %d/%d 条规则会触发(拦截 %d 条渠道发送, 未真发)" % (
+            triggered_count, len(results), intercepted["count"]),
+    }
+
+
 def run_all_alert_checks():
     """执行全部告警检查(文件完整性/证书/安全更新/关键服务, 一键巡检)。
 

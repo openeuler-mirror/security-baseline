@@ -3710,6 +3710,21 @@ def api_system_alerts_config_history_export(request):
         return _error("导出配置变更历史失败: %s" % e, 500)
 
 
+@route("POST", "/api/system/alerts/rules/test-all")
+def api_system_alerts_rules_test_all(request):
+    """批量试运行全部告警规则(0.1.1-12 功能拓展, 检测不真发)。
+
+    一次返回所有 8 个巡检规则"会/不会触发"的汇总, 拦截实际发送。
+    供运维改完整体告警配置(阈值/渠道/启停)后一键批量验证。
+    返回 {rules: {name: {triggered, would_alert, detail}}, triggered_count, message}。
+    """
+    try:
+        import sysadmin
+        return _json(sysadmin.test_all_alert_rules())
+    except Exception as e:
+        return _error("批量试运行规则失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/alerts/config/export")
 def api_system_alerts_config_export(request):
     """导出告警配置为 JSON 附件(多机同步/备份, 0.1.1-12 功能拓展)。
