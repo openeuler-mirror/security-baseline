@@ -124,8 +124,8 @@ recursive-include tests/ *.py
 # 递归包含 doc/ 目录(文档)
 recursive-include doc/ *.md *.png *.jpg *.jpeg *.gif *.ico *.pdf
 
-# 递归包含 examples/ 目录(示例)
-recursive-include examples/ *
+# 递归包含 doc/examples/ 目录(声明式模板示例, 实际位于 doc/ 下)
+recursive-include doc/examples/ *
 
 # 递归包含 config/ 目录(配置示例)
 recursive-include config/ *.example *.cfg *.json
