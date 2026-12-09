@@ -2293,10 +2293,13 @@ function loadSysInfo() {
       '<div class="sys-card-sub">' + (mem.used_mb || 0) + ' / ' + (mem.total_mb || 0) + ' MB</div></div>';
     const rootDisk = (d.disk || []).find(x => x.mount === '/') || (d.disk || [])[0];
     if (rootDisk) {
+      // inode 使用率(0.1.1-12 功能拓展): 海量小文件场景 inode 先尽于空间, 附加在磁盘卡片副标题
+      const inodeSub = (rootDisk.inode_percent !== undefined && rootDisk.inode_percent !== null)
+        ? ' · inode ' + rootDisk.inode_percent + '%' : '';
       html += '<div class="sys-card sys-card-meter"><div class="sys-card-label">磁盘使用率 (' + esc(rootDisk.mount) + ')</div>' +
         '<div class="sys-card-value">' + (rootDisk.usage_percent || 0) + '%</div>' +
         '<div class="meter"><div class="meter-fill" style="width:' + (rootDisk.usage_percent || 0) + '%;background:' + ((rootDisk.usage_percent || 0) > 90 ? '#c0392b' : (rootDisk.usage_percent || 0) > 70 ? '#e67e22' : '#27ae60') + '"></div></div>' +
-        '<div class="sys-card-sub">' + (rootDisk.used_mb || 0) + ' / ' + (rootDisk.total_mb || 0) + ' MB</div></div>';
+        '<div class="sys-card-sub">' + (rootDisk.used_mb || 0) + ' / ' + (rootDisk.total_mb || 0) + ' MB' + inodeSub + '</div></div>';
     }
     document.getElementById('sysInfoCards').innerHTML = html;
   }).catch(() => {
