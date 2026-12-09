@@ -3483,6 +3483,29 @@ def api_system_alerts_silence_set(request):
         return _error("设置告警静默失败: %s" % e, 500)
 
 
+@route("POST", "/api/system/alerts/escalation/reset")
+def api_system_alerts_escalation_reset(request):
+    """重置告警升级计数(0.1.1-12 升级策略, 高危操作记录审计日志)。
+
+    请求体 {"rule": "disk_full"}: 只重置该规则的连续触发计数;
+    传 {"rule": null} 或不传 rule: 清空全部规则的升级计数。
+    运维处理完久拖告警(已升级的)后调用, 让规则回到基础级别重新计数。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    rule = body.get("rule")  # None = 全部重置
+    try:
+        import sysadmin
+        success, msg = sysadmin.reset_alert_escalation(rule)
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("重置升级计数失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/alerts/config/export")
 def api_system_alerts_config_export(request):
     """导出告警配置为 JSON 附件(多机同步/备份, 0.1.1-12 功能拓展)。

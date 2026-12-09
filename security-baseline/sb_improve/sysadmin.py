@@ -3405,6 +3405,18 @@ def update_alert_rule(rule_name, settings):
             except (TypeError, ValueError):
                 cd = 0
         config["rules"][rule_name]["cooldown_seconds"] = max(0, min(cd, 86400))
+    # 升级阈值(0.1.1-12 升级策略): 连续触发 N 次升一级, 0=禁用升级;
+    # 类型守卫同冷却, 范围钳制 0~100(防误配置为 1 导致每次触发都升级)
+    if "escalate_after" in settings:
+        ea = settings["escalate_after"]
+        if isinstance(ea, bool) or not isinstance(ea, int):
+            try:
+                ea = int(ea)
+            except (TypeError, ValueError):
+                ea = 3
+        if ea == 1:
+            ea = 2  # 1 会导致每次都升级, 等同无基础级别, 强制最小 2
+        config["rules"][rule_name]["escalate_after"] = max(0, min(ea, 100))
     ok, msg = _save_alert_config(config)
     if ok:
         try:
@@ -3780,6 +3792,110 @@ def _mark_alert_cooldown(rule_name):
         pass  # 冷却记录失败不阻断主告警流程
 
 
+# ---- 告警升级策略(0.1.1-12 功能拓展) ----
+# 同一规则持续触发(久拖未处理)时自动升级告警级别, 提醒运维重视:
+# medium 告警连发 3 次 → 升 high; high 连发 3 次 → 升 critical。
+# 升级状态存 LOG_DIR/alert_escalation.json: {rule: {count, last_ts, level}}。
+# 24h 未再触发视为问题已恢复, 计数惰性清零(下次触发重新计)。
+_ALERT_ESCALATION_STATE_FILE = "alert_escalation.json"
+_ALERT_ESCALATION_RESET_SECONDS = 86400  # 24h 未再触发视为已恢复
+
+def _alert_escalation_load():
+    """读取升级状态(软降级: 文件缺失/损坏返回空)。"""
+    state_file = os.path.join(LOG_DIR, _ALERT_ESCALATION_STATE_FILE)
+    try:
+        with open(state_file, encoding="utf-8") as f:
+            state = json.load(f)
+            return state if isinstance(state, dict) else {}
+    except (OSError, ValueError, json.JSONDecodeError):
+        return {}
+
+
+def _alert_escalation_save(state):
+    """原子写升级状态(失败不阻断主告警流程)。"""
+    state_file = os.path.join(LOG_DIR, _ALERT_ESCALATION_STATE_FILE)
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        tmp = state_file + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        os.replace(tmp, state_file)
+    except OSError:
+        pass
+
+
+def _alert_effective_level(rule_name, base_level, rule):
+    """计算告警实际生效级别(应用升级策略)。
+
+    参数 base_level: 规则配置的基础级别(low/medium/high/critical);
+    参数 rule: 规则配置 dict(可含 escalate_after, 默认 3; 0/None 表示禁用升级)。
+    返回 (effective_level, escalated, count):
+      escalated=True 表示本次已升级(连续触发达阈值); count 为连续触发次数。
+    升级方向: low→medium→high→critical(已到 critical 不再升)。
+    """
+    escalate_after = rule.get("escalate_after") if isinstance(rule, dict) else None
+    if escalate_after is None:
+        escalate_after = 3
+    try:
+        escalate_after = int(escalate_after)
+    except (TypeError, ValueError):
+        escalate_after = 3
+    if escalate_after <= 0:
+        return base_level, False, 0  # 升级禁用
+    state = _alert_escalation_load()
+    entry = state.get(rule_name)
+    now = int(time.time())
+    count = 0
+    if isinstance(entry, dict):
+        last_ts = entry.get("last_ts", 0)
+        # 24h 未再触发 → 问题已恢复, 计数清零(惰性)
+        if now - int(last_ts) < _ALERT_ESCALATION_RESET_SECONDS:
+            count = int(entry.get("count", 0))
+    # count 为本函数被调用时的连续次数(不含本次, 由调用方在发送后 +1 持久化);
+    # 判断升级用 count+1(本次算一次) 与阈值比。
+    current = count + 1
+    if current < escalate_after:
+        return base_level, False, current
+    # 达升级阈值: 按当前已升到的级别再升一级
+    base_rank = _ALERT_LEVEL_RANK.get(base_level, 1)
+    # 持续超阈值每 escalte_after 次升一级(如阈值3: 第3次升1级, 第6次再升1级)
+    bumps = current // escalate_after
+    new_rank = min(base_rank + bumps, _ALERT_LEVEL_RANK["critical"])
+    rank_to_level = {v: k for k, v in _ALERT_LEVEL_RANK.items()}
+    new_level = rank_to_level.get(new_rank, base_level)
+    return new_level, (new_rank > base_rank), current
+
+
+def _alert_escalation_mark(rule_name, count):
+    """持久化连续触发计数(发送成功后调用)。"""
+    state = _alert_escalation_load()
+    state[rule_name] = {"count": count, "last_ts": int(time.time())}
+    _alert_escalation_save(state)
+
+
+def reset_alert_escalation(rule_name=None):
+    """手动重置升级计数(运维处理完问题后确认归零, 0.1.1-12 功能拓展)。
+
+    参数 rule_name: 指定规则只清该规则; None 清空全部。返回 (success, message)。
+    """
+    if rule_name is not None and rule_name not in DEFAULT_ALERT_CONFIG["rules"]:
+        return False, "非法告警规则: %s" % rule_name
+    state = _alert_escalation_load()
+    if rule_name is None:
+        state = {}
+        detail = "清空全部告警升级计数"
+    else:
+        state.pop(rule_name, None)
+        detail = "重置规则 %s 升级计数" % rule_name
+    _alert_escalation_save(state)
+    try:
+        import audit_log
+        audit_log.record("reset_alert_escalation", 0, "success", detail=detail)
+    except Exception:
+        pass
+    return True, detail + "完成"
+
+
 def trigger_alert(rule_name, title, message, source=""):
     """按告警规则触发告警(检查规则启用状态与级别, 发送到启用的渠道)。
 
@@ -3868,6 +3984,16 @@ def trigger_alert(rule_name, title, message, source=""):
         }
     # 规则启用: 发送到启用且级别达标的渠道
     level = rule.get("level", "medium")
+    # 告警升级策略(0.1.1-12 功能拓展): 同一规则连续触发(久拖未处理)达阈值
+    # 自动升级级别(medium×3→high, high×3→critical), 升级后级别参与下面的
+    # 渠道 min_level 路由——持续未处理的告警从而能突破高级别渠道阈值送达。
+    # 24h 未再触发视为已恢复, 计数惰性清零; escalate_after=0 可禁用。
+    eff_level, escalated, esc_count = _alert_effective_level(rule_name, level, rule)
+    if escalated:
+        title = "[已升级 %s] %s" % (eff_level.upper(), title)
+        message = "⚠️ 该告警已连续触发 %d 次未恢复, 级别由 %s 升级为 %s, 请尽快处理。\n\n%s" % (
+            esc_count, level, eff_level, message)
+        level = eff_level
     channels_config = config.get("channels", {})
     enabled_channels = [c for c, cfg in channels_config.items() if cfg.get("enabled")]
     if not enabled_channels:
@@ -3918,13 +4044,20 @@ def trigger_alert(rule_name, title, message, source=""):
                           channels=[r["channel"] for r in results if r["success"]])
     # 发送成功后标记冷却起点(0.1-12 冷却机制, 防同一规则重复轰炸)
     _mark_alert_cooldown(rule_name)
-    return {
+    # 升级计数持久化(0.1.1-12 升级策略): 仅在真正走到发送流程时计数
+    _alert_escalation_mark(rule_name, esc_count)
+    result_payload = {
         "triggered": True,
         "sent": sent_count,
         "channels": [r["channel"] for r in results if r["success"]],
         "results": results,
         "message": "告警已触发: 成功 %d/%d 渠道" % (sent_count, len(results)),
     }
+    if escalated:
+        result_payload["escalated"] = True
+        result_payload["escalated_level"] = eff_level
+        result_payload["escalation_count"] = esc_count
+    return result_payload
 
 
 def check_and_alert_integrity():
