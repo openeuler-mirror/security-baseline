@@ -278,34 +278,56 @@ class PASSWORD_WARN_AGE(BaseFix):  # 等保 8.1.4.1 b) 口令到期提醒
         reset_file(backup_path, LOGIN_DEFS)
 
 
+def _djb_int_policy(key, default, lo, hi):
+    """读取等保加固项数值策略(policy *, 类型守卫 + 范围钳制 + 默认兜底)。
+    供 dengbao_*_ext 加固项参数化(0.1.1-11): run/check/suggestion 统一用同一参数。
+    key 为完整点路径(如 password.history)。"""
+    try:
+        val = get_policy(key, default)
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return default
+        return max(lo, min(int(val), hi))
+    except Exception:
+        return default  # policy 读取失败回退默认(保证加固可用)
+
+
 class PASSWORD_HISTORY(BaseFix):  # 等保 8.1.4.1 a) 口令历史不重复
     def __init__(self):
         super().__init__()
         self.id = 345
         self.path = PAM_PASSWD
-        self.description = "等保2.0: 禁止使用最近5次内的旧口令"
+        # 参数化(0.1.1-11): remember N 从 policy password.history 读取(默认 5,
+        # 与内置 PASSWORD_HISTORY #201 同源, 两处历史次数一致), run/check/suggestion 统一
+        history = _djb_int_policy("password.history", 5, 0, 24)
+        self.description = "等保2.0: 禁止使用最近%d次内的旧口令" % history
         self.severity = "medium"
-        self.suggestion = "pam_pwhistory remember=5, 防止口令循环使用"
+        self.suggestion = "pam_pwhistory remember=%d, 防止口令循环使用" % history
 
     def check(self):
         if not _file_exists(PAM_PASSWD):
             return False
-        return bool(grep_find("remember=", PAM_PASSWD))
+        # 参数化判定: 目标 remember 值从 policy 读取(与 run 同一参数), 配置不一致时按配置判定
+        history = _djb_int_policy("password.history", 5, 0, 24)
+        return bool(grep_find("remember=%d" % history, PAM_PASSWD))
 
     def run(self):
+        # run 时重读 policy(支持热更新)
+        history = _djb_int_policy("password.history", 5, 0, 24)
         done = False
         for pam in (PAM_PASSWD, PAM_PASSWORD):
             if _file_exists(pam):
-                _pam_append(pam, "password required pam_pwhistory.so remember=5")
+                _pam_append(pam, "password required pam_pwhistory.so remember=%d" % history)
                 done = True
         if not done and _file_exists(PAM_PASSWD):
-            _pam_append(PAM_PASSWD, "password required pam_unix.so remember=5")
+            _pam_append(PAM_PASSWD, "password required pam_unix.so remember=%d" % history)
 
     def recovery(self, backup_path=Initial_dir):
+        # 恢复: 按当前 policy 值删除(与 run 同一参数源, 保证清理目标一致)
+        history = _djb_int_policy("password.history", 5, 0, 24)
         for pam in (PAM_PASSWD, PAM_PASSWORD):
             if _file_exists(pam):
                 _pam_remove(pam, "pam_pwhistory.so")
-                _pam_remove(pam, "remember=5")
+                _pam_remove(pam, "remember=%d" % history)
 
 
 class LOGIN_FAIL_LOCK(BaseFix):  # 等保 8.1.4.1 c) 登录失败锁定
