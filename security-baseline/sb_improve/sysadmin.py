@@ -209,14 +209,26 @@ def _get_disk_info():
                     total_mb = usage.total // (1024 * 1024)
                     used_mb = usage.used // (1024 * 1024)
                     free_mb = usage.free // (1024 * 1024)
-                    disks.append({
+                    entry = {
                         "mount": mount_point,
                         "fs_type": fs_type,
                         "total_mb": total_mb,
                         "used_mb": used_mb,
                         "free_mb": free_mb,
                         "usage_percent": round(100.0 * used_mb / total_mb, 1) if total_mb > 0 else 0.0,
-                    })
+                    }
+                    # inode 使用率(0.1.1-12 功能拓展): df -i 等价, 海量小文件场景 inode
+                    # 先尽而磁盘空间有余, 单独监控。os.statvfs 标准库跨发行版可用, 失败仅缺省。
+                    try:
+                        st = os.statvfs(mount_point)
+                        if st.f_files > 0:
+                            inode_used = st.f_files - st.f_ffree
+                            entry["inode_total"] = st.f_files
+                            entry["inode_used"] = inode_used
+                            entry["inode_percent"] = round(100.0 * inode_used / st.f_files, 1)
+                    except (OSError, ZeroDivisionError):
+                        pass
+                    disks.append(entry)
                 except (OSError, PermissionError):
                     continue
     except (IOError, OSError):
