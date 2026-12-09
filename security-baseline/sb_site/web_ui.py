@@ -473,6 +473,7 @@ tr:hover { background: #f8f9fa; }
           </select>
           <button class="btn btn-primary" onclick="loadAuditLogs()">🔍 查询</button>
           <button class="btn btn-warning btn-sm" onclick="clearAuditFilters()" title="清除所有过滤条件">✕ 重置</button>
+          <button class="btn btn-primary btn-sm" onclick="exportAuditLogs()" title="导出审计日志为 CSV(按当前过滤条件, 含全部字段), 合规留存">📥 导出</button>
           <span id="auditLogSize" style="color:#7f8c8d;font-size:12px;margin-left:auto"></span>
         </div>
         <div id="auditLogsTable"><div class="loading">加载中...</div></div>
@@ -4902,6 +4903,30 @@ function loadAuditLogs() {
   }).catch(() => {
     document.getElementById('auditLogsTable').innerHTML = '<div class="error">加载审计日志失败</div>';
   });
+}
+
+// 导出审计日志为 CSV(0.1.1-12 功能拓展): 按当前过滤条件导出, 合规留存
+function exportAuditLogs() {
+  const action = document.getElementById('auditAction').value;
+  const itemId = document.getElementById('auditItemId').value.trim();
+  const result = (document.getElementById('auditResult') || {}).value || '';
+  const keyword = ((document.getElementById('auditKeyword') || {}).value || '').trim();
+  const since = (document.getElementById('auditSince') || {}).value || '';
+  const until = (document.getElementById('auditUntil') || {}).value || '';
+  let url = '/api/audit/export?limit=5000';
+  if (action) url += '&action=' + encodeURIComponent(action);
+  if (itemId) url += '&item_id=' + encodeURIComponent(itemId);
+  if (result) url += '&result=' + encodeURIComponent(result);
+  if (keyword) url += '&keyword=' + encodeURIComponent(keyword);
+  if (since) url += '&since=' + encodeURIComponent(since);
+  if (until) url += '&until=' + encodeURIComponent(until);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  showToast('正在导出审计日志…', 'success');
 }
 
 // 清除审计过滤条件(0.1.1-12 功能拓展): 一键重置所有过滤控件并重新查询

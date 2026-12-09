@@ -1838,6 +1838,114 @@ def api_audit(request):
         entries = audit_log.read_log(limit=limit, action=action, item_id=item_id,
                                      result=result, operator=operator, keyword=keyword,
                                      since=since, until=until)
+        return _json({"entries": entries, "total": len(entries),
+                      "log_size": os.path.getsize(audit_log.AUDIT_FILE) if os.path.exists(audit_log.AUDIT_FILE) else 0})
+    except Exception as e:
+        return _error("读取审计日志失败: %s" % e, 500)
+
+
+def _audit_export_csv(entries):
+    """审计日志 CSV 组装(0.1.1-12 功能拓展, 与告警/变更历史导出同款模式)。
+
+    返回带 UTF-8 BOM 的 CSV 字符串(Excel 兼容中文), 列: 时间/动作/加固项/
+    结果/操作者/快照/详情。stdlib csv 自动转义逗号/引号/换行。
+    """
+    import csv as _csv
+    import io
+    buf = io.StringIO()
+    writer = _csv.writer(buf)
+    writer.writerow(["时间", "动作", "加固项", "结果", "操作者", "快照", "详情"])
+    for e in entries:
+        writer.writerow([
+            e.get("ts", ""),
+            e.get("action", ""),
+            e.get("item_id", ""),
+            e.get("result", ""),
+            e.get("operator", ""),
+            e.get("snapshot") or "",
+            e.get("detail", ""),
+        ])
+    return "\ufeff" + buf.getvalue()
+
+
+@route("GET", "/api/audit/export")
+def api_audit_export(request):
+    """审计日志 CSV 导出(0.1.1-12 功能拓展, 合规留存, 高危操作记录审计日志)。
+
+    查询参数与 /api/audit 完全同款(limit/action/item_id/result/operator/keyword/
+    since/until, limit 上限 5000 供导出更全量), 服务端按相同校验与过滤后导出。
+    返回 text/csv + Content-Disposition 附件下载, UTF-8 BOM 兼容 Excel 中文。
+    供合规审计导出操作证据链(谁/何时/做了什么/结果)。
+    """
+    try:
+        import audit_log
+        limit = 1000
+        action = None
+        item_id = None
+        result = None
+        operator = None
+        keyword = None
+        since = None
+        until = None
+        if hasattr(request, "query_get"):
+            raw = request.query_get("limit")
+            if raw and str(raw).isdigit():
+                limit = max(1, min(int(raw), 5000))
+            action = request.query_get("action")
+            if action and len(str(action)) > 128:
+                return _error("action 过长(最大 128 字符)", 400)
+            if action:
+                import re
+                if not re.match(r'^[a-zA-Z0-9_-]+$', str(action)):
+                    return _error("非法 action 值: %s(仅允许字母数字/下划线/横线)" % action, 400)
+            raw_id = request.query_get("item_id")
+            if raw_id and str(raw_id).isdigit():
+                item_id = max(1, min(int(raw_id), 999999))
+            result = request.query_get("result")
+            if result and result not in ("success", "failed", "dry_run", "pending"):
+                return _error("非法 result 值: %s(支持 success/failed/dry_run/pending)" % result, 400)
+            operator = request.query_get("operator")
+            if operator and len(str(operator)) > 128:
+                return _error("operator 过长(最大 128 字符)", 400)
+            keyword = request.query_get("keyword")
+            if keyword and len(str(keyword)) > 256:
+                return _error("keyword 过长(最大 256 字符)", 400)
+            since = request.query_get("since")
+            until = request.query_get("until")
+            import re as _re
+            ts_pat = _re.compile(r'^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$')
+            if since and not ts_pat.match(str(since)):
+                return _error("非法 since 格式: %s(支持 YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS)" % since, 400)
+            if until and not ts_pat.match(str(until)):
+                return _error("非法 until 格式: %s(支持 YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS)" % until, 400)
+        entries = audit_log.read_log(limit=limit, action=action, item_id=item_id,
+                                     result=result, operator=operator, keyword=keyword,
+                                     since=since, until=until)
+        content = _audit_export_csv(entries)
+        import time as _time
+        filename = "audit-log-%s.csv" % _time.strftime("%Y%m%d-%H%M%S")
+        # 审计(数据导出敏感操作, 记录条数与过滤条件, 失败不阻断)
+        try:
+            filters = []
+            if action:
+                filters.append("action=%s" % action)
+            if result:
+                filters.append("result=%s" % result)
+            if operator:
+                filters.append("operator=%s" % operator)
+            if keyword:
+                filters.append("keyword=%s" % keyword[:20])
+            audit_log.record("export_audit_log", 0, "success",
+                             detail="导出审计日志 %d 条%s" % (len(entries),
+                                 "(%s)" % ", ".join(filters) if filters else ""))
+        except Exception:
+            pass
+        from web_server import Response
+        resp = Response(200, content, "text/csv; charset=utf-8")
+        resp.headers["Content-Disposition"] = 'attachment; filename="%s"' % filename
+        return resp
+    except Exception as e:
+        return _error("导出审计日志失败: %s" % e, 500)
         return _json({
             "entries": entries,
             "total": len(entries),

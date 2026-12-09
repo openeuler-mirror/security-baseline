@@ -48,12 +48,26 @@ def test_spec_no_network_operations():
     assert not functional_pyinstaller, \
         "spec 不应再有功能性 pyinstaller 引用(非注释/changelog): %s" % functional_pyinstaller
 
-    # BuildRequires 仅 python3 + systemd-rpm-macros(发行版自带, 无需网络拉取)
-    build_reqs = [l for l in spec.splitlines() if l.strip().startswith("BuildRequires:")]
-    assert len(build_reqs) == 2, "BuildRequires 应仅 2 项(实际 %d): %s" % (len(build_reqs), build_reqs)
-    joined = " ".join(build_reqs)
-    assert "python3" in joined and "systemd-rpm-macros" in joined, \
-        "BuildRequires 应仅 python3 + systemd-rpm-macros: %s" % joined
+    # BuildRequires 仅发行版自带包(离线可编包, 无需网络拉取):
+    # python3 无条件依赖; systemd 宏依赖按发行版条件化(0.1.1-11 起,
+    # openEuler 宏在 systemd 主包, Fedora 是独立 systemd-rpm-macros 包),
+    # 解析 %%if/%%else/%%endif 块, 每个分支的 BuildRequires 都必须在白名单内。
+    allowed_reqs = {"python3", "systemd", "systemd-rpm-macros"}
+    build_reqs = []
+    for l in spec.splitlines():
+        s = l.strip()
+        if s.startswith("BuildRequires:"):
+            pkg = s.split(":", 1)[1].strip()
+            build_reqs.append(pkg)
+    assert len(build_reqs) <= 3, \
+        "BuildRequires 项数过多(条件分支最多 3 项): %s" % build_reqs
+    bad = [p for p in build_reqs if p not in allowed_reqs]
+    assert not bad, \
+        "BuildRequires 含非发行版自带包(离线编包会拉取网络): %s(全部: %s)" % (bad, build_reqs)
+    assert "python3" in build_reqs, "BuildRequires 缺 python3: %s" % build_reqs
+    # 条件分支完整性: 有 %%if 就必有 %%endif(防条件块截断)
+    assert spec.count("%if") == spec.count("%endif"), \
+        "spec 条件块不完整(%%if 与 %%endif 数量不等)"
 
 
 def test_offline_cli_readonly_modes():
