@@ -3317,6 +3317,58 @@ def api_system_alerts_maintenance_set(request):
         return _error("设置维护窗口失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/alerts/config/export")
+def api_system_alerts_config_export(request):
+    """导出告警配置为 JSON 附件(多机同步/备份, 0.1.1-12 功能拓展)。
+
+    返回 application/json + Content-Disposition 附件下载,
+    含 _meta 元信息(版本/导出时间/主机名); 不含冷却/维护等运行时状态。
+    """
+    try:
+        import sysadmin
+        ok, payload = sysadmin.export_alert_config()
+        if not ok:
+            return _error(payload, 500)
+        import time as _time
+        filename = "alert-config-%s.json" % _time.strftime("%Y%m%d-%H%M%S")
+        from web_server import Response
+        resp = Response(200, payload, "application/json; charset=utf-8")
+        resp.headers["Content-Disposition"] = 'attachment; filename="%s"' % filename
+        return resp
+    except Exception as e:
+        return _error("导出告警配置失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/alerts/config/import")
+def api_system_alerts_config_import(request):
+    """导入告警配置 JSON(多机同步/还原, 0.1.1-12 功能拓展, 高危操作审计)。
+
+    请求体 {"config": "<JSON 字符串>"} 或直接 POST 导出文件的原始 JSON 文本。
+    导入前自动备份(.bak), 渠道/规则字段白名单 + 启用格式校验, 失败拒绝不入库。
+    返回 {success, message(含变更项摘要)}。
+    """
+    body_raw = request.body or ""
+    try:
+        body = json.loads(body_raw) if body_raw else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败", 400)
+    # 兼容两种提交方式: {"config": "..."} 包装 或 直接提交导出文件内容
+    if isinstance(body, dict) and "config" in body:
+        config_str = body["config"]
+    else:
+        config_str = body_raw  # 直接提交的导出文件内容(整个 body 就是配置 JSON)
+    if not config_str or not str(config_str).strip():
+        return _error("缺少配置内容(config 字段或原始 JSON 请求体)", 400)
+    try:
+        import sysadmin
+        success, msg = sysadmin.import_alert_config(config_str)
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("导入告警配置失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/alerts/history")
 def api_system_alerts_history(request):
     """告警历史(最近 N 条, 按时间倒序最新在前)。
