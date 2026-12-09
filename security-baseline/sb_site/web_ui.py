@@ -4090,6 +4090,11 @@ function showRuleEditor(ruleName) {
   const cooldownHtml = '<div class="form-group"><label>告警冷却(秒, 0=不限制, 最大 86400)</label>' +
     '<input id="reCooldown" type="number" min="0" max="86400" value="' + curCooldown + '" style="width:120px">' +
     '<span style="color:#95a5a6;font-size:11px;margin-left:8px">冷却期内同一规则仅记录历史不重复发送</span></div>';
+  // 升级阈值(0.1.1-12 升级策略): 连续触发 N 次未恢复自动升一级, 0=禁用升级
+  const curEscalate = (rule && rule.escalate_after !== undefined && rule.escalate_after !== null) ? rule.escalate_after : 3;
+  const escalateHtml = '<div class="form-group"><label>告警升级(连续 N 次未恢复升一级, 0=禁用)</label>' +
+    '<input id="reEscalate" type="number" min="0" max="100" value="' + curEscalate + '" style="width:120px">' +
+    '<span style="color:#95a5a6;font-size:11px;margin-left:8px">久拖未处理告警自动升级级别(24h 未再触发视为已恢复)</span></div>';
   const html = '<h3>编辑告警规则</h3>' +
     '<p style="margin-bottom:4px"><code style="font-size:13px;background:#f0f0f0;padding:2px 8px;border-radius:3px">' + esc(ruleName) + '</code></p>' +
     '<p style="color:#7f8c8d;font-size:13px;margin-bottom:12px">' + (rule.description || '-') + '</p>' +
@@ -4098,6 +4103,7 @@ function showRuleEditor(ruleName) {
     '<div class="form-group"><label style="font-weight:normal"><input type="checkbox" id="reEnabled" ' + (enabled ? 'checked' : '') + '> 启用该规则(禁用后不再发送此类告警)</label></div>' +
     '<div class="form-group"><label>告警级别(决定推送优先级与展示颜色)</label><select id="reLevel">' + optionsHtml + '</select></div>' +
     cooldownHtml +
+    escalateHtml +
     thresholdHtml +
     '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">' +
     '<button class="btn" onclick="hideModal()">取消</button>' +
@@ -4118,10 +4124,18 @@ function saveRuleEditor(ruleName) {
     if (isNaN(cooldownSeconds) || cooldownSeconds < 0) cooldownSeconds = 0;
     if (cooldownSeconds > 86400) cooldownSeconds = 86400;
   }
+  // 升级阈值(0.1.1-12 升级策略): 一并随启用/级别/冷却提交, 后端钳制 0~100
+  const escalateEl = document.getElementById('reEscalate');
+  let escalateAfter = 3;
+  if (escalateEl) {
+    escalateAfter = parseInt(escalateEl.value);
+    if (isNaN(escalateAfter) || escalateAfter < 0) escalateAfter = 0;
+    if (escalateAfter > 100) escalateAfter = 100;
+  }
   const doSaveRule = () => {
-    // 一次请求同时保存启用状态+级别+冷却(后端 update_alert_rule 支持多字段 settings)
+    // 一次请求同时保存启用状态+级别+冷却+升级阈值(后端 update_alert_rule 支持多字段 settings)
     api('/api/system/alerts/rule', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({rule: ruleName, settings: {enabled: enabled, level: level, cooldown_seconds: cooldownSeconds}})}).then(d => {
+      body: JSON.stringify({rule: ruleName, settings: {enabled: enabled, level: level, cooldown_seconds: cooldownSeconds, escalate_after: escalateAfter}})}).then(d => {
       showToast(d.message || d.error, d.error ? 'error' : 'success');
       if (!d.error) {
         hideModal();
