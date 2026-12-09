@@ -2,6 +2,46 @@
 
 本文档记录 security-baseline 的版本变更历史。
 
+## [Unreleased] - 2026-12-07
+
+### 修复
+
+- **面板级 JS 语法故障（严重）**：`web_ui.py` 的 `_HTML` 非 raw 三引号导致 Python 吞掉一层 JS 转义（`escJs` 正则 `/\\/g` 渲染为 `/\/g` 未闭合），node 实测整个 `<script>` 块解析失败、面板 JS 全灭。修复：`_HTML` 改 `r"""` raw 前缀（153 处 JS 转义审计后确认安全）+ 8 处 onclick 裸引号拼接规范化 + 多行字符串 `\n` 转义 + 嵌套引号修复。渲染后 4618 行 JS 通过 `node --check`。
+- **新增回归测试** `tests/test_web_ui_js_syntax.py`（4 个）：渲染后 JS 语法校验（raw 前缀断言/裸拼接检测/字符串字面换行检测/node --check 软依赖兜底），防止此类 bug 再次逃过测试。
+
+### 安全
+
+- **根 `security-baseline.cfg` 移出版本控制**：该文件含真实企业微信 webhook token 且被 git 追踪并打入源码 tarball。已取消追踪（本地保留）、加入 .gitignore、gen.sh 排除打包。注：token 仍在 git 历史中，建议另行轮换 webhook key。
+
+### 项目结构整理
+
+- **`docs/` 并入 `doc/`**：消除双文档目录（docs/ 仅 2 个文件），更新 4 处引用。
+- **systemd unit 文件归入 `systemd/`**：5 个 unit 文件从仓库根移入，同步 spec %install 路径与 gen.sh 校验。
+- **修 setup.py/MANIFEST.in 失效引用**：移除不存在的 man page（`doc/security-baseline.8`）安装项；MANIFEST.in 的 examples 路径从不存在的根 `examples/` 更正为 `doc/examples/`。
+
+## [0.1.1-10] - 2026-12-06
+
+### 架构调整
+
+- **单体包拆分为 4 个 RPM 子包**：base（核心 CLI + 内置 22 加固项）、extra（等保 2.0/扩展项）、improve（快照/定时/告警/审计）、site（Web 控制台）；base 为公共依赖，site 依赖全部。
+- **pyinstaller 单文件改为 Python 目录安装**（noarch）：去掉 pyinstaller/pip 构建依赖，运行时零第三方依赖。
+- **新增 security-baseline-launcher 入口**：sys.path 引导 4 个子包目录；mapping.py try-import 在 sb_extra 缺失时优雅降级为内置项。
+- **模块化安装**：按需安装，site 自动带齐全栈。
+
+## [0.1.1-9] - 2026-12-04
+
+### 新增功能
+
+- 新增 80 个等保 2.0（GB/T 22239-2019）加固项（ID 340-422）。
+- 全部 186 项支持备份/还原式回退。
+- policy.json 可调阈值 + policy CLI/Web API。
+- HTML 基线报告改版（分组/可搜索/进度条）。
+
+### 修复
+
+- 修 sed_replace/grep_find/append_line/remove_line shell 转义 bug。
+- 修快照轮转基线标签、list_groups 计数污染、verify-rollback 通过判定、备份覆盖 bug。
+
 ## [0.1.1-8] - 2026-12-05
 
 ### 新增功能
