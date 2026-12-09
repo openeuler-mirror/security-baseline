@@ -130,13 +130,29 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
         self.path = "/etc/ssh/sshd_config"
         self.description = "openssh端口修改为非22号端口"
         self.severity = "high"
-        self.suggestion = "SSH 端口改为非 22 降低被扫描概率(执行前确认防火墙/SELINUX 已放行新端口!)"
+        # 参数化(0.1.1-11): SSH 目标端口从 policy ssh.port 读取(默认 22222),
+        # run/suggestion 统一用同一参数(配置不一致时按配置执行与提示)
+        port = self._ssh_port()
+        self.suggestion = ("SSH 端口改为 %d 降低被扫描概率(执行前确认防火墙/SELINUX 已放行新端口!)"
+                           % port)
+
+    @staticmethod
+    def _ssh_port():
+        """读取 SSH 目标端口(policy ssh.port, 默认 22222, 范围 1024~65535)。
+        22 保留由护栏拦截(禁 root SSH 22/23 不可加固), 这里不重复校验。"""
+        try:
+            from policy_config import get_policy
+            val = get_policy("ssh.port", 22222)
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                return 22222
+            return max(1024, min(int(val), 65535))
+        except Exception:
+            return 22222  # policy 读取失败回退默认(保证加固可用)
 
     def run(self):
         # 不再全量禁用 SELINUX: 只为新 SSH 端口添加 SELINUX 放行规则,
         # 保留系统整体强制访问控制; 若 semanage 不可用再降级提示。
-        config = fixed_config()
-        New_port = config.New_Port
+        New_port = "Port %d" % self._ssh_port()
         self._selinux_allow_ssh_port(New_port.split(" ")[-1])
         command = "rpm -qa iptables*|wc -l"
         if int(run_shell_first(command, default="0")) > 0:
@@ -179,8 +195,9 @@ class SSH_PORT(BaseFix):  # ssh端口修改为非22号端口
     def recovery(self, backup_path=Initial_dir):
         # recovery 恢复原 22 端口, 不需要再为新端口加 SELINUX 规则;
         # 仅当此前 run() 误加过规则时才需要清理, 这里做幂等删除。
-        config = fixed_config()
-        self._selinux_remove_ssh_port(config.New_Port.split(" ")[-1])
+        # 参数化(0.1.1-11): 用与 run() 同一 policy 端口做 SELINUX 规则清理,
+        # 保证配置端口变化时清理目标一致(不再用 config.New_Port 硬编码)。
+        self._selinux_remove_ssh_port(str(self._ssh_port()))
         Raw_port = "Port 22"
         Old_Port_Num = int(
             run_shell_first("grep '^Port ' " + self.path + " 2>/dev/null|wc -l", default="0")

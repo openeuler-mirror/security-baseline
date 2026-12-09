@@ -46,6 +46,12 @@ DEFAULT_POLICY = {
         "max_log_file": 100,      # auditd 单日志文件大小(MB)
         "num_logs": 180,          # auditd 日志保留份数
     },
+    "ssh": {
+        "port": 22222,            # SSH 监听端口(改端口项的目标值, 1024~65535; 22 保留由护栏拦截)
+        "max_auth_tries": 4,      # SSH 单连接最大认证尝试次数(2~10)
+        "idle_interval": 300,     # SSH 空闲探测间隔(秒, ClientAliveInterval, 60~3600)
+        "idle_count_max": 0,      # SSH 空闲探测最大次数(ClientAliveCountMax, 0~10; 0=超时即断)
+    },
     "backup": {
         "keep_days": 30,          # 配置备份保留天数
         "schedule_hour": 2,       # 每日备份执行小时
@@ -122,6 +128,18 @@ POLICY_ITEM_BINDING = {
     "audit.num_logs": {
         "id": 360, "name": "AUDIT_LOG_KEEP", "desc": "auditd 日志保留份数",
         "unit": "份", "min": 2, "max": 1024, "type": "int"},
+    "ssh.port": {
+        "id": 23, "name": "SSH_PORT", "desc": "SSH 监听端口(改端口项目标值)",
+        "unit": "端口", "min": 1024, "max": 65535, "type": "int"},
+    "ssh.max_auth_tries": {
+        "id": 241, "name": "SSH_MAX_AUTH_TRIES", "desc": "SSH 单连接最大认证尝试",
+        "unit": "次", "min": 2, "max": 10, "type": "int"},
+    "ssh.idle_interval": {
+        "id": 243, "name": "SSH_IDLE_TIMEOUT", "desc": "SSH 空闲探测间隔(ClientAliveInterval)",
+        "unit": "秒", "min": 60, "max": 3600, "type": "int"},
+    "ssh.idle_count_max": {
+        "id": 243, "name": "SSH_IDLE_TIMEOUT", "desc": "SSH 空闲探测最大次数(ClientAliveCountMax)",
+        "unit": "次", "min": 0, "max": 10, "type": "int"},
     "backup.keep_days": {
         "id": 0, "name": "BACKUP_TASK", "desc": "配置备份保留天数",
         "unit": "天", "min": 1, "max": 365, "type": "int"},
