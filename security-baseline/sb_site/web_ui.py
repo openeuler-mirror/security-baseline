@@ -555,6 +555,17 @@ tr:hover { background: #f8f9fa; }
           <button class="btn btn-warning" onclick="loadSysctlSecurity()">🛡️ 安全合规检查</button>
         </div>
         <div id="sysctlTable"><div class="loading">加载中...</div></div>
+        <!-- 0.1.1-11 功能扩充 C: 内核参数可编辑表格(白名单安全基线参数) -->
+        <div class="actions" style="margin:10px 0 6px">
+          <button class="btn btn-primary" onclick="loadSysctlEditable()">✏️ 可编辑参数(白名单)</button>
+          <span style="font-size:12px;color:#7f8c8d;margin-left:8px">仅安全基线相关内核参数可改, 防误改致内核不稳</span>
+        </div>
+        <div id="sysctlEditableTable" style="display:none"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
+        <h3>🛡️ auditd 审计策略 <button class="btn btn-sm btn-warning" onclick="loadAuditdConfig()" style="margin-left:10px">🔄</button>
+          <span id="auditdStatusBadge" style="margin-left:8px;font-size:12px"></span></h3>
+        <div id="auditdConfigTable"><div class="loading">加载中...</div></div>
       </div>
       <div class="sysadmin-section">
         <h3>📋 文件完整性 <button class="btn btn-sm btn-warning" onclick="loadIntegrity()" style="margin-left:10px">🔄</button></h3>
@@ -2278,6 +2289,160 @@ function loadSysctlSecurity() {
   });
 }
 
+// ============ 0.1.1-11 功能扩充 B: auditd 审计策略配置 ============
+let auditdConfigData = null;
+
+function loadAuditdConfig() {
+  api('/api/system/auditd/config').then(d => {
+    if (d.error) { document.getElementById('auditdConfigTable').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
+    auditdConfigData = d;
+    renderAuditdConfig(d);
+  });
+}
+
+function renderAuditdConfig(d) {
+  const el = document.getElementById('auditdConfigTable');
+  const badge = document.getElementById('auditdStatusBadge');
+  if (!d.file_exists) {
+    el.innerHTML = '<div class="hint" style="color:#95a5a6;padding:2em;text-align:center">(auditd 未安装或配置文件不存在: ' + esc(d.conf_path || '') + ')</div>';
+    if (badge) badge.textContent = '';
+    return;
+  }
+  if (badge) {
+    badge.innerHTML = d.service_active
+      ? '<span class="badge ok">auditd 运行中</span>'
+      : '<span class="badge medium">auditd 未运行</span>';
+  }
+  const editable = d.editable || {};
+  const keys = Object.keys(editable).sort();
+  if (keys.length === 0) {
+    el.innerHTML = '<div class="hint" style="color:#95a5a6;padding:2em;text-align:center">(无可编辑配置项)</div>';
+    return;
+  }
+  let html = '<table><thead><tr><th>配置键</th><th>当前值</th><th>说明</th><th>范围/选项</th><th>操作</th></tr></thead><tbody>';
+  keys.forEach(key => {
+    const meta = editable[key];
+    const cur = meta.current !== '' && meta.current !== undefined ? '<code>' + esc(String(meta.current)) + '</code>' : '<i style="color:#95a5a6">(未设置)</i>';
+    let rangeText = '';
+    if (meta.type === 'int' && meta.range) {
+      rangeText = meta.range[0] + ' ~ ' + meta.range[1];
+    } else if (meta.type === 'enum' && meta.range) {
+      rangeText = meta.range.join('/');
+    } else if (meta.type === 'bool') {
+      rangeText = 'yes/no';
+    }
+    html += '<tr><td><code style="font-size:12px">' + esc(key) + '</code></td>' +
+      '<td id="auditdv-' + esc(key) + '">' + cur + '</td>' +
+      '<td style="font-size:12px;color:#555">' + esc(meta.desc || '') + '</td>' +
+      '<td style="font-size:11px;color:#7f8c8d">' + esc(rangeText) + '</td>' +
+      '<td><button class="btn btn-primary btn-sm" onclick="editAuditdValue(\'' + esc(key) + '\')">编辑</button></td></tr>';
+  });
+  html += '</tbody></table>';
+  el.innerHTML = html;
+}
+
+function editAuditdValue(key) {
+  const meta = (auditdConfigData.editable || {})[key] || {};
+  const cur = meta.current !== undefined ? String(meta.current) : '';
+  let inputHtml;
+  if (meta.type === 'enum' && meta.range) {
+    inputHtml = '<select id="auditd-input">';
+    meta.range.forEach(opt => {
+      inputHtml += '<option value="' + esc(opt) + '"' + (opt === cur ? ' selected' : '') + '>' + esc(opt) + '</option>';
+    });
+    inputHtml += '</select>';
+  } else if (meta.type === 'bool') {
+    inputHtml = '<select id="auditd-input">' +
+      '<option value="yes"' + (cur === 'yes' ? ' selected' : '') + '>yes</option>' +
+      '<option value="no"' + (cur === 'no' ? ' selected' : '') + '>no</option></select>';
+  } else {
+    inputHtml = '<input id="auditd-input" type="number" value="' + cur.replace(/"/g, '&quot;') + '" style="width:110px">';
+  }
+  const html = '<h3>编辑 auditd 配置</h3>' +
+    '<p><code style="font-size:13px;background:#f0f0f0;padding:2px 8px;border-radius:3px">' + esc(key) + '</code></p>' +
+    '<p style="color:#7f8c8d;font-size:13px">' + esc(meta.desc || '') + '</p>' +
+    '<div class="form-group"><label>新值</label>' + inputHtml + '</div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+    '<button class="btn" onclick="hideModal()">取消</button>' +
+    '<button class="btn btn-primary" onclick="saveAuditdValue(\'' + esc(key) + '\')">保存</button></div>';
+  showModal('编辑 auditd 配置', html);
+}
+
+function saveAuditdValue(key) {
+  const input = document.getElementById('auditd-input');
+  const value = input ? input.value : '';
+  api('/api/system/auditd/config', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({key: key, value: value})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) {
+      hideModal();
+      loadAuditdConfig();
+    }
+  });
+}
+
+// ============ 0.1.1-11 功能扩充 C: 内核参数可编辑表格 ============
+function loadSysctlEditable() {
+  const el = document.getElementById('sysctlEditableTable');
+  if (el.style.display === 'block') {
+    el.style.display = 'none';
+    return;
+  }
+  el.style.display = 'block';
+  el.innerHTML = '<div class="loading">加载中...</div>';
+  // 用安全合规端点取白名单参数当前值(与后端 _SYSCTL_EDITABLE_KEYS 对齐)
+  api('/api/system/sysctl/security').then(d => {
+    if (d.error) { el.innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
+    renderSysctlEditable(d.params || []);
+  });
+}
+
+function renderSysctlEditable(params) {
+  const el = document.getElementById('sysctlEditableTable');
+  if (params.length === 0) {
+    el.innerHTML = '<div class="hint" style="color:#95a5a6;padding:2em;text-align:center">(无可编辑参数)</div>';
+    return;
+  }
+  let html = '<table><thead><tr><th>参数名</th><th>当前值</th><th>合规</th><th>说明</th><th>操作</th></tr></thead><tbody>';
+  params.forEach(p => {
+    const compliantBadge = p.compliant ? '<span class="badge ok">合规</span>' : '<span class="badge medium">可调整</span>';
+    html += '<tr><td style="font-size:12px;word-break:break-all;max-width:260px"><code>' + esc(p.name) + '</code></td>' +
+      '<td id="sysctlv-' + esc(p.name).replace(/[.]/g, '_') + '"><code>' + esc(String(p.value)) + '</code></td>' +
+      '<td>' + compliantBadge + '</td>' +
+      '<td style="font-size:12px;color:#555">' + esc(p.description || '') + '</td>' +
+      '<td><button class="btn btn-primary btn-sm" onclick="editSysctlValue(\'' + esc(p.name) + '\',\'' + esc(String(p.value)) + '\')">编辑</button></td></tr>';
+  });
+  html += '</tbody></table>';
+  el.innerHTML = html;
+}
+
+function editSysctlValue(name, cur) {
+  const html = '<h3>编辑内核参数</h3>' +
+    '<p><code style="font-size:12px;background:#f0f0f0;padding:2px 8px;border-radius:3px;word-break:break-all">' + esc(name) + '</code></p>' +
+    '<div class="form-group"><label>当前值</label><div><code>' + esc(cur) + '</code></div></div>' +
+    '<div class="form-group"><label>新值</label><input id="sysctl-input" type="number" value="' + String(cur).replace(/"/g, '&quot;') + '" style="width:120px"></div>' +
+    '<div class="form-group"><label style="font-weight:normal"><input type="checkbox" id="sysctl-persist" checked> 持久化到 /etc/sysctl.d(重启保留; 不勾=仅运行时生效, 适合临时试用)</label></div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+    '<button class="btn" onclick="hideModal()">取消</button>' +
+    '<button class="btn btn-primary" onclick="saveSysctlValue(\'' + esc(name) + '\')">保存</button></div>';
+  showModal('编辑内核参数', html);
+}
+
+function saveSysctlValue(name) {
+  const input = document.getElementById('sysctl-input');
+  const persist = document.getElementById('sysctl-persist').checked;
+  const value = input ? input.value : '';
+  api('/api/system/sysctl/param', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({key: name, value: value, persist: persist})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) {
+      hideModal();
+      loadSysctlEditable();
+      loadSysctl();  // 同步刷新只读列表
+    }
+  });
+}
+
 // 文件完整性监控(变更检测/基线建立/监控文件管理)
 function loadIntegrity() {
   Promise.all([
@@ -3924,6 +4089,7 @@ document.querySelectorAll('.tab').forEach(tab => {
       loadIntegrity();
       loadDiskIO();
       loadSysctl();
+      loadAuditdConfig();  // 0.1.1-11 功能扩充 B: auditd 审计策略
       loadPerfHistory();
       loadAuditLogs();
       loadAlertConfig();
