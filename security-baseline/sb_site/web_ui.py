@@ -378,7 +378,7 @@ tr:hover { background: #f8f9fa; }
 
     <div id="tab-sysadmin" class="tab-content">
       <div class="sysadmin-section">
-        <h3>📊 系统状态</h3>
+        <h3>📊 系统状态 <button class="btn btn-sm btn-primary" onclick="exportSystemReport()" style="margin-left:10px" title="导出系统状态/安全合规/健康评分为 HTML 报告, 供存档或工单">📥 导出系统报告</button></h3>
         <div id="sysInfoCards" class="sys-cards"><div class="loading">加载中...</div></div>
       </div>
       <div class="sysadmin-section">
@@ -2655,6 +2655,71 @@ function restoreAuditdBackup() {
     body: JSON.stringify({})}).then(d => {
     showToast(d.message || d.error, d.error ? 'error' : 'success');
     if (!d.error) loadAuditdConfig();
+  });
+}
+
+// 导出系统安全报告(0.1.1-11 功能优化): 聚合系统状态/安全合规/健康评分为 HTML
+function exportSystemReport() {
+  showToast('正在生成系统报告...', 'info');
+  // 并行拉取多个只读端点聚合数据
+  Promise.all([
+    api('/api/status'),
+    api('/api/system/info'),
+    api('/api/system/sysctl/security'),
+  ]).then(([status, sysinfo, sysctlSec]) => {
+    const now = new Date().toLocaleString('zh-CN');
+    const healthScore = _computeHealthScore(status);
+    const sev = status.by_severity || {};
+    const params = (sysctlSec && sysctlSec.params) || [];
+    const compliantCount = (sysctlSec && sysctlSec.compliant_count) || 0;
+    const nonCompliantCount = (sysctlSec && sysctlSec.non_compliant_count) || 0;
+    const total = (sysctlSec && sysctlSec.total) || 0;
+    // 生成自包含 HTML 报告(无外部依赖, 离线可开)
+    let html = '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
+      '<title>系统安全报告 - ' + now + '</title><style>' +
+      'body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;margin:2em;color:#2c3e50;line-height:1.6}' +
+      'h1{border-bottom:3px solid #3498db;padding-bottom:8px}h2{color:#2980b9;margin-top:1.5em;border-left:4px solid #3498db;padding-left:10px}' +
+      'table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #ddd;padding:8px;text-align:left;font-size:14px}' +
+      'th{background:#f8f9fa}.ok{color:#27ae60;font-weight:600}.fail{color:#c0392b;font-weight:600}' +
+      '.meta{color:#7f8c8d;font-size:13px;margin-bottom:1em}.score{font-size:48px;font-weight:700;text-align:center;margin:20px 0}' +
+      '</style></head><body>' +
+      '<h1>系统安全报告</h1>' +
+      '<div class="meta">生成时间: ' + now + ' | 工具: security-baseline v0.1.1-11</div>' +
+      '<h2>健康评分</h2>' +
+      '<div class="score" style="color:' + (healthScore >= 90 ? '#27ae60' : healthScore >= 70 ? '#2980b9' : healthScore >= 50 ? '#e67e22' : '#c0392b') + '">' + healthScore + ' 分</div>' +
+      '<table><tr><th>等级</th><th>总项数</th><th>未通过</th><th>权重</th></tr>' +
+      ['high', 'medium', 'low'].map(k => {
+        const names = {high: '高危', medium: '中危', low: '低危'};
+        const weights = {high: 3, medium: 2, low: 1};
+        const t = (sev[k] && sev[k].total) || 0;
+        const f = (sev[k] && sev[k].failed) || 0;
+        return '<tr><td>' + names[k] + '</td><td>' + t + '</td><td class="' + (f > 0 ? 'fail' : 'ok') + '">' + f + '</td><td>×' + weights[k] + '</td></tr>';
+      }).join('') + '</table>' +
+      '<h2>内核参数安全合规(等保 2.0)</h2>' +
+      '<p>共 ' + total + ' 个安全参数: <span class="ok">' + compliantCount + ' 个合规</span>' +
+      (nonCompliantCount > 0 ? ', <span class="fail">' + nonCompliantCount + ' 个不合规</span>' : '') + '</p>' +
+      '<table><tr><th>参数名</th><th>当前值</th><th>预期值</th><th>合规</th></tr>' +
+      params.map(p => '<tr><td><code>' + String(p.name).replace(/</g, '&lt;') + '</code></td>' +
+        '<td>' + String(p.value).replace(/</g, '&lt;') + '</td>' +
+        '<td>' + String(p.expected || '-').replace(/</g, '&lt;') + '</td>' +
+        '<td class="' + (p.compliant ? 'ok' : 'fail') + '">' + (p.compliant ? '合规' : '不合规') + '</td></tr>').join('') +
+      '</table>' +
+      '<div class="meta" style="margin-top:2em;border-top:1px solid #ddd;padding-top:1em">' +
+      '本报告由 security-baseline Web 面板生成, 供安全合规存档与工单使用。</div>' +
+      '</body></html>';
+    // 下载 HTML 报告
+    const blob = new Blob([html], {type: 'text/html;charset=utf-8'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'system-security-report-' + new Date().toISOString().slice(0, 10) + '.html';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(a.href);
+    showToast('系统安全报告已导出(健康分 ' + healthScore + ')', 'success');
+  }).catch(e => {
+    if (e && e.need_login) return;
+    showToast('报告生成失败: ' + (e.message || '网络错误'), 'error');
   });
 }
 
