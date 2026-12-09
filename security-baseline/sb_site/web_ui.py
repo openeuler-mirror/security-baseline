@@ -1009,6 +1009,19 @@ function showLoginOverlay() {
     '<div class="form-group"><label>密码</label><input id="loginPass" type="password" autocomplete="current-password" placeholder="密码"></div>' +
     '<div id="loginError" class="login-error"></div>' +
     '<button class="btn btn-primary login-btn" onclick="doLogin()">登 录</button>' +
+    // 授权登录区(0.1.1-12 功能拓展, 学 openclaw 免密授权): 复制命令到 root 终端
+    // 执行拿一次性授权码, 粘贴回来点授权登录即进; 签发 30 天 token 后续免登录
+    '<div style="margin-top:14px;border-top:1px solid #ecf0f1;padding-top:12px">' +
+    '<div style="font-size:13px;color:#555;font-weight:600;margin-bottom:8px;text-align:center">授权登录(免密码, 推荐)</div>' +
+    '<div style="font-size:12px;color:#7f8c8d;margin-bottom:6px">在服务器以 root 执行下面命令, 把输出的授权码粘贴到输入框:</div>' +
+    '<code id="authorizeCmd" style="display:block;background:#2c3e50;color:#a9dfbf;padding:8px 10px;border-radius:4px;font-size:12px;word-break:break-all;cursor:pointer;margin-bottom:8px" onclick="_copyForgotCmd(this)" title="点击复制命令">security-baseline --mode web --authorize-code</code>' +
+    '<div style="display:flex;gap:8px">' +
+    '<input id="authCodeInput" type="text" autocomplete="off" placeholder="粘贴一次性授权码(5 分钟有效)" style="flex:1;padding:8px 10px;border:1px solid #dfe4ea;border-radius:4px;font-family:monospace;font-size:12px" onkeydown="if(event.key===\'Enter\')doAuthorize()">' +
+    '<button class="btn btn-success" onclick="doAuthorize()" style="white-space:nowrap">授权登录</button>' +
+    '</div>' +
+    '<div id="authorizeError" style="color:#c0392b;font-size:12px;margin-top:6px;min-height:16px"></div>' +
+    '<div style="font-size:11px;color:#95a5a6;margin-top:6px">授权码一次性使用, 5 分钟过期; 登录后 30 天免登录(滑动续期)</div>' +
+    '</div>' +
     // 忘记密码指引(0.1.1-12 功能拓展): 展示 CLI 重置命令, 默认折叠避免干扰;
     // 点击展开显示命令(用户复制到 root 终端执行即可重置, 无需改 users.json)
     '<div style="margin-top:14px;text-align:center">' +
@@ -1023,6 +1036,36 @@ function showLoginOverlay() {
   // 回车提交登录
   document.getElementById('loginPass').onkeydown = (e) => { if (e.key === 'Enter') doLogin(); };
   setTimeout(() => document.getElementById('loginUser').focus(), 100);
+}
+
+// 授权登录(0.1.1-12 功能拓展, 学 openclaw 免密授权): 验证粘贴的授权码,
+// 换 30 天长期 token 存 localStorage, 进入面板(后续免登录)
+function doAuthorize() {
+  const codeEl = document.getElementById('authCodeInput');
+  const errEl = document.getElementById('authorizeError');
+  const code = (codeEl.value || '').trim();
+  if (!code) { errEl.textContent = '请粘贴授权码'; codeEl.focus(); return; }
+  errEl.textContent = '验证中...';
+  fetch('/api/auth/authorize?code=' + encodeURIComponent(code), {
+    credentials: 'same-origin'
+  }).then(r => r.json()).then(d => {
+    if (d.success && d.token) {
+      _setLongToken(d.token, d.username);
+      // 隐藏登录浮层, 记录当前用户, 刷新主页数据(与密码登录同款收尾)
+      document.getElementById('loginOverlay').style.display = 'none';
+      currentUser = d.username;
+      updateUserBadge();
+      loadStatus();
+      loadItems();
+      showToast('✓ ' + (d.message || '授权成功'), 'success');
+    } else {
+      errEl.textContent = d.error || '授权码无效/已过期/已使用';
+      codeEl.value = '';
+      codeEl.focus();
+    }
+  }).catch(() => {
+    errEl.textContent = '授权请求失败, 请检查网络';
+  });
 }
 
 // 忘记密码命令复制(0.1.1-12 功能拓展): 点击命令复制到剪贴板

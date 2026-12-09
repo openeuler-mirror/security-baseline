@@ -1899,6 +1899,28 @@ def run(items, config):
                     print(msg)
             return
 
+        if web_action == "authorize_code":
+            # 只输出一次性授权码(0.1.1-12 功能拓展): 供登录页"授权登录"区粘贴。
+            # 与 --authorize(完整链接)并存: 本命令输出裸码, 用户复制到登录页输入框;
+            # 授权码落盘(LOG_DIR/pending_auth_code.json, 与 web 进程共享),
+            # 5 分钟有效, 用过即焚。web 服务必须在跑(登录页要调 /api/auth/authorize)。
+            try:
+                import auth
+                code = auth.create_auth_code("admin")
+                if not code:
+                    cprint("错误: 授权码生成失败(LOG_DIR 不可写)", "red")
+                    sys.exit(1)
+                # 裸码输出到 stdout(便于管道/复制), 提示信息走 stderr 不混入粘贴内容;
+                # cprint 不支持 file= 参数, 提示行用 print(..., file=sys.stderr)
+                print(code)
+                print("↑ 一次性授权码(5 分钟有效, 用过即焚, 仅能用一次)", file=sys.stderr)
+                print("  粘贴到登录页\"授权登录\"输入框, 或拼链接: "
+                      "http://面板地址:端口/?auth=***" + code, file=sys.stderr)
+                return
+            except ImportError:
+                cprint("错误: auth 模块不可用(需安装 security-baseline-site 包)", "red")
+                sys.exit(2)
+
         if web_action == "authorize":
             # 浏览器一次性授权(0.1.1-12 功能拓展, 学 openclaw 免密授权):
             # 生成一次性授权码落盘(LOG_DIR/pending_auth_code.json, 与 web 进程共享),
@@ -3121,6 +3143,15 @@ if __name__ == "__main__":
         help="生成浏览器一次性授权链接(免密登录, 0.1.1-12 功能拓展): "
              "打印含一次性授权码的 URL(5 分钟有效, 用过即焚), 浏览器打开即登录,"
              "签发 30 天长期 token(滑动续期), 后续免登录; 配合 --mode web 使用",
+    )
+    parser.add_argument(
+        "--authorize-code",
+        dest="web_action",
+        action="store_const",
+        const="authorize_code",
+        help="只输出一次性授权码(不带链接, 0.1.1-12 功能拓展): "
+             "供登录页\"授权登录\"区粘贴使用——在登录页复制本命令到 root 终端执行,"
+             "把输出的授权码粘贴回登录页输入框点\"授权登录\"即可, 无需手动拼链接",
     )
     parser.add_argument(
         "--web-duration",
