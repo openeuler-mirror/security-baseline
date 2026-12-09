@@ -4213,8 +4213,32 @@ function showRuleEditor(ruleName) {
     thresholdHtml +
     '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">' +
     '<button class="btn" onclick="hideModal()">取消</button>' +
+    '<button class="btn btn-warning" onclick="testAlertRule(\'' + ruleName + '\')" title="立即执行该规则的检测(真实读当前系统状态), 拦截实际发送, 验证配置改后会不会触发">▶️ 试运行</button>' +
     '<button class="btn btn-primary" onclick="saveRuleEditor(\'' + ruleName + '\')">保存</button></div>';
   showModal('编辑告警规则', html);
+}
+
+// 规则试运行(0.1.1-12 功能拓展): 立即检测该规则会不会触发, 拦截实际发送
+function testAlertRule(ruleName) {
+  showToast('正在试运行规则 ' + ruleName + '…', 'success');
+  api('/api/system/alerts/rule/test', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({rule: ruleName})}).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    const triggered = d.triggered;
+    const icon = triggered ? '🔴' : '🟢';
+    let detailHtml = '<div style="background:' + (triggered ? '#fdf2f0' : '#eafaf1') + ';border-left:4px solid ' + (triggered ? '#e74c3c' : '#27ae60') + ';padding:10px 14px;border-radius:4px;font-size:13px;margin-bottom:12px">' +
+      icon + ' <b>' + (triggered ? '会触发' : '不会触发') + '</b>：' + esc(d.message || '') + '</div>';
+    if (d.detail) {
+      detailHtml += '<div class="form-group"><label>检测数据</label><div style="font-size:12px;color:#555;background:#f8f9fa;padding:8px;border-radius:4px">' + esc(d.detail) + '</div></div>';
+    }
+    if (triggered && d.intercepted_channels && d.intercepted_channels.length > 0) {
+      detailHtml += '<div class="form-group"><label>已拦截的渠道发送(试运行不真发)</label><div style="font-size:12px;color:#856404">' + d.intercepted_channels.length + ' 条发送被拦截(标题: ' + esc(d.intercepted_channels[0].title || '') + ')</div></div>';
+    }
+    showModal('规则试运行: ' + ruleName,
+      detailHtml +
+      '<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:10px">' +
+      '<button class="btn" onclick="hideModal()">关闭</button></div>');
+  });
 }
 
 function saveRuleEditor(ruleName) {
