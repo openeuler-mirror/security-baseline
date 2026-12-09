@@ -72,3 +72,10 @@ tests/*.pyc
 *.rpm
 *.tar.gz
 *.zip
+
+# 本地运行时配置(含 webhook token 等敏感值, 不追踪/不打包;
+# 参考模板见 config/security-baseline.cfg.example)
+security-baseline.cfg
+
+# 网关同步状态(本地工作流产物)
+.gitcode_alt_pr_state.json

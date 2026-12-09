@@ -42,6 +42,7 @@ rsync -a \
   --exclude='logs' \
   --exclude='data' \
   --exclude='.gitcode_alt_pr_state.json' \
+  --exclude='security-baseline.cfg' \
   --exclude='*.tar.gz' \
   --exclude='tests/__pycache__' \
   ./ "$TMPDIR/$TOP_DIR/"
