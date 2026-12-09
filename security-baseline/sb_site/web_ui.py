@@ -1571,10 +1571,25 @@ function loadSnapshots() {
   api('/api/snapshots').then(d => {
     let html = '<div class="actions" style="margin-bottom:10px">' +
       '<button class="btn btn-warning btn-sm" onclick="loadSnapshots()">🔄 刷新</button>' +
-      '<button class="btn btn-primary btn-sm" onclick="showDiffModal()">🔍 对比快照</button></div>';
+      '<button class="btn btn-primary btn-sm" onclick="showDiffModal()">🔍 对比快照</button>' +
+      '<select id="snapshotTagFilter" onchange="loadSnapshots()" style="padding:5px;margin-left:8px">' +
+      '<option value="">全部标签</option>' +
+      '<option value="baseline">仅基线(baseline)</option>' +
+      '<option value="pre-fix">仅加固前(pre-fix)</option>' +
+      '<option value="manual">仅手动(manual)</option>' +
+      '<option value="web">仅 Web 创建(web)</option>' +
+      '</select></div>';
     html += '<table><thead><tr><th>快照ID</th><th>创建时间</th><th>加固项</th><th>文件数</th><th>标签</th><th>操作</th></tr></thead><tbody>';
     if (d.snapshots.length === 0) html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6">暂无快照</td></tr>';
-    d.snapshots.forEach(s => {
+    // 标签过滤(0.1.1-11 功能优化): 按选定标签筛选快照
+    const tagFilter = (document.getElementById('snapshotTagFilter') || {}).value || '';
+    const filteredSnapshots = tagFilter
+      ? d.snapshots.filter(s => (s.tags || []).indexOf(tagFilter) >= 0)
+      : d.snapshots;
+    if (tagFilter && filteredSnapshots.length === 0) {
+      html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6;padding:2em">(无标签为 \' + esc(tagFilter) + '\' 的快照)</td></tr>';
+    }
+    filteredSnapshots.forEach(s => {
       // 基线标签状态(0.1.1-11 功能优化): 决定按钮文案与样式
       const isBaseline = (s.tags || []).indexOf('baseline') >= 0;
       const tagsDisplay = s.tags.length > 0
