@@ -792,6 +792,57 @@ def get_snapshot(snapshot_id):
         return None
 
 
+def update_snapshot_meta(snapshot_id, tags=None, note=None):
+    """更新快照的标签与备注(0.1.1-12 功能拓展, 高危操作记录审计日志)。
+
+    场景: 快照多了分不清用途(哪个是"加固前"/"上线前"/"实验"), 加备注与
+    调整标签便于追溯; 标签也影响轮转保留(基线标签快照不被自动删除)。
+
+    参数:
+      tags   标签列表(传 None 表示不修改现有标签);
+      note   备注文本(传 None 表示不修改; 传 "" 清空备注; 上限 500 字符防滥用)。
+    返回 (success, message)。快照不存在返回 (False, ...); 只更新 meta.json
+    不动备份文件本身(备份是只读的回滚保障)。
+    """
+    meta = get_snapshot(snapshot_id)
+    if meta is None:
+        return False, "快照不存在: %s" % snapshot_id
+    # 标签更新(校验为字符串列表, 每个标签上限 64 字符, 最多 20 个)
+    if tags is not None:
+        if not isinstance(tags, list):
+            return False, "tags 必须是列表"
+        clean_tags = []
+        for t in tags:
+            if not isinstance(t, str):
+                continue
+            t = t.strip()
+            if not t or len(t) > 64:
+                continue
+            clean_tags.append(t)
+            if len(clean_tags) >= 20:
+                break
+        meta["tags"] = clean_tags
+    # 备注更新(字符串, 上限 500 字符防 meta 臃肿; 空字符串表示清空)
+    if note is not None:
+        if not isinstance(note, str):
+            return False, "note 必须是字符串"
+        meta["note"] = note[:500]
+    _atomic_json_dump(meta, _meta_path(snapshot_id))
+    # 审计日志(高危操作: 快照元数据变更, 失败不阻断)
+    try:
+        import audit_log
+        parts = []
+        if tags is not None:
+            parts.append("tags=%s" % ",".join(meta["tags"]))
+        if note is not None:
+            parts.append("note=%s" % (note[:40] + "..." if len(note) > 40 else note))
+        audit_log.record("update_snapshot_meta", 0, "success",
+                         detail="快照 %s: %s" % (snapshot_id, "; ".join(parts)))
+    except Exception:
+        pass
+    return True, "快照 %s 元数据已更新" % snapshot_id
+
+
 def restore_snapshot(snapshot_id, dry_run=False):
     """还原指定快照: 把快照中的文件复制回原路径。
 
