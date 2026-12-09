@@ -4167,6 +4167,23 @@ function loadAlertHistory(level) {
 // 告警历史批量导出 CSV(0.1.1-11 功能优化): 导出当前缓存的告警供取证分析,
 // 若已按级别过滤则只导出该级别(与当前查看的过滤状态一致)
 function exportAlertHistory() {
+  // 服务端 CSV 导出优先(0.1.1-12 功能拓展): 调用 /api/system/alerts/history/export,
+  // 数据更全(上限 5000 条 vs 前端缓存 100)、含详情列、服务端审计留痕。级别过滤经 query 传递。
+  // 前端本地导出保留作离线兜底(服务端不可达时)。
+  const activeLevel = window._alertHistoryLevel || '';
+  const url = '/api/system/alerts/history/export?limit=5000' + (activeLevel ? '&level=' + activeLevel : '');
+  // 直接打开下载(浏览器触发 Content-Disposition 附件, 无需解析 CSV)
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = '';  // 由服务端 Content-Disposition 决定文件名
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  showToast('正在从服务端导出告警历史' + (activeLevel ? '(级别: ' + activeLevel + ')' : '') + '…', 'success');
+}
+
+// 前端本地导出(离线兜底, 0.1.1-12 起仅服务端不可达时手动调用 exportAlertHistoryLocal)
+function exportAlertHistoryLocal() {
   let history = window._alertHistoryCache || [];
   if (history.length === 0) { showToast('无告警历史可导出', 'error'); return; }
   // 级别过滤继承(0.1.1-11 功能优化): 当前查看若按级别过滤, 导出也只含该级别
