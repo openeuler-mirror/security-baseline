@@ -3911,6 +3911,64 @@ def api_config_import(request):
     })
 
 
+@route("GET", "/api/policy/export")
+def api_policy_export(request):
+    """策略单文件导出(0.1.1-12): 与配置包 /api/config-export 区别:
+      - 配置包 = 策略+告警+定时任务三模块整体迁移(跨机复刻环境);
+      - 此端点 = 策略单文件备份/还原/多机同步(只含 policy.json 用户覆盖部分,
+        导出体小, 适合单独管理策略或与配置中心对接)。
+    返回附件下载(policy-export-主机名.json)。"""
+    try:
+        import policy_config as pc
+        import platform
+        ok, payload = pc.export_policy()
+        if not ok:
+            return _error(payload, 500)
+        try:
+            import audit_log
+            audit_log.record("policy_export", 0, "success",
+                             detail="导出策略配置(单文件)")
+        except Exception:
+            pass
+        filename = "policy-export-%s.json" % (platform.node() or "host")
+        from web_server import Response
+        resp = Response(200, payload, "application/json; charset=utf-8")
+        resp.headers["Content-Disposition"] = 'attachment; filename="%s"' % filename
+        return resp
+    except Exception as e:
+        return _error("导出策略失败: %s" % e, 500)
+
+
+@route("POST", "/api/policy/import")
+def api_policy_import(request):
+    """策略单文件导入(0.1.1-12): 与配置包导入的逐键 set_policy 不同,
+    此端点走 policy_config.import_policy 整文件导入:
+      - 整体验证(类型污染整体拒绝, 不落半截配置);
+      - 写入前自动备份 policy.json.bak;
+      - merge 参数控制深合并(默认) 或整体替换。
+    请求体: {"config": "<json 字符串>", "merge": true} 或直接 json 字符串 body。"""
+    try:
+        import policy_config as pc
+        body = json.loads(request.body) if request.body else {}
+        if isinstance(body, dict) and "config" in body:
+            text = body["config"]
+            merge = bool(body.get("merge", True))
+        else:
+            text = request.body
+            merge = request.query_get("merge", "1") not in ("0", "false")
+        if not isinstance(text, str) or not text.strip():
+            return _error("缺少策略配置文本(config 字段或请求体)")
+        ok, msg = pc.import_policy(text, merge=merge)
+        if ok:
+            return _json({"success": True, "message": msg, "merge": merge})
+        # 类型/格式校验失败是客户端输入错误 400; 写入失败才是 500
+        if "类型错误" in msg or "JSON" in msg or "对象" in msg or "字段" in msg:
+            return _error(msg, 400)
+        return _error(msg, 500)
+    except Exception as e:
+        return _error("导入策略失败: %s" % e, 500)
+
+
 @route("GET", "/api/env")
 def api_env(request):
     """系统环境采集(与 CLI --mode env-check 配套)。
