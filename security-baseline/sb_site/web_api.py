@@ -3483,6 +3483,21 @@ def api_system_alerts_silence_set(request):
         return _error("设置告警静默失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/alerts/escalation")
+def api_system_alerts_escalation_status(request):
+    """查询告警升级计数状态(0.1.1-12 升级策略)。
+
+    返回 {escalations: [{rule, count, last_ts, last_str}], count}:
+    只含当前处于持续触发状态(计数>0 且未过 24h 惰性恢复期)的规则。
+    供前端规则表显示升级计数徽章与一键重置入口。
+    """
+    try:
+        import sysadmin
+        return _json(sysadmin.get_alert_escalation_status())
+    except Exception as e:
+        return _error("查询升级计数状态失败: %s" % e, 500)
+
+
 @route("POST", "/api/system/alerts/escalation/reset")
 def api_system_alerts_escalation_reset(request):
     """重置告警升级计数(0.1.1-12 升级策略, 高危操作记录审计日志)。

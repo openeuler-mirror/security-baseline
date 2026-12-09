@@ -3717,12 +3717,16 @@ function loadAlertConfig() {
     if (d.error) { document.getElementById('alertChannelsTable').innerHTML = '<div class="error">' + esc(d.error) + '</div>'; return; }
     alertConfigData = d;
     renderAlertChannels(d.channels || {});
-    // 并行拉静默状态(失败不阻断规则表渲染, 静默徽章缺失可接受)
-    api('/api/system/alerts/silence').then(s => {
+    // 并行拉静默+升级状态(任一失败不阻断规则表渲染, 徽章缺失可接受)
+    const silP = api('/api/system/alerts/silence').catch(() => ({}));
+    const escP = api('/api/system/alerts/escalation').catch(() => ({}));
+    Promise.all([silP, escP]).then(([s, e]) => {
       const silMap = {};
       if (!s.error) (s.silenced || []).forEach(x => { silMap[x.rule] = x; });
-      renderAlertRules(d.rules || {}, silMap);
-    }).catch(() => renderAlertRules(d.rules || {}, {}));
+      const escMap = {};
+      if (!e.error) (e.escalations || []).forEach(x => { escMap[x.rule] = x; });
+      renderAlertRules(d.rules || {}, silMap, escMap);
+    });
     loadMaintenanceStatus();
     // 渠道启用状态徽章
     const badge = document.getElementById('alertChannelBadge');
@@ -3831,6 +3835,15 @@ function cancelSilence(ruleName) {
   });
 }
 
+// 重置规则升级计数(0.1.1-12 升级策略): 处理完久拖告警后归零重计
+function resetEscalation(ruleName) {
+  api('/api/system/alerts/escalation/reset', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({rule: ruleName})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) loadAlertConfig();
+  });
+}
+
 function closeMaintenanceWindow() {
   api('/api/system/alerts/maintenance', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({duration_minutes: 0})}).then(d => {
@@ -3869,10 +3882,12 @@ function renderAlertChannels(channels) {
   document.getElementById('alertChannelsTable').innerHTML = html;
 }
 
-// 告警规则表(启用状态/级别/说明 + 静默状态与操作, 0.1.1-12 静默功能)
+// 告警规则表(启用状态/级别/说明 + 静默/升级状态与操作, 0.1.1-12 静默+升级功能)
 // silences: {rule: {until_str, remaining_seconds}} 静默状态映射(可空)
-function renderAlertRules(rules, silences) {
+// escalations: {rule: {count, last_str}} 升级计数映射(可空)
+function renderAlertRules(rules, silences, escalations) {
   silences = silences || {};
+  escalations = escalations || {};
   let html = '<h4>告警规则(' + Object.keys(rules).length + ' 个)</h4>';
   html += '<table><thead><tr><th>规则</th><th>说明</th><th>启用状态</th><th>级别</th><th>操作</th></tr></thead><tbody>';
   for (const [key, rule] of Object.entries(rules)) {
@@ -3881,13 +3896,18 @@ function renderAlertRules(rules, silences) {
     const levelBadge = _alertLevelBadge(rule && rule.level);
     // 静默徽章: 显示剩余分钟与截止时间(惰性恢复, 到期自动消失)
     const silenceBadge = sil ? ' <span class="badge low" title="静默期间该规则告警仅记录历史不发送, 到期自动恢复">🔕 静默 ' + Math.ceil(sil.remaining_seconds / 60) + '分</span>' : '';
+    // 升级计数徽章(0.1.1-12 升级策略): 连续触发未恢复次数, 提示久拖未处理
+    // (局部变量命名 escItem 避免遮蔽全局 esc() HTML 转义函数)
+    const escItem = escalations[key];
+    const escBadge = escItem ? ' <span class="badge high" title="已连续触发 ' + escItem.count + ' 次未恢复(最近 ' + esc(escItem.last_str || '') + '), 达升级阈值自动升级级别">🔥 连发 ' + escItem.count + ' 次</span>' : '';
     const silenceBtn = sil
       ? '<button class="btn btn-sm" onclick="cancelSilence(\'' + key + '\')" title="取消静默(至 ' + esc(sil.until_str || '') + '), 立即恢复告警">🔔 恢复</button> '
       : '<button class="btn btn-sm" onclick="showSilenceModal(\'' + key + '\')" title="临时静默该规则(仅记录历史不发送, 到期自动恢复)">🔕 静默</button> ';
+    const escBtn = escItem ? '<button class="btn btn-sm" onclick="resetEscalation(\'' + key + '\')" title="已处理完毕, 重置连续计数(回到基础级别重新计)">↺ 重置</button> ' : '';
     html += '<tr><td><code style="font-size:12px">' + esc(key) + '</code></td>' +
-      '<td style="font-size:12px">' + (rule && rule.description || '-') + silenceBadge + '</td>' +
+      '<td style="font-size:12px">' + (rule && rule.description || '-') + silenceBadge + escBadge + '</td>' +
       '<td>' + enabledBadge + '</td><td>' + levelBadge + '</td>' +
-      '<td>' + silenceBtn +
+      '<td>' + silenceBtn + escBtn +
       '<button class="btn btn-' + (rule && rule.enabled ? 'warning' : 'success') + ' btn-sm" onclick="toggleAlertRule(\'' + key + '\',' + (rule && rule.enabled ? 'false' : 'true') + ')">' + (rule && rule.enabled ? '禁用' : '启用') + '</button> ' +
       '<button class="btn btn-primary btn-sm" onclick="showRuleEditor(\'' + key + '\')" title="统一编辑启用状态与告警级别">✏️ 编辑</button></td></tr>';
   }
