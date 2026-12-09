@@ -466,7 +466,9 @@ tr:hover { background: #f8f9fa; }
           <button class="btn btn-success" onclick="runAlertChecks()">🔍 一键巡检</button>
           <button class="btn btn-warning" onclick="restoreAlertConfigBackup()" title="恢复告警配置到上次保存前的备份(改错 webhook URL/脚本路径导致告警失联时救命)">↩️ 恢复备份</button>
           <span id="alertChannelBadge" class="sec-badge" style="display:none"></span>
+          <button class="btn btn-sm btn-warning" onclick="showMaintenanceModal()" title="维护窗口: 指定时长内抑制所有告警发送(运维变更/批量加固防告警风暴)" style="margin-left:8px">🛠️ 维护窗口</button>
         </div>
+        <div id="maintenanceBanner" style="display:none"></div>
         <div id="alertChannelsTable"><div class="loading">加载中...</div></div>
         <div id="alertCheckResult" style="display:none;margin-top:14px"></div>
         <div id="alertRulesTable" style="margin-top:16px"><div class="loading">加载中...</div></div>
@@ -3596,6 +3598,7 @@ function loadAlertConfig() {
     alertConfigData = d;
     renderAlertChannels(d.channels || {});
     renderAlertRules(d.rules || {});
+    loadMaintenanceStatus();
     // 渠道启用状态徽章
     const badge = document.getElementById('alertChannelBadge');
     const enabledChannels = Object.entries(d.channels || {}).filter(([k, v]) => v && v.enabled);
@@ -3616,6 +3619,68 @@ function loadAlertConfig() {
 }
 
 // 通知渠道配置表(wecom/webhook/script 启用状态与配置)
+// 维护窗口状态加载与横幅(0.1.1-12 功能拓展): 维护期间醒目提示, 防误以为告警失效
+function loadMaintenanceStatus() {
+  api('/api/system/alerts/maintenance').then(d => {
+    const banner = document.getElementById('maintenanceBanner');
+    if (!banner) return;
+    if (d.active) {
+      const mins = Math.floor(d.remaining_seconds / 60);
+      const secs = d.remaining_seconds % 60;
+      banner.style.display = 'block';
+      banner.innerHTML = '<div style="background:#fff3cd;border-left:4px solid #f39c12;padding:12px 16px;border-radius:4px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center">' +
+        '<span style="color:#856404;font-size:13px">🛠️ <b>维护窗口生效中</b>：所有告警仅记录历史不发送，剩佘 <b>' + mins + '分' + secs + '秒</b>(至 ' + esc(d.until_str || '') + ')</span>' +
+        '<button class="btn btn-sm btn-warning" onclick="closeMaintenanceWindow()">提前结束</button></div>';
+    } else {
+      banner.style.display = 'none';
+      banner.innerHTML = '';
+    }
+  }).catch(() => {});
+}
+
+// 维护窗口设置弹窗(快捷时长选项 + 自定义分钟数)
+function showMaintenanceModal() {
+  api('/api/system/alerts/maintenance').then(d => {
+    let statusHtml;
+    if (d.active) {
+      const mins = Math.ceil(d.remaining_seconds / 60);
+      statusHtml = '<div style="background:#fff3cd;padding:10px 14px;border-radius:4px;font-size:13px;color:#856404;margin-bottom:12px">当前维护窗口生效中，剩佘约 <b>' + mins + ' 分钟</b>(至 ' + esc(d.until_str || '') + ')</div>';
+    } else {
+      statusHtml = '<div style="background:#eafaf1;padding:10px 14px;border-radius:4px;font-size:13px;color:#1e8449;margin-bottom:12px">当前无维护窗口，告警正常发送</div>';
+    }
+    const html = '<h3>告警维护窗口</h3>' + statusHtml +
+      '<p style="font-size:12px;color:#7f8c8d;margin-bottom:12px">运维变更/批量加固前开启，窗口期内所有告警仅记录历史不发送(防预期内告警风暴)，到期自动失效。</p>' +
+      '<div class="form-group"><label>快捷时长</label><div style="display:flex;gap:8px;flex-wrap:wrap">' +
+      '<button class="btn btn-sm" onclick="setMaintenanceWindow(30)">30 分钟</button>' +
+      '<button class="btn btn-sm" onclick="setMaintenanceWindow(60)">1 小时</button>' +
+      '<button class="btn btn-sm" onclick="setMaintenanceWindow(120)">2 小时</button>' +
+      '<button class="btn btn-sm" onclick="setMaintenanceWindow(480)">8 小时</button></div></div>' +
+      '<div class="form-group"><label>自定义(分钟, 1~1440)</label><input id="mwCustom" type="number" min="1" max="1440" value="60" style="width:120px"> ' +
+      '<button class="btn btn-sm btn-primary" onclick="setMaintenanceWindow(parseInt(document.getElementById(\'mwCustom\').value))">开启</button></div>' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">' +
+      (d.active ? '<button class="btn btn-warning" onclick="closeMaintenanceWindow()">提前结束维护</button>' : '') +
+      '<button class="btn" onclick="hideModal()">关闭</button></div>';
+    showModal('告警维护窗口', html);
+  });
+}
+
+function setMaintenanceWindow(minutes) {
+  if (!minutes || isNaN(minutes) || minutes < 1) { showToast('请输入有效分钟数(1~1440)', 'error'); return; }
+  api('/api/system/alerts/maintenance', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({duration_minutes: minutes})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) { hideModal(); loadMaintenanceStatus(); }
+  });
+}
+
+function closeMaintenanceWindow() {
+  api('/api/system/alerts/maintenance', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({duration_minutes: 0})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) { hideModal(); loadMaintenanceStatus(); }
+  });
+}
+
 function renderAlertChannels(channels) {
   const channelNames = {
     wecom: '企业微信机器人',
