@@ -3692,12 +3692,24 @@ function showConfigHistoryModal() {
       });
       html += '</div>';
     }
-    html += '<div style="display:flex;justify-content:flex-end;margin-top:10px">' +
+    html += '<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:10px">' +
+      (history.length > 0 ? '<button class="btn btn-primary" onclick="exportConfigHistory()">📥 导出 CSV</button>' : '') +
       '<button class="btn" onclick="hideModal()">关闭</button></div>';
     showModal('配置变更历史(共 ' + (d.total || 0) + ' 条)', html);
   }).catch(() => {
     showModal('配置变更历史', '<div class="error">加载变更历史失败</div><div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn" onclick="hideModal()">关闭</button></div>');
   });
+}
+
+// 配置变更历史导出(0.1.1-12 功能拓展): 审计留存, 走服务端 CSV 端点
+function exportConfigHistory() {
+  const a = document.createElement('a');
+  a.href = '/api/system/alerts/config/history/export';
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  showToast('正在导出配置变更历史…', 'success');
 }
 
 function restoreAlertConfigBackup() {

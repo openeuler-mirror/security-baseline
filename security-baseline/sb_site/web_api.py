@@ -3664,6 +3664,51 @@ def api_system_alerts_config_history(request):
         return _error("查询配置变更历史失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/alerts/config/history/export")
+def api_system_alerts_config_history_export(request):
+    """告警配置变更历史 CSV 导出(0.1.1-12 功能拓展, 审计留存)。
+
+    返回 text/csv + Content-Disposition 附件下载, UTF-8 BOM 兼容 Excel 中文。
+    列: 时间/操作者/变更数/字段路径/旧值/新值(每个字段变更一行, 一次保存可展开多行)。
+    供合规审计导出配置变更证据链(谁/何时/改了什么/原值新值)。
+    """
+    try:
+        import sysadmin
+        result = sysadmin.get_alert_config_history(limit=200)
+        rows = result.get("history", [])
+        import csv as _csv
+        import io
+        buf = io.StringIO()
+        writer = _csv.writer(buf)
+        writer.writerow(["时间", "操作者", "变更数", "字段路径", "旧值", "新值"])
+        for rec in rows:
+            for c in rec.get("changes", []):
+                writer.writerow([
+                    rec.get("ts", ""),
+                    rec.get("operator", ""),
+                    rec.get("change_count", 0),
+                    c.get("path", ""),
+                    c.get("old", ""),
+                    c.get("new", ""),
+                ])
+        content = "\ufeff" + buf.getvalue()  # UTF-8 BOM 兼容 Excel 中文
+        import time as _time
+        filename = "alert-config-history-%s.csv" % _time.strftime("%Y%m%d-%H%M%S")
+        # 审计(数据导出敏感操作)
+        try:
+            import audit_log
+            audit_log.record("export_alert_config_history", 0, "success",
+                             detail="导出配置变更历史 %d 条" % len(rows))
+        except Exception:
+            pass
+        from web_server import Response
+        resp = Response(200, content, "text/csv; charset=utf-8")
+        resp.headers["Content-Disposition"] = 'attachment; filename="%s"' % filename
+        return resp
+    except Exception as e:
+        return _error("导出配置变更历史失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/alerts/config/export")
 def api_system_alerts_config_export(request):
     """导出告警配置为 JSON 附件(多机同步/备份, 0.1.1-12 功能拓展)。
