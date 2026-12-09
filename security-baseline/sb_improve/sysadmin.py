@@ -5055,7 +5055,83 @@ def run_all_alert_checks():
     results["total_alerts"] = total_alerts
     results["total_sent"] = total_sent
     results["ts"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    # 巡检结果落盘(0.1.1-12 功能拓展): 保留最近 20 次, 供前端回看上次巡检结论
+    # (现在结果只在弹窗显示, 刷新即丢); 失败不阻断巡检本身。
+    try:
+        _record_alert_check_result(results)
+    except Exception:
+        pass
     return results
+
+
+_ALERT_CHECK_HISTORY_FILE = os.path.join(LOG_DIR, "alert_check_history.jsonl")
+_ALERT_CHECK_HISTORY_MAX = 20  # 保留最近 20 次巡检(轮转)
+
+def _record_alert_check_result(results):
+    """记录一键巡检结果到历史(0.1.1-12 功能拓展, JSONL 追加+轮转)。
+
+    只存摘要(各规则 triggered/sent + 总览), 不存完整 detail(防文件臃肿)。
+    """
+    summary = {
+        "ts": results.get("ts"),
+        "ts_epoch": int(time.time()),
+        "total_alerts": results.get("total_alerts", 0),
+        "total_sent": results.get("total_sent", 0),
+        "checks": {},
+    }
+    for name, r in results.items():
+        if name.startswith("total_") or name == "ts" or not isinstance(r, dict):
+            continue
+        summary["checks"][name] = {
+            "alerted": bool(r.get("alerted")),
+            "sent": r.get("sent", 0),
+            "error": r.get("error"),
+        }
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        from base_function import file_lock
+        with file_lock(_ALERT_CHECK_HISTORY_FILE):
+            with open(_ALERT_CHECK_HISTORY_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(summary, ensure_ascii=False) + "\n")
+            # 轮转(保留最近 20 次)
+            try:
+                with open(_ALERT_CHECK_HISTORY_FILE, encoding="utf-8") as f:
+                    lines = f.readlines()
+                if len(lines) > _ALERT_CHECK_HISTORY_MAX:
+                    tmp = _ALERT_CHECK_HISTORY_FILE + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        f.writelines(lines[-_ALERT_CHECK_HISTORY_MAX:])
+                    os.replace(tmp, _ALERT_CHECK_HISTORY_FILE)
+            except (IOError, OSError):
+                pass
+    except (IOError, OSError):
+        pass
+
+
+def get_alert_check_history(limit=5):
+    """查询最近几次一键巡检结果(0.1.1-12 功能拓展, 最新在前)。
+
+    返回 {history: [{ts, total_alerts, total_sent, checks: {rule: {alerted, sent, error}}}],
+          total}。供前端在告警页显示"上次巡检: X 分钟前, 触发 N 条"。
+    """
+    limit = max(1, min(int(limit or 5), 20))
+    history = []
+    if not os.path.exists(_ALERT_CHECK_HISTORY_FILE):
+        return {"history": [], "total": 0}
+    try:
+        with open(_ALERT_CHECK_HISTORY_FILE, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    history.append(json.loads(line))
+                except (json.JSONDecodeError, ValueError):
+                    continue
+    except (IOError, OSError):
+        return {"history": [], "total": 0, "error": "读取巡检历史失败"}
+    history.reverse()  # 最新在前(文件追加顺序反转)
+    return {"history": history[:limit], "total": len(history)}
 
 
 # ============ auditd 审计策略配置(0.1.1-11 功能扩充 B) ============

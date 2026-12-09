@@ -3853,6 +3853,27 @@ def api_system_alerts_check(request):
         return _error("一键巡检告警失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/alerts/check/history")
+def api_system_alerts_check_history(request):
+    """最近几次一键巡检结果(0.1.1-12 功能拓展)。
+
+    Query 参数 limit(缺省 5, 上限 20)。
+    返回 {history: [{ts, total_alerts, total_sent, checks}], total}:
+    供前端在告警页显示"上次巡检: X 分钟前, 触发 N 条"与历史巡检回顾,
+    解决巡检结果只在弹窗显示刷新即丢的问题。
+    """
+    try:
+        qs = getattr(request, "query", {}) or {}
+        limit = 5
+        raw = qs.get("limit")
+        if raw and str(raw).isdigit():
+            limit = min(int(raw), 20)
+        import sysadmin
+        return _json(sysadmin.get_alert_check_history(limit=limit))
+    except Exception as e:
+        return _error("查询巡检历史失败: %s" % e, 500)
+
+
 @route("POST", "/api/system/alerts/check/integrity")
 def api_system_alerts_check_integrity(request):
     """文件完整性告警检查(检测变更并按规则触发告警)。
