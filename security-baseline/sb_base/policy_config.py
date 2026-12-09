@@ -64,6 +64,8 @@ DEFAULT_POLICY = {
     "backup": {
         "keep_days": 30,          # 配置备份保留天数
         "schedule_hour": 2,       # 每日备份执行小时
+        "snapshot_keep": 10,      # 快照自动保留数量(0.1.1-11 起; 创建新快照后自动轮转,
+                                  #  保留最近 N 个普通快照, baseline 标签的永不删, 1~1000)
     },
     "grub": {
         "password": None,         # GRUB 引导口令(等保364), 缺省 None 时 run 生成随机口令并警告,
@@ -161,6 +163,9 @@ POLICY_ITEM_BINDING = {
     "backup.schedule_hour": {
         "id": 0, "name": "BACKUP_TASK", "desc": "每日备份执行小时",
         "unit": "时", "min": 0, "max": 23, "type": "int"},
+    "backup.snapshot_keep": {
+        "id": 0, "name": "SNAPSHOT_ROTATE", "desc": "快照自动保留数量(创建后自动轮转, baseline 标签除外)",
+        "unit": "个", "min": 1, "max": 1000, "type": "int"},
 }
 
 

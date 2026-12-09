@@ -186,6 +186,20 @@ def create_snapshot(items, fix_ids, snapshot_id=None, tags=None):
         "env_fingerprint": _env_fingerprint(),
     }
     _atomic_json_dump(meta, _meta_path(snapshot_id))
+    # 快照自动轮转(0.1.1-11 功能优化): 创建新快照后按 policy backup.snapshot_keep
+    # 自动清理超出保留数的旧快照(baseline 标签的永不删, 防快照无限累积占磁盘);
+    # keep=0 显式禁用自动轮转(测试/手动控制场景); 轮转失败不阻塞快照创建。
+    try:
+        from policy_config import get_policy
+        keep = get_policy("backup.snapshot_keep", 10)
+        if isinstance(keep, bool) or not isinstance(keep, (int, float)):
+            keep = 10
+        keep = int(keep)
+        if keep > 0:  # keep>0 才自动轮转; 0=禁用(手动控制/测试隔离)
+            keep = max(1, min(keep, 1000))
+            rotate_snapshots(max_keep=keep)
+    except Exception:
+        pass
     return snapshot_id, backed_files
 
 
