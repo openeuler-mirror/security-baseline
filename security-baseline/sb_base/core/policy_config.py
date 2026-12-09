@@ -71,6 +71,12 @@ DEFAULT_POLICY = {
         "snapshot_keep": 10,      # 快照自动保留数量(0.1.1-11 起; 创建新快照后自动轮转,
                                   #  保留最近 N 个普通快照, baseline 标签的永不删, 1~1000)
     },
+    "report": {
+        "auto_enabled": False,    # 自动基线报告开关(0.1.1-12; daemon 巡检后自动生成+推送,
+                                  #  默认关闭, 显式开启才生效)
+        "auto_interval_h": 24,    # 自动报告生成间隔(小时, 1~168)
+        "auto_push": True,        # 自动报告生成后是否推送到告警渠道
+    },
     "grub": {
         "password": None,         # GRUB 引导口令(等保364), 缺省 None 时 run 生成随机口令并警告,
                                   # 生产环境必须设置自定义强口令: --mode policy --schedule-action set --ext-name grub.password --file <强口令>
@@ -176,6 +182,17 @@ POLICY_ITEM_BINDING = {
     "backup.snapshot_keep": {
         "id": 0, "name": "SNAPSHOT_ROTATE", "desc": "快照自动保留数量(创建后自动轮转, baseline 标签除外)",
         "unit": "个", "min": 1, "max": 1000, "type": "int"},
+    # 自动基线报告(0.1.1-12 功能拓展, auto_report.py 消费): daemon 巡检后按间隔
+    # 自动生成报告并推送渠道("运维晨报"); 默认关闭, 显式开启才生效
+    "report.auto_enabled": {
+        "id": 0, "name": "AUTO_REPORT", "desc": "自动基线报告开关(daemon 巡检后自动生成+推送)",
+        "unit": "", "min": 0, "max": 1, "type": "bool"},
+    "report.auto_interval_h": {
+        "id": 0, "name": "AUTO_REPORT", "desc": "自动报告生成间隔",
+        "unit": "小时", "min": 1, "max": 168, "type": "int"},
+    "report.auto_push": {
+        "id": 0, "name": "AUTO_REPORT", "desc": "自动报告生成后是否推送到告警渠道",
+        "unit": "", "min": 0, "max": 1, "type": "bool"},
 }
 
 
