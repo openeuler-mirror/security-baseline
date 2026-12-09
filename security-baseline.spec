@@ -1,7 +1,7 @@
 Summary:        CtyunOS security-baseline (core hardening tools)
 Name:           security-baseline
 # 发布新版时 Version/Release 必须与两处保持同步:
-#   1. security-baseline/sb_base/main.py 的 VERSION 常量("Version-Release" 拼接形式)
+#   1. security-baseline/sb_base/cli/main.py 的 VERSION 常量("Version-Release" 拼接形式)
 #   2. 本文件 %changelog 最新条目的版本号
 # 三方一致才能打出语义正确的 RPM 包。
 Version:        0.1.1

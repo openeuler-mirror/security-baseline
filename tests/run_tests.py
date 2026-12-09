@@ -24,10 +24,9 @@ import traceback
 # 包结构拆分后(4 个子包目录 sb_base/sb_extra/sb_improve/sb_site),
 # 模块按功能分布在子目录中, 平铺 import 不变, 需全部加入 path。
 _SRC = os.path.join(os.path.dirname(__file__), "..", "security-baseline")
-for _sub in ("", "sb_base", "sb_extra", "sb_improve", "sb_site"):
-    _p = os.path.join(_SRC, _sub) if _sub else _SRC
-    if os.path.isdir(_p):
-        sys.path.insert(0, _p)
+for _dirpath, _dirnames, _files in os.walk(_SRC):
+    _dirnames[:] = [d for d in _dirnames if d != "__pycache__"]
+    sys.path.insert(0, _dirpath)
 
 
 class TestResult:

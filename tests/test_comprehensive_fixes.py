@@ -16,10 +16,9 @@ import tempfile
 
 # 包结构拆分后模块分布在子包目录; sys.path 加全部子目录
 _SRC = os.path.join(os.path.dirname(__file__), "..", "security-baseline")
-for _sub in ("", "sb_base", "sb_extra", "sb_improve", "sb_site"):
-    _p = os.path.join(_SRC, _sub) if _sub else _SRC
-    if os.path.isdir(_p):
-        sys.path.insert(0, _p)
+for _dirpath, _dirnames, _files in os.walk(_SRC):
+    _dirnames[:] = [d for d in _dirnames if d != "__pycache__"]
+    sys.path.insert(0, _dirpath)
 
 # web 模块位于 sb_site 子包
 _WEB_SERVER_SRC = os.path.join(_SRC, "sb_site", "web_server.py")

@@ -4,7 +4,10 @@ import sys
 import tempfile
 import shutil
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "security-baseline"))
+_SRC = os.path.join(os.path.dirname(__file__), "..", "security-baseline")
+for _dirpath, _dirnames, _files in os.walk(_SRC):
+    _dirnames[:] = [d for d in _dirnames if d != "__pycache__"]
+    sys.path.insert(0, _dirpath)
 import base_function as bf
 
 

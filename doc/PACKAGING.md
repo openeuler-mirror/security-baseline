@@ -49,6 +49,12 @@ yum install security-baseline-site
 /usr/bin/security-baseline            # launcher 脚本(设 sys.path 后跑 main.py)
 /usr/share/security-baseline/
     sb_base/    sb_extra/    sb_improve/    sb_site/   # 4 个子包源码目录
+    # sb_base 内部按功能再分 5 组(平铺 import 不变, launcher 递归加 sys.path):
+    #   sb_base/core/       基础函数/配置加载/shell 执行/策略/模块映射
+    #   sb_base/cli/        CLI 入口与交互(main.py 在此)
+    #   sb_base/items/      内置 22 加固项实现
+    #   sb_base/framework/  声明式模板/扩展项加载/检测评估/执行框架
+    #   sb_base/extra/      报告/预检/并行/风险库/沙箱等辅助能力
     examples/                                          # 声明式模板示例
 /etc/security-baseline/items.d/                        # 用户自定义模板目录
 /usr/lib/systemd/system/
@@ -60,10 +66,12 @@ yum install security-baseline-site
 ### launcher 工作原理
 
 `/usr/bin/security-baseline` 是薄封装 `security-baseline-launcher`：
-按序把 `/usr/share/security-baseline/{sb_base,sb_extra,sb_improve,sb_site}`
-加入 `sys.path`（缺失的目录跳过），再用 `runpy.run_module("main",
-run_name="__main__")` 触发 `main.py` 的 `__main__` 入口块。`sys.argv`
-原样透传给 argparse，因此所有 CLI 参数与拆分前完全一致。
+自 0.1.1-12 起改为**递归**把 `/usr/share/security-baseline/` 下全部源码目录
+（含 sb_base 再分组后的 core/cli/items/framework/extra 子目录，排除
+`__pycache__`）加入 `sys.path`（缺失目录由 `os.walk` 自然跳过），再用
+`runpy.run_module("main", run_name="__main__")` 触发 `sb_base/cli/main.py`
+的 `__main__` 入口块。`sys.argv` 原样透传给 argparse，因此所有 CLI 参数与
+拆分前完全一致。平铺 import 不变，再分组不影响任何 `import xxx` 语句。
 
 > 注意：systemd 单元的 `ExecStart` 仍指向 `/usr/bin/security-baseline`，
 > 路径未变，升级时无需改 unit。
@@ -117,4 +125,4 @@ rpmbuild -ba security-baseline.spec \
 ## 版本同步
 
 `Version`/`Release` 三处保持一致：`security-baseline.spec`、`%changelog`
-最新条目、`sb_base/main.py` 的 `VERSION` 常量（当前 0.1.1-10）。
+最新条目、`sb_base/cli/main.py` 的 `VERSION` 常量（当前 0.1.1-10）。

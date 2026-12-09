@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""security-baseline launcher: 把 4 个子包目录加入 sys.path 后运行 main.py。
+"""security-baseline launcher: 递归把全部源码目录加入 sys.path 后运行 main.py。
 
-包结构拆分后模块按功能分布在 sb_base/sb_extra/sb_improve/sb_site 子目录,
-平铺 import 不变(import base_function), 由本脚本将各目录加入 sys.path 保持
-现有 import 语句可用。缺失的子包目录(未安装的 RPM 子包)自动跳过, 由
-mapping.py 的 try-import 降级处理(如 sb_extra 未装时只用内置 22 项)。
+包结构拆分后模块按功能分布在 sb_base/sb_extra/sb_improve/sb_site 子目录;
+sb_base 内部进一步按功能再分组为 core/cli/items/framework/extra 子目录。
+平铺 import 不变(import base_function), 由本脚本递归将每个源码目录加入
+sys.path 保持现有 import 语句可用。缺失的子包目录(未安装的 RPM 子包)由
+os.walk 自然跳过, 配合 mapping.py 的 try-import 降级(如 sb_extra 未装时
+只用内置 22 项)。
 
-main.py 的入口是脚本式 `if __name__ == "__main__":` 块(非 def main()),
-用 runpy.run_module 触发该块, sys.argv 原样透传给 argparse。
+main.py(位于 sb_base/cli/)的入口是脚本式 `if __name__ == "__main__":`
+块(非 def main()), 用 runpy.run_module 触发该块, sys.argv 原样透传给
+argparse。
 """
 import os
 import runpy
@@ -29,10 +32,13 @@ if _root is None:
         "security-baseline: 未找到子包目录(sb_base), 请确认已正确安装\n")
     sys.exit(1)
 
-for _sub in ("sb_base", "sb_extra", "sb_improve", "sb_site"):
-    _p = os.path.join(_root, _sub)
-    if os.path.isdir(_p):
-        sys.path.insert(0, _p)
+# 递归加入所有子包目录(sb_base 内部已按功能再分组为 core/cli/items/
+# framework/extra 子目录, 平铺 import 依赖每个目录都在 sys.path 上)。
+# 缺失的目录(未安装的 RPM 子包)由 os.walk 自然跳过, 配合 mapping.py
+# 的 try-import 降级(如 sb_extra 未装时只用内置 22 项)。
+for _dirpath, _dirnames, _files in os.walk(_root):
+    _dirnames[:] = [d for d in _dirnames if d != "__pycache__"]
+    sys.path.insert(0, _dirpath)
 
 # 触发 main.py 的 __main__ 块(argparse 从 sys.argv 读参数, 无需额外处理)
 runpy.run_module("main", run_name="__main__")

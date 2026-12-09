@@ -66,12 +66,19 @@ security-baseline --mode web
 ```
 security-baseline/
 ├── sb_base/     # 基础包: 核心 CLI + 内置 22 加固项(其他包都依赖它)
+│   ├── core/       # 基础函数/配置加载/shell 执行/策略/模块映射
+│   ├── cli/        # CLI 入口与交互(main.py 在此)
+│   ├── items/      # 内置 22 加固项实现
+│   ├── framework/  # 声明式模板/扩展项加载/检测评估/执行框架
+│   └── extra/      # 报告/预检/并行/风险库/沙箱等辅助能力
 ├── sb_extra/    # 扩展包: 等保 2.0/ID 200+ 共 170 扩展加固项(依赖 base)
 ├── sb_improve/  # 增强包: 快照/定时/告警/审计/系统管理(依赖 base)
 └── sb_site/     # Web 包: HTTP 服务/114 API/面板/认证/沙箱(依赖 base+extra+improve)
 ```
 
 > 按需安装，缺包优雅降级；详见 [doc/PACKAGING.md](doc/PACKAGING.md)。
+> sb_base 内部按功能再分 5 组，平铺 import 不变——launcher 与测试运行器
+> 递归把所有源码目录加入 sys.path。
 
 **仓库根目录结构**：
 
