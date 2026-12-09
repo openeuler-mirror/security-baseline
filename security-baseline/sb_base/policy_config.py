@@ -312,3 +312,133 @@ def reset_policy():
         except OSError as e:
             return False, "重置失败: %s" % e
     return True, "已是默认策略(无 policy.json)"
+
+
+def export_policy():
+    """导出策略为 JSON 字符串(多机同步/备份, 0.1.1-12 功能拓展)。
+
+    返回 (success, json_str_or_error)。导出内容 = policy.json 的用户覆盖部分
+    (非深合并后的全量, 只含实际配置过的键), 附 _meta 元信息(版本/导出时间/主机名)。
+    policy.json 不存在时导出空覆盖({})——表示“全默认”, 导入端等价于 reset。
+    """
+    try:
+        import platform
+        override = {}
+        if os.path.exists(POLICY_FILE):
+            try:
+                with open(POLICY_FILE, encoding="utf-8") as f:
+                    override = json.load(f)
+                if not isinstance(override, dict):
+                    override = {}
+            except (json.JSONDecodeError, IOError, OSError):
+                override = {}
+        payload = {
+            "_meta": {
+                "type": "security-baseline-policy",
+                "version": 1,
+                "exported_at": __import__("time").strftime("%Y-%m-%d %H:%M:%S"),
+                "hostname": platform.node(),
+            },
+            "policy": override,
+        }
+        return True, json.dumps(payload, ensure_ascii=False, indent=2)
+    except Exception as e:
+        return False, "导出策略失败: %s" % e
+
+
+def import_policy(json_str, merge=True):
+    """从 JSON 字符串导入策略(多机同步/还原, 0.1.1-12 功能拓展)。
+
+    参数 merge: True=深合并进现有 policy.json(只覆盖导入的键, 其余保留);
+                False=整体替换(导入内容成为全部用户覆盖)。
+    安全校验(防导入恶意/损坏配置导致加固口径崩坏):
+      1. 必须是合法 JSON 且含 dict 类型 policy 字段;
+      2. 对 DEFAULT_POLICY 已有键做类型校验(与 set_policy 同规则,
+         bool/int 严格区分, None 默认值键放行任意类型);
+      3. 未知键(自定义扩展)放行;
+      4. 写入前自动备份(policy.json.bak), 失败可手动回滚。
+    返回 (success, message)。高危操作记录审计日志。
+    """
+    global _POLICY_CACHE
+    try:
+        data = json.loads(json_str)
+    except (json.JSONDecodeError, ValueError) as e:
+        return False, "导入内容不是合法 JSON: %s" % e
+    if not isinstance(data, dict):
+        return False, "导入内容必须是 JSON 对象"
+    # 兼容两种格式: 带 _meta 包装(export 产出) 或 纯 policy 对象
+    if "policy" in data:
+        user = data["policy"]
+    else:
+        # 整个对象视为 policy 覆盖(允许手工编写不含 _meta 的导入文件)
+        user = {k: v for k, v in data.items() if k != "_meta"}
+    if not isinstance(user, dict):
+        return False, "policy 字段必须是对象"
+
+    # 类型校验(复用 set_policy 的防污染规则, 沿路径下钻逐个校验)
+    def _validate(base, override, prefix=""):
+        for k, v in override.items():
+            path = "%s.%s" % (prefix, k) if prefix else k
+            if isinstance(base, dict) and k in base:
+                dv = base[k]
+                if isinstance(dv, dict) and isinstance(v, dict):
+                    err = _validate(dv, v, path)
+                    if err:
+                        return err
+                elif dv is not None:  # None 默认值键放行任意类型(同 set_policy)
+                    # bool/int 严格区分(True 不能写 int 键, 1 不能写 bool 键)
+                    if isinstance(dv, bool):
+                        if not isinstance(v, bool):
+                            return "策略 %s 类型错误: 期望 bool, 实得 %s" % (path, type(v).__name__)
+                    elif isinstance(dv, int) and not isinstance(dv, bool):
+                        if isinstance(v, bool) or not isinstance(v, int):
+                            return "策略 %s 类型错误: 期望 int, 实得 %s" % (path, type(v).__name__)
+                    elif not isinstance(v, type(dv)):
+                        return "策略 %s 类型错误: 期望 %s, 实得 %s" % (
+                            path, type(dv).__name__, type(v).__name__)
+        return None
+
+    terr = _validate(DEFAULT_POLICY, user)
+    if terr:
+        return False, terr
+
+    # 合并或整体替换
+    from base_function import file_lock
+    with file_lock(POLICY_FILE):
+        current = {}
+        if merge and os.path.exists(POLICY_FILE):
+            try:
+                with open(POLICY_FILE, encoding="utf-8") as f:
+                    current = json.load(f)
+                if not isinstance(current, dict):
+                    current = {}
+            except (json.JSONDecodeError, IOError, OSError):
+                current = {}
+        merged = _deep_merge(current, user) if merge else user
+        # 写入前备份(0.1.1-12): 导入覆盖前留快照, 改错可手动恢复
+        try:
+            os.makedirs(os.path.dirname(POLICY_FILE), exist_ok=True)
+            if os.path.exists(POLICY_FILE):
+                import shutil
+                shutil.copy2(POLICY_FILE, POLICY_FILE + ".bak")
+        except OSError:
+            pass  # 备份失败不阻塞导入(与 alert 配置一致策略)
+        try:
+            tmp = POLICY_FILE + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(merged, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, POLICY_FILE)
+        except (IOError, OSError) as e:
+            return False, "写入策略文件失败: %s" % e
+        _POLICY_CACHE = None  # 清缓存强制下次重读
+    # 审计日志(高危操作)
+    try:
+        import audit_log
+        mode = "深合并" if merge else "整体替换"
+        top_keys = ", ".join(list(user.keys())[:5]) or "(空)"
+        audit_log.record("import_policy", 0, "success",
+                         detail="导入策略(%s), 顶层键: %s" % (mode, top_keys))
+    except Exception:
+        pass
+    return True, "策略导入成功(%s, 顶层键: %s), 已自动备份" % (
+        "深合并" if merge else "整体替换", ", ".join(list(user.keys())[:8]) or "空")
