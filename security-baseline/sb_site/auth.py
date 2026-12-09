@@ -175,6 +175,32 @@ def validate_long_token(token):
     return entry["username"]
 
 
+def revoke_long_token(token):
+    """吊销指定长期 token(登出/用户管理吊销用, 0.1.1-12 浏览器授权)。
+
+    从持久化文件删除该 token, 立即失效; 不存在静默返回(幂等)。
+    """
+    tokens = _load_long_tokens()
+    if token and token in tokens:
+        del tokens[token]
+        _save_long_tokens()
+
+
+def revoke_user_long_tokens(username):
+    """吊销某用户的全部长期 token(用户被删除/改密码时强制重新登录)。
+
+    返回吊销数量。用户管理高危操作的配套(删用户后其长期 token 必须全失效)。
+    """
+    tokens = _load_long_tokens()
+    to_revoke = [t for t, v in tokens.items()
+                 if isinstance(v, dict) and v.get("username") == username]
+    for t in to_revoke:
+        del tokens[t]
+    if to_revoke:
+        _save_long_tokens()
+    return len(to_revoke)
+
+
 def _pbkdf2_hash(password, salt=None):
     """PBKDF2-HMAC-SHA256 哈希密码。
 
