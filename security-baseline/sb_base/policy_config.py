@@ -33,6 +33,7 @@ DEFAULT_POLICY = {
         "deny": 5,                # 连续失败 N 次锁定
         "unlock_time": 600,       # 锁定时长(秒)
         "even_deny_root": True,   # root 是否同样受锁定约束
+        "root_unlock_time": 300,  # root 锁定时长(秒, 0.1.1-11 起参数化)
     },
     "session": {
         "tmout": 300,             # 交互式会话空闲超时(秒)
@@ -97,6 +98,9 @@ POLICY_ITEM_BINDING = {
     "login_lock.even_deny_root": {
         "id": 6, "name": "LOGIN_LOCK", "desc": "root 是否同样受锁定约束",
         "unit": "", "min": None, "max": None, "type": "bool"},
+    "login_lock.root_unlock_time": {
+        "id": 6, "name": "LOGIN_LOCK", "desc": "root 锁定时长",
+        "unit": "秒", "min": 60, "max": 3600, "type": "int"},
     "session.tmout": {
         "id": 10, "name": "LOGIN_TMOUT", "desc": "会话空闲超时自动断开",
         "unit": "秒", "min": 60, "max": 3600, "type": "int"},
