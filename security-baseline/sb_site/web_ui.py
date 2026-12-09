@@ -3858,6 +3858,9 @@ function renderAlertChannels(channels) {
     } else if (key === 'script') {
       configText = (cfg && cfg.path) ? cfg.path : '(未配置脚本)';
     }
+    // 渠道级别路由(0.1.1-12): 非默认 min_level 在配置列标注, 运维一眼可见分级配置
+    const ml = (cfg && cfg.min_level) || 'low';
+    if (ml !== 'low') configText += ' <span class="badge low" title="仅接收 ' + esc(ml) + ' 及以上级别告警">≥' + esc(ml) + '</span>';
     html += '<tr><td>' + esc(channelNames[key] || key) + '</td><td><code>' + esc(key) + '</code></td><td>' + enabledBadge + '</td>' +
       '<td style="font-size:12px;color:#7f8c8d">' + configText + '</td>' +
       '<td><button class="btn btn-primary btn-sm" onclick="showChannelConfigModal(\'' + key + '\')">配置</button></td></tr>';
@@ -3921,9 +3924,17 @@ function showChannelConfigModal(channel) {
       '<input id="ccScriptPath" value="' + (cfg.path || '') + '" placeholder="/usr/local/bin/notify.sh"></div>';
   }
   const enabledChecked = cfg.enabled ? 'checked' : '';
+  // 渠道级别路由(0.1.1-12): min_level 下拉, 低于该级别的告警不送此渠道
+  const curMinLevel = (cfg.min_level || 'low');
+  const levelOpts = [['low', 'low(全部接收)'], ['medium', 'medium(中等及以上)'], ['high', 'high(高危及以上)'], ['critical', 'critical(仅严重)']];
+  const levelSelect = '<div class="form-group"><label>最低接收级别(低于此级别的告警不送此渠道, 用于分级通知)</label>' +
+    '<select id="ccMinLevel" style="width:100%">' +
+    levelOpts.map(function(lv) { return '<option value="' + lv[0] + '"' + (lv[0] === curMinLevel ? ' selected' : '') + '>' + lv[1] + '</option>'; }).join('') +
+    '</select></div>';
   let html = '<h3>配置通知渠道: ' + (channelNames[channel] || channel) + '</h3>' +
     '<div class="form-group"><label><input type="checkbox" id="ccEnabled" ' + enabledChecked + '> 启用此渠道</label></div>' +
     fieldsHtml +
+    levelSelect +
     '<div style="display:flex;gap:10px;justify-content:flex-end">' +
     '<button class="btn" onclick="hideModal()">取消</button>' +
     '<button class="btn btn-warning" onclick="testChannelFromModal(\'' + channel + '\')">测试发送</button>' +
@@ -3943,6 +3954,8 @@ function saveChannelConfig(channel) {
   } else if (channel === 'script') {
     settings.path = document.getElementById('ccScriptPath').value.trim();
   }
+  const minLevelEl = document.getElementById('ccMinLevel');
+  if (minLevelEl) settings.min_level = minLevelEl.value;
   api('/api/system/alerts/channel', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({channel: channel, settings: settings})}).then(d => {
     showToast(d.message || d.error, d.error ? 'error' : 'success');
@@ -3999,6 +4012,8 @@ function saveChannelConfigSilent(channel, callback) {
   } else if (channel === 'script') {
     settings.path = document.getElementById('ccScriptPath').value.trim();
   }
+  const minLevelEl2 = document.getElementById('ccMinLevel');
+  if (minLevelEl2) settings.min_level = minLevelEl2.value;
   api('/api/system/alerts/channel', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({channel: channel, settings: settings})}).then(() => {
     if (callback) callback();
