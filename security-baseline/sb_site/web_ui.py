@@ -487,6 +487,7 @@ tr:hover { background: #f8f9fa; }
           <button class="btn btn-warning" onclick="restoreAlertConfigBackup()" title="恢复告警配置到上次保存前的备份(改错 webhook URL/脚本路径导致告警失联时救命)">↩️ 恢复备份</button>
           <button class="btn btn-primary" onclick="exportAlertConfig()" title="导出告警配置为 JSON 文件(多渠道+规则+阈值), 供多机同步或备份">📤 导出配置</button>
           <button class="btn btn-primary" onclick="importAlertConfig()" title="从 JSON 文件导入告警配置(自动备份当前, 字段白名单+格式校验)">📥 导入配置</button>
+          <button class="btn btn-sm" onclick="showConfigHistoryModal()" title="告警配置变更历史(字段级 diff, 追溯谁改了什么——webhook URL 改错导致告警失联时定位变更者与原值)">📋 变更历史</button>
           <input type="file" id="alertConfigFileInput" accept=".json" style="display:none" onchange="_handleAlertConfigFile(this)">
           <span id="alertChannelBadge" class="sec-badge" style="display:none"></span>
           <button class="btn btn-sm btn-warning" onclick="showMaintenanceModal()" title="维护窗口: 指定时长内抑制所有告警发送(运维变更/批量加固防告警风暴)" style="margin-left:8px">🛠️ 维护窗口</button>
@@ -3661,6 +3662,43 @@ function setSelinuxMode(mode) {
 
 // 告警通知管理(通知渠道配置/告警规则/告警历史/测试发送)
 // 恢复告警配置到上次备份(0.1.1-11 功能优化)
+// 告警配置变更历史(0.1.1-12 功能拓展): 字段级 diff, 追溯谁改了什么
+function showConfigHistoryModal() {
+  showModal('配置变更历史', '<div class="loading">加载中...</div>');
+  api('/api/system/alerts/config/history?limit=50').then(d => {
+    if (d.error) {
+      showModal('配置变更历史', '<div class="error">' + esc(d.error) + '</div><div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn" onclick="hideModal()">关闭</button></div>');
+      return;
+    }
+    const history = d.history || [];
+    let html = '<p style="font-size:12px;color:#7f8c8d;margin-bottom:10px">每次保存告警配置时自动记录字段级变更(谁改了什么), 保留最近 200 条。用于追溯配置错误(如 webhook URL 改错导致告警失联时定位变更者与原值)。</p>';
+    if (history.length === 0) {
+      html += '<p style="color:#95a5a6;padding:2em;text-align:center">(暂无配置变更记录——保存一次告警配置后开始记录)</p>';
+    } else {
+      html += '<div style="max-height:380px;overflow-y:auto">';
+      history.forEach(rec => {
+        html += '<div style="border:1px solid #ecf0f1;border-radius:6px;padding:10px 12px;margin-bottom:10px">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
+          '<span style="font-size:12px;color:#7f8c8d">' + esc(rec.ts || '') + '</span>' +
+          '<span style="font-size:12px;color:#555">操作者: <b>' + esc(rec.operator || '?') + '</b> · ' + (rec.change_count || 0) + ' 处变更</span></div>';
+        (rec.changes || []).forEach(c => {
+          html += '<div style="font-size:12px;font-family:monospace;padding:3px 0;border-top:1px dashed #f0f0f0">' +
+            '<code style="color:#8e44ad">' + esc(c.path || '') + '</code>: ' +
+            '<span style="color:#c0392b;text-decoration:line-through">' + esc(String(c.old)) + '</span>' +
+            ' → <span style="color:#27ae60">' + esc(String(c.new)) + '</span></div>';
+        });
+        html += '</div>';
+      });
+      html += '</div>';
+    }
+    html += '<div style="display:flex;justify-content:flex-end;margin-top:10px">' +
+      '<button class="btn" onclick="hideModal()">关闭</button></div>';
+    showModal('配置变更历史(共 ' + (d.total || 0) + ' 条)', html);
+  }).catch(() => {
+    showModal('配置变更历史', '<div class="error">加载变更历史失败</div><div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn" onclick="hideModal()">关闭</button></div>');
+  });
+}
+
 function restoreAlertConfigBackup() {
   if (!confirm('确定恢复告警配置到上次备份吗?\n将覆盖当前渠道/规则配置(改错 webhook URL/脚本路径导致告警失联时使用)。')) return;
   api('/api/system/alerts/restore-backup', {method: 'POST', headers: {'Content-Type': 'application/json'},
