@@ -148,3 +148,34 @@ def list_templates():
         ids = template_items(name)
         result.append((name, tpl["description"], len(ids), ids))
     return result
+
+
+def delete_template(name, path=None):
+    """删除自定义模板(0.1.1-12 功能拓展, 高危操作记录审计日志)。
+
+    只删自定义模板(/etc 或 ~/templates.json), 内置模板不可删(代码内置, 删了也还在)。
+    返回 (success, message); 模板不存在返回 (False, ...)。
+    """
+    if name in TEMPLATES:
+        return False, "内置模板不可删除: %s(内置模板随代码发布, 只能删自定义模板)" % name
+    if path is None:
+        path = CUSTOM_TEMPLATE_PATHS[0]
+    if not os.path.exists(path):
+        return False, "自定义模板文件不存在: %s" % path
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, IOError, OSError) as e:
+        return False, "读取模板文件失败: %s" % e
+    if not isinstance(data, dict) or name not in data:
+        return False, "自定义模板不存在: %s" % name
+    del data[name]
+    from file_utils import atomic_json_dump
+    atomic_json_dump(data, path)
+    # 审计日志(高危操作: 模板被删除, 失败不阻断)
+    try:
+        import audit_log
+        audit_log.record("delete_template", 0, "success", detail="删除自定义模板: %s" % name)
+    except Exception:
+        pass
+    return True, "自定义模板 '%s' 已删除" % name
