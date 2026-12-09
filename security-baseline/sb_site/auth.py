@@ -22,7 +22,7 @@ import json
 import os
 import secrets
 import time
-from config import CONFIG_DIR
+from config import CONFIG_DIR, LOG_DIR
 
 USERS_FILE = os.path.join(CONFIG_DIR, "users.json")
 SESSION_TTL = 8 * 3600  # 会话有效期 8 小时(滑动过期)
@@ -36,6 +36,143 @@ _SESSIONS = {}
 
 # 登录失败限流: {ip: {"count": int, "lock_until": float}}
 _LOGIN_FAILURES = {}
+
+# ---- 浏览器授权(0.1.1-12 功能拓展, 学 openclaw 免密授权) ----
+# 一次性授权码: 文件持久化(LOG_DIR/pending_auth_code.json, CLI 与 web 进程共享)。
+# CLI --authorize 生成授权码落盘并打印链接, web 端 /api/auth/authorize 验证时
+# 读文件+删除(用过即焚); 5 分钟过期; 一次性使用。落盘是因 CLI 与 web 是独立进程,
+# 内存态无法共享(文件是唯一跨进程通道, 等效于物理访问权限的授权凭证)。
+_AUTH_CODE_FILE = os.path.join(LOG_DIR, "pending_auth_code.json")
+_AUTH_CODE_TTL = 300  # 授权码有效期 5 分钟
+
+# 长期 token: {token: {"username": str, "expires_at": float}}
+# 与 _SESSIONS(8h 内存态)不同: 长期 token 持久化到文件(30 天滑动过期,
+# 重启后仍有效), 用于浏览器授权后"后续登录不失效"; 每次访问续期。
+_LONG_TOKENS_FILE = os.path.join(CONFIG_DIR, "long_tokens.json")
+_LONG_TOKEN_TTL = 30 * 86400  # 长期 token 有效期 30 天(滑动过期)
+_LONG_TOKENS = {}
+_LONG_TOKENS_LOADED = False
+
+
+def _load_long_tokens():
+    """加载长期 token 文件(首次访问时读, 软降级: 缺失/损坏返回空)。"""
+    global _LONG_TOKENS, _LONG_TOKENS_LOADED
+    if _LONG_TOKENS_LOADED:
+        return _LONG_TOKENS
+    _LONG_TOKENS_LOADED = True
+    if not os.path.exists(_LONG_TOKENS_FILE):
+        _LONG_TOKENS = {}
+        return _LONG_TOKENS
+    try:
+        with open(_LONG_TOKENS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            # 清理过期 token(惰性清理, 读时剔除)
+            now = time.time()
+            _LONG_TOKENS = {t: v for t, v in data.items()
+                            if isinstance(v, dict) and v.get("expires_at", 0) > now}
+        else:
+            _LONG_TOKENS = {}
+    except (json.JSONDecodeError, IOError, OSError):
+        _LONG_TOKENS = {}
+    return _LONG_TOKENS
+
+
+def _save_long_tokens():
+    """原子写长期 token 文件(失败不阻断, 权限 600)。"""
+    try:
+        os.makedirs(os.path.dirname(_LONG_TOKENS_FILE), exist_ok=True)
+        tmp = _LONG_TOKENS_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(_LONG_TOKENS, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, _LONG_TOKENS_FILE)
+        os.chmod(_LONG_TOKENS_FILE, 0o600)
+    except (IOError, OSError):
+        pass  # 保存失败不影响本次 token 使用(内存态仍在)
+
+
+def create_auth_code(username):
+    """创建一次性浏览器授权码(CLI --authorize 用, 落盘共享给 web 进程)。
+
+    返回 32 字节 URL 安全随机码; 5 分钟有效, 用过即焚(消费时删文件)。
+    写文件原子化(临时文件+改名), 权限 600; 写失败返回 None。
+    """
+    code = secrets.token_urlsafe(32)
+    data = {
+        "code": code,
+        "username": username,
+        "expires_at": time.time() + _AUTH_CODE_TTL,
+    }
+    try:
+        os.makedirs(os.path.dirname(_AUTH_CODE_FILE), exist_ok=True)
+        tmp = _AUTH_CODE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, _AUTH_CODE_FILE)
+        os.chmod(_AUTH_CODE_FILE, 0o600)
+        return code
+    except (IOError, OSError):
+        return None
+
+
+def consume_auth_code(code):
+    """验证并消费一次性授权码(读文件+删除, 用过即焚防重放)。
+
+    返回 username(有效)或 None(无效/过期/文件不存在)。
+    无论成败都删文件(一次性, 防同一码反复尝试)。
+    """
+    if not code or not os.path.exists(_AUTH_CODE_FILE):
+        return None
+    try:
+        with open(_AUTH_CODE_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, IOError, OSError):
+        data = None
+    # 一次性: 无论验证结果都删除授权文件(用过即焚, 防重放)
+    try:
+        os.unlink(_AUTH_CODE_FILE)
+    except OSError:
+        pass
+    if not data or data.get("code") != code:
+        return None
+    if data.get("expires_at", 0) < time.time():
+        return None
+    return data.get("username")
+
+
+def create_long_token(username):
+    """签发长期 token(浏览器授权后用, 30 天滑动过期, 重启不失效)。
+
+    持久化到文件(原子写), 与内存态 _SESSIONS 并存;
+    返回 token 字符串。
+    """
+    _load_long_tokens()
+    token = secrets.token_urlsafe(32)
+    _LONG_TOKENS[token] = {
+        "username": username,
+        "expires_at": time.time() + _LONG_TOKEN_TTL,
+    }
+    _save_long_tokens()
+    return token
+
+
+def validate_long_token(token):
+    """验证长期 token(滑动过期: 每次访问续期 30 天)。
+
+    返回 username(有效)或 None(无效/过期); 有效时自动续期并落盘。
+    """
+    tokens = _load_long_tokens()
+    if not token or token not in tokens:
+        return None
+    entry = tokens[token]
+    if entry["expires_at"] < time.time():
+        del tokens[token]
+        _save_long_tokens()
+        return None
+    # 滑动过期: 续期 30 天并落盘(活跃用户永不过期)
+    entry["expires_at"] = time.time() + _LONG_TOKEN_TTL
+    _save_long_tokens()
+    return entry["username"]
 
 
 def _pbkdf2_hash(password, salt=None):

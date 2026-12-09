@@ -1478,6 +1478,45 @@ def api_sandbox_destroy(request):
         return _error("销毁隔离环境失败: %s" % e, 500)
 
 
+@route("GET", "/api/auth/authorize")
+def api_auth_authorize(request):
+    """浏览器授权验证(0.1.1-12 功能拓展, 学 openclaw 免密授权)。
+
+    Query 参数 code=xxx(CLI --authorize 生成的一次性授权码, 5 分钟有效, 用过即焚):
+    验证一次性码 → 签发长期 token(30 天滑动过期, 持久化, 重启不失效)。
+    返回 {success, token, username, expires_days};
+    前端拿到 token 后存 localStorage, 后续请求带 Authorization: *** <token>,
+    不再依赖密码登录(授权码泄露也只能用一次, 长期 token 可随时在用户管理页吊销)。
+    """
+    code = None
+    if hasattr(request, "query_get"):
+        code = request.query_get("code")
+    if not code:
+        return _error("缺少授权码参数 code", 400)
+    try:
+        import auth
+        username = auth.consume_auth_code(code)
+        if not username:
+            return _error("授权码无效/已过期/已使用(一次性授权码 5 分钟有效, 用过即焚)", 401)
+        token = auth.create_long_token(username)
+        # 审计日志(授权是高危操作, 记录谁被授权)
+        try:
+            import audit_log
+            audit_log.record("browser_authorize", 0, "success",
+                             detail="浏览器授权登录: %s" % username)
+        except Exception:
+            pass
+        return _json({
+            "success": True,
+            "token": token,
+            "username": username,
+            "expires_days": 30,
+            "message": "授权成功, 已登录为 %s(30 天内免登录, 滑动续期)" % username,
+        })
+    except Exception as e:
+        return _error("授权验证失败: %s" % e, 500)
+
+
 @route("POST", "/api/login")
 def api_login(request):
     """管理员登录(认证白名单, 无需登录)。
@@ -1694,6 +1733,35 @@ def api_templates(request):
             })
         return _json({"templates": result, "total": len(result),
                       "load_errors": errors})
+    except Exception as e:
+        return _error("获取模板列表失败: %s" % e, 500)
+
+
+@route("GET", "/api/templates/custom")
+def api_templates_custom(request):
+    """内置+自定义加固项模板列表(0.1.1-12 功能拓展, 供模板管理弹窗)。
+
+    返回 {templates: [{name, description, items, builtin}], total}:
+    内置模板(minimal/standard/strict) builtin=True 不可删; 自定义模板
+    builtin=False 可编辑/删除; items 为加固项 ID 列表(危险项已剔除)。
+    与 /api/templates(声明式 JSON 模板)是两套: 本端点返回 ID 列表模板。
+    """
+    try:
+        from templates import all_templates, TEMPLATES
+        merged = all_templates()
+        result = []
+        for name, tpl in merged.items():
+            ids = [i for i in tpl.get("items", []) if isinstance(i, int) and i > 0]
+            result.append({
+                "name": name,
+                "description": tpl.get("description", ""),
+                "items": ids,
+                "item_count": len(ids),
+                "builtin": name in TEMPLATES,
+            })
+        # 内置在前, 自定义在后, 各自按名称排序(稳定展示)
+        result.sort(key=lambda t: (not t["builtin"], t["name"]))
+        return _json({"templates": result, "total": len(result)})
     except Exception as e:
         return _error("获取模板列表失败: %s" % e, 500)
 

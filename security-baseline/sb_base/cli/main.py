@@ -1899,6 +1899,44 @@ def run(items, config):
                     print(msg)
             return
 
+        if web_action == "authorize":
+            # 浏览器一次性授权(0.1.1-12 功能拓展, 学 openclaw 免密授权):
+            # 生成一次性授权码落盘(LOG_DIR/pending_auth_code.json, 与 web 进程共享),
+            # 打印含授权码的链接, 浏览器打开即登录并签发 30 天长期 token。
+            # 授权码 5 分钟有效 + 用过即焚, 泄露也只能用一次; 需 web 服务在跑。
+            port = getattr(config, "web_port", 8080)
+            if isinstance(port, bool) or not isinstance(port, (int, float)) \
+                    or port < 1024 or port > 65535:
+                port = 8080
+            port = int(port)
+            web_host = _web_host_from_config(config)
+            # 授权链接主机: 0.0.0.0 监听时用 localhost(0.0.0.0 不是可访问地址)
+            link_host = "127.0.0.1" if web_host in ("0.0.0.0", "") else web_host
+            try:
+                import auth
+                # 授权给 admin(默认管理员; 无用户时自动创建 admin 记随机密码提示)
+                username = "admin"
+                code = auth.create_auth_code(username)
+                if not code:
+                    cprint("错误: 授权码生成失败(LOG_DIR 不可写)", "red")
+                    sys.exit(1)
+                url = "http://%s:%d/?auth=%s" % (link_host, port, code)
+                cprint("✓ 浏览器授权链接已生成(5 分钟有效, 用过即焚):", "green")
+                print()
+                print("  %s" % url)
+                print()
+                cprint("在浏览器打开上面的链接即可以 admin 登录(免密码)。", "blue")
+                print("登录后签发 30 天长期 token(滑动续期), 后续打开面板不再要求登录。")
+                print("授权码只能用一次, 过期/用过后失效; 长期 token 可在用户管理页吊销。")
+                # 检查 web 服务是否在跑(授权码要与 web 进程共享文件, web 不在跑则链接打不开)
+                status = manager.status()
+                if status is None:
+                    cprint("⚠️ 提示: Web 面板当前未在运行, 先 --mode web 启动后再打开链接", "yellow")
+                return
+            except ImportError:
+                cprint("错误: auth 模块不可用(需安装 security-baseline-site 包)", "red")
+                sys.exit(2)
+
         if web_action == "status":
             status = manager.status()
             if status is None:
@@ -3074,6 +3112,15 @@ if __name__ == "__main__":
         action="store_const",
         const="status",
         help="查看 Web 监控面板运行状态, 配合 --mode web 使用",
+    )
+    parser.add_argument(
+        "--authorize",
+        dest="web_action",
+        action="store_const",
+        const="authorize",
+        help="生成浏览器一次性授权链接(免密登录, 0.1.1-12 功能拓展): "
+             "打印含一次性授权码的 URL(5 分钟有效, 用过即焚), 浏览器打开即登录,"
+             "签发 30 天长期 token(滑动续期), 后续免登录; 配合 --mode web 使用",
     )
     parser.add_argument(
         "--web-duration",
