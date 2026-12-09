@@ -3276,6 +3276,46 @@ def api_system_alerts_rule(request):
         return _error("更新告警规则失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/alerts/maintenance")
+def api_system_alerts_maintenance_status(request):
+    """查询告警维护窗口状态(0.1.1-12 功能拓展)。
+
+    返回 {active: bool, until: 时间戳, remaining_seconds: int, until_str: str}:
+    active=True 表示维护窗口生效中(所有告警被抑制仅记录历史); 过期自动失效。
+    供前端告警页展示维护窗口横幅与剩余时间。
+    """
+    try:
+        import sysadmin
+        return _json(sysadmin.get_maintenance_status())
+    except Exception as e:
+        return _error("查询维护窗口状态失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/alerts/maintenance")
+def api_system_alerts_maintenance_set(request):
+    """设置告警维护窗口(0.1.1-12 功能拓展, 高危操作记录审计日志)。
+
+    请求体 {"duration_minutes": 30}: 开启指定分钟数的维护窗口(1~1440),
+    期间所有告警仅记录历史不发送; 传 0 立即关闭维护窗口。
+    运维变更/批量加固前开启防预期内告警风暴, 到期自动失效(无需手动关)。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    duration = body.get("duration_minutes")
+    if duration is None:
+        return _error("缺少必填参数 duration_minutes(分钟, 0=关闭, 1~1440)", 400)
+    try:
+        import sysadmin
+        success, msg, until_ts = sysadmin.set_maintenance_window(duration)
+        if success:
+            return _json({"success": True, "message": msg, "until": until_ts})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("设置维护窗口失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/alerts/history")
 def api_system_alerts_history(request):
     """告警历史(最近 N 条, 按时间倒序最新在前)。
