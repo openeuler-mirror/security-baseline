@@ -5,7 +5,7 @@ FROM centos:7
 # 维护者信息
 LABEL maintainer="security-baseline@ctyun.cn"
 LABEL description="security-baseline: Linux 系统安全基线加固工具"
-LABEL version="0.1.1-10"
+LABEL version="0.1.1-11"
 
 # 安装依赖(Python 3.6+ 与必要工具)
 RUN yum install -y \
