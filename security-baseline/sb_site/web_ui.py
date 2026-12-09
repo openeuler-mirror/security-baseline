@@ -3818,8 +3818,9 @@ function renderPolicy(d) {
     const meta = sections[sec];
     const values = d.policy[sec] || {};
     const defs = d.defaults[sec] || {};
+    const bindings = d.bindings || {};  // 策略键→加固项绑定(0.1.1-11, 后端返回)
     html += '<div class="policy-section"><h3>' + esc(meta.icon) + ' ' + esc(meta.title) + '</h3><table>' +
-      '<thead><tr><th>监测项</th><th>策略键</th><th>当前值</th><th>默认值</th><th>操作</th></tr></thead><tbody>';
+      '<thead><tr><th>监测项</th><th>策略键</th><th>加固项</th><th>当前值</th><th>默认值</th><th>操作</th></tr></thead><tbody>';
     for (const key in meta.fields) {
       const [label, type] = meta.fields[key];
       const fullKey = sec + '.' + key;
@@ -3828,8 +3829,19 @@ function renderPolicy(d) {
       const isChanged = changed.has(fullKey);
       const curDisplay = (cur === null || cur === '') ? '<i style="color:#95a5a6">(空)</i>' : String(cur);
       const defDisplay = (def === null || def === '') ? '<i style="color:#95a5a6">(空)</i>' : String(def);
+      // 加固项归属徽章(0.1.1-11): 显示"#ID 类名", 附范围/单位提示(title)
+      const b = bindings[fullKey];
+      let itemCell = '<span style="color:#95a5a6;font-size:12px">-</span>';
+      if (b && b.id > 0) {
+        const rangeHint = (b.min !== null && b.max !== null) ? '范围 ' + b.min + '~' + b.max + (b.unit ? ' ' + b.unit : '') : (b.unit || '');
+        itemCell = '<span class="badge" style="background:#3498db;color:#fff;padding:2px 6px;border-radius:3px;font-size:11px" title="' +
+          esc(b.desc || '') + (rangeHint ? ' | ' + esc(rangeHint) : '') + '">#' + b.id + ' ' + esc(b.name || '') + '</span>';
+      } else if (b) {
+        itemCell = '<span style="color:#7f8c8d;font-size:11px" title="' + esc(b.desc || '') + '">' + esc(b.name || '-') + '</span>';
+      }
       html += '<tr class="' + (isChanged ? 'policy-changed' : '') + '">' +
         '<td>' + label + '</td><td><code>' + fullKey + '</code></td>' +
+        '<td>' + itemCell + '</td>' +
         '<td><span id="pv-' + fullKey.split('.').join('_') + '">' + curDisplay + '</span>' +
         (isChanged ? ' <span class="badge medium">改</span>' : '') + '</td>' +
         '<td style="color:#7f8c8d">' + defDisplay + '</td>' +

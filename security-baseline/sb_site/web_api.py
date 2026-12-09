@@ -3185,8 +3185,11 @@ def api_system_status_summary(request):
 def api_policy_list(request):
     """策略配置列表(与 CLI --mode policy --policy-action list 配套)。
 
-    返回 {policy: {section: {key: value}}, defaults: {...}, changed: [keys]}:
-    policy 当前值, defaults 默认值, changed 已修改的点路径列表。
+    返回 {policy: {section: {key: value}}, defaults: {...}, changed: [keys],
+          bindings: {点路径: {id, name, desc, unit, min, max, type}}}:
+    policy 当前值, defaults 默认值, changed 已修改的点路径列表;
+    bindings 为策略键→加固项绑定元数据(0.1.1-11 起), 前端据此展示
+    "此参数属于哪个加固项"并对数值做范围校验提示。
     """
     try:
         import policy_config as pc
@@ -3199,10 +3202,13 @@ def api_policy_list(request):
                 dv = pc.DEFAULT_POLICY.get(section, {}).get(k, None)
                 if v != dv:
                     changed.append("%s.%s" % (section, k))
+        # 策略键→加固项绑定(前端展示"哪个加固项的参数"+范围校验)
+        bindings = getattr(pc, "POLICY_ITEM_BINDING", {})
         return _json({
             "policy": policy,
             "defaults": pc.DEFAULT_POLICY,
             "changed": changed,
+            "bindings": bindings,
             "policy_file": pc.POLICY_FILE,
         })
     except Exception as e:
