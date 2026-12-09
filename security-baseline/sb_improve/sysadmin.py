@@ -3841,23 +3841,32 @@ def check_and_alert_cert_expiry(warn_days=None):
                 "message": "检测证书到期失败: %s" % e}
 
 
-def check_and_alert_security_update():
+def check_and_alert_security_update(min_count=None):
     """检测安全更新并按规则触发告警(security_update 规则)。
 
-    返回 {count, alerted, sent}: count 为安全更新数,
-    alerted=True 表示已触发告警(有安全更新时)。
+    参数 min_count: 触发告警的最小更新数(0.1.1-12 功能拓展, 缺省从 policy
+      alert.update_min_count 读取, 默认 1 保持兼容)。1~100, 设为如 5 表示
+      凑够 5 个安全更新才告警, 防个别更新频繁打扰。
+    返回 {count, alerted, sent, min_count}: count 为安全更新数,
+    alerted=True 表示已触发告警(达阈值时)。
     供 daemon/定时任务定期调用(如每日检测一次)。
     """
+    if min_count is None:
+        min_count = _alert_threshold("update_min_count", 1, 1, 100)
     try:
         result = check_security_updates()
         if "error" in result:
-            return {"count": 0, "alerted": False, "sent": 0,
+            return {"count": 0, "alerted": False, "sent": 0, "min_count": min_count,
                     "message": result["error"]}
         count = result.get("count", 0)
         updates = result.get("updates", [])
         if count == 0:
-            return {"count": 0, "alerted": False, "sent": 0,
+            return {"count": 0, "alerted": False, "sent": 0, "min_count": min_count,
                     "message": "无安全更新"}
+        # 最小数量阈值(0.1.1-12): 未达阈值不告警, 仅返回统计(防个别更新频繁打扰)
+        if count < min_count:
+            return {"count": count, "alerted": False, "sent": 0, "min_count": min_count,
+                    "message": "安全更新 %d 个未达告警阈值 %d, 不发送" % (count, min_count)}
         title = "安全更新告警(%d 个)" % count
         message = "检测到 %d 个安全更新可用, 建议尽快更新:\n" % count
         for u in updates[:5]:
@@ -3870,10 +3879,11 @@ def check_and_alert_security_update():
             "alerted": alert_result["triggered"],
             "sent": alert_result["sent"],
             "channels": alert_result.get("channels", []),
+            "min_count": min_count,
             "message": alert_result["message"],
         }
     except Exception as e:
-        return {"count": 0, "alerted": False, "sent": 0,
+        return {"count": 0, "alerted": False, "sent": 0, "min_count": min_count,
                 "message": "检测安全更新失败: %s" % e}
 
 
