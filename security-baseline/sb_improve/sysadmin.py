@@ -3676,6 +3676,21 @@ def set_auditd_config(key, value):
             _run("systemctl restart auditd >/dev/null 2>&1")
         except Exception:
             restart_msg = "配置已写入, 请手动重启 auditd 生效"
+        # 0.1.1-11 功能扩充: auditd 配置与 policy audit.* 键打通
+        # max_log_file/num_logs 是 AUDIT_LOG_ROTATE(#291) 的加固目标参数,
+        # 此处同步写 policy, 使该加固项 check/run 目标与新值一致(改策略即改加固目标);
+        # 同步失败不阻塞 auditd 配置已写入(仅记录, 不影响主流程)
+        policy_sync_msg = ""
+        if key in ("max_log_file", "num_logs"):
+            try:
+                from policy_config import set_policy
+                ok, pmsg = set_policy("audit.%s" % key, int(value))
+                if ok:
+                    policy_sync_msg = ", 已同步 policy audit.%s(加固项 #291 目标同步更新)" % key
+                else:
+                    policy_sync_msg = ", policy 同步失败: %s" % pmsg
+            except Exception as e:
+                policy_sync_msg = ", policy 同步异常: %s" % e
         # 审计日志
         try:
             import audit_log
@@ -3683,7 +3698,7 @@ def set_auditd_config(key, value):
                              detail="auditd %s=%s" % (key, value))
         except Exception:
             pass
-        return True, "auditd %s 已设为 %s, %s" % (key, value, restart_msg)
+        return True, "auditd %s 已设为 %s, %s%s" % (key, value, restart_msg, policy_sync_msg)
     except (IOError, OSError) as e:
         return False, "写入 auditd 配置失败: %s" % e
 
