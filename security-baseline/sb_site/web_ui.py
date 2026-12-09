@@ -1045,6 +1045,111 @@ function _renderHealthScore(d) {
   el.style.color = color;
   card.style.background = bg;
   card.style.borderLeft = '4px solid ' + color;
+  // 记录健康分历史(0.1.1-11 功能优化: 趋势图用, localStorage 存最近 50 点)
+  _recordHealthHistory(score);
+}
+
+// 健康评分历史记录与趋势图(0.1.1-11 功能优化)
+const _HEALTH_HISTORY_KEY = '***';
+const _HEALTH_HISTORY_MAX = 50;
+
+function _recordHealthHistory(score) {
+  try {
+    const raw = localStorage.getItem(_HEALTH_HISTORY_KEY);
+    const history = raw ? JSON.parse(raw) : [];
+    history.push({ts: Date.now(), score: score});
+    // 只保留最近 N 点(防 localStorage 膨胀)
+    const trimmed = history.slice(-_HEALTH_HISTORY_MAX);
+    localStorage.setItem(_HEALTH_HISTORY_KEY, JSON.stringify(trimmed));
+  } catch (e) {
+    // localStorage 满/禁用时静默降级(趋势图仅当前会话有效)
+  }
+}
+
+function _getHealthHistory() {
+  try {
+    const raw = localStorage.getItem(_HEALTH_HISTORY_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+// 健康评分趋势图(纯 SVG 折线图, 无第三方图表库)
+function renderHealthTrend() {
+  const history = _getHealthHistory();
+  if (history.length < 2) {
+    return '<div class="hint" style="color:#95a5a6;padding:1.5em;text-align:center">(趋势数据积累中, 至少 2 个采样点后显示; 当前 ' + history.length + ' 点)</div>';
+  }
+  const width = 760;
+  const height = 160;
+  const padding = {top: 15, right: 40, bottom: 25, left: 40};
+  const chartW = width - padding.left - padding.right;
+  const chartH = height - padding.top - padding.bottom;
+  const n = history.length;
+  const xStep = n > 1 ? chartW / (n - 1) : chartW;
+  function toX(i) { return padding.left + i * xStep; }
+  function toY(v) { return padding.top + chartH - (Math.min(Math.max(v, 0), 100) / 100) * chartH; }
+  // 折线路径(健康分 0~100)
+  let d = 'M ' + toX(0) + ' ' + toY(history[0].score);
+  for (let i = 1; i < n; i++) {
+    d += ' L ' + toX(i) + ' ' + toY(history[i].score);
+  }
+  // Y 轴刻度(0/25/50/75/100) + 区间背景(90+ 绿, 70+ 蓝, 50+ 黄, <50 红)
+  let yAxis = '';
+  const zones = [
+    {v: 90, color: '#27ae60', label: '优秀'},
+    {v: 70, color: '#2980b9', label: '良好'},
+    {v: 50, color: '#e67e22', label: '一般'},
+  ];
+  for (let v = 0; v <= 100; v += 25) {
+    const y = toY(v);
+    yAxis += '<line x1="' + padding.left + '" y1="' + y + '" x2="' + (width - padding.right) + '" y2="' + y + '" stroke="#ecf0f1" stroke-width="1"/>' +
+      '<text x="' + (padding.left - 6) + '" y="' + (y + 4) + '" font-size="10" fill="#95a5a6" text-anchor="end">' + v + '</text>';
+  }
+  // 区间标记线(90/70/50 阈值虚线)
+  zones.forEach(z => {
+    const y = toY(z.v);
+    yAxis += '<line x1="' + padding.left + '" y1="' + y + '" x2="' + (width - padding.right) + '" y2="' + y + '" stroke="' + z.color + '" stroke-width="1" stroke-dasharray="4,3" opacity="0.4"/>';
+  });
+  // X 轴时间标签(首/尾 2 个, 显示月-日 时:分)
+  let xAxis = '';
+  [0, n - 1].forEach(i => {
+    if (i < n && history[i]) {
+      const dt = new Date(history[i].ts);
+      const label = (dt.getMonth() + 1) + '-' + dt.getDate() + ' ' +
+        String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
+      const x = toX(i);
+      const anchor = i === 0 ? 'start' : 'end';
+      xAxis += '<text x="' + x + '" y="' + (height - 8) + '" font-size="10" fill="#95a5a6" text-anchor="' + anchor + '">' + label + '</text>';
+    }
+  });
+  // 最新值端点标记
+  const lastScore = history[n - 1].score;
+  const lastColor = lastScore >= 90 ? '#27ae60' : lastScore >= 70 ? '#2980b9' : lastScore >= 50 ? '#e67e22' : '#c0392b';
+  const lastPoint = '<circle cx="' + toX(n - 1) + '" cy="' + toY(lastScore) + '" r="4" fill="' + lastColor + '"/>' +
+    '<text x="' + (toX(n - 1) - 6) + '" y="' + (toY(lastScore) - 8) + '" font-size="11" fill="' + lastColor + '" font-weight="700" text-anchor="end">' + lastScore + '</text>';
+  // 统计(最高/最低/平均/当前)
+  const scores = history.map(h => h.score);
+  const maxScore = Math.max(...scores);
+  const minScore = Math.min(...scores);
+  const avgScore = Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
+  const trend = lastScore - history[0].score;
+  const trendText = trend > 0 ? '↑ +' + trend : trend < 0 ? '↓ ' + trend : '→ 持平';
+  const trendColor = trend > 0 ? '#27ae60' : trend < 0 ? '#c0392b' : '#7f8c8d';
+  const svg = '<svg width="' + width + '" height="' + height + '" style="background:#fff;border-radius:6px">' +
+    yAxis + xAxis +
+    '<path d="' + d + '" fill="none" stroke="#3498db" stroke-width="2"/>' +
+    lastPoint +
+    '</svg>';
+  const stats = '<div style="display:flex;gap:16px;font-size:12px;color:#7f8c8d;margin-top:6px;flex-wrap:wrap">' +
+    '<span>当前: <b style="color:' + lastColor + '">' + lastScore + '</b></span>' +
+    '<span>平均: ' + avgScore + '</span>' +
+    '<span>最高: ' + maxScore + '</span>' +
+    '<span>最低: ' + minScore + '</span>' +
+    '<span>趋势: <b style="color:' + trendColor + '">' + trendText + '</b></span>' +
+    '<span style="margin-left:auto">' + n + ' 个采样点</span></div>';
+  return svg + stats;
 }
 
 function showHealthDetail() {
@@ -1053,6 +1158,8 @@ function showHealthDetail() {
   const sev = d.by_severity || {};
   const score = _computeHealthScore(d);
   const level = score >= 90 ? '优秀' : score >= 70 ? '良好' : score >= 50 ? '一般' : '危险';
+  // 健康评分趋势图(0.1.1-11 功能优化): 历史趋势 + 统计
+  const trendHtml = '<h4 style="margin:16px 0 8px">健康评分趋势</h4>' + renderHealthTrend();
   const rows = ['high', 'medium', 'low'].map(k => {
     const names = {high: '高危', medium: '中危', low: '低危'};
     const weights = {high: 3, medium: 2, low: 1};
@@ -1076,7 +1183,8 @@ function showHealthDetail() {
     '<div style="font-size:15px;color:#7f8c8d">健康评分 · ' + level + '</div></div>' +
     '<table><thead><tr><th>危害等级</th><th>总项数</th><th>未通过</th><th>权重</th></tr></thead><tbody>' + rows + '</tbody></table>' +
     '<p style="margin-top:14px;font-size:13px;color:#555">评分公式: 加权通过率 = Σ(通过项×权重) / Σ(总项×权重)，高危×3 / 中危×2 / 低危×1。</p>' +
-    '<p style="margin-top:8px;font-size:13px">' + suggestion + '</p>';
+    '<p style="margin-top:8px;font-size:13px">' + suggestion + '</p>' +
+    trendHtml;  // 0.1.1-11 功能优化: 健康评分趋势图
   showModal('健康评分详情', html);
 }
 
