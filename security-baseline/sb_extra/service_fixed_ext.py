@@ -139,12 +139,15 @@ class SSH_MAX_SESSIONS(BaseFix):  # SSH 最大会话数
         super().__init__()
         self.id = 242
         self.path = SSHD_CONF
-        self.description = "SSH 单连接最大会话数(4 个)"
+        # 参数化(0.1.1-11): 最大会话数从 policy ssh.max_sessions 读取(默认 4),
+        # run/check/suggestion 统一用同一参数(配置不一致时按配置执行与判定)
+        sessions = _ssh_int_policy("max_sessions", 4, 1, 10)
+        self.description = "SSH 单连接最大会话数(%d 个)" % sessions
         self.severity = "medium"
-        self.suggestion = "MaxSessions 4, 限制单连接会话数防资源耗尽"
+        self.suggestion = "MaxSessions %d, 限制单连接会话数防资源耗尽" % sessions
 
     def run(self):
-        _sshd_set("MaxSessions", "4")
+        _sshd_set("MaxSessions", str(_ssh_int_policy("max_sessions", 4, 1, 10)))
 
     def recovery(self, backup_path=Initial_dir):
         # 从备份恢复 sshd_config 原始内容(初始有行恢复行,初始无行回到无行;
@@ -153,7 +156,7 @@ class SSH_MAX_SESSIONS(BaseFix):  # SSH 最大会话数
         run_shell("systemctl reload sshd >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1", False)
 
     def check(self):
-        return _sshd_get("MaxSessions") == "4"
+        return _sshd_get("MaxSessions") == str(_ssh_int_policy("max_sessions", 4, 1, 10))
 
     def current_config(self):
         v = _sshd_get("MaxSessions")

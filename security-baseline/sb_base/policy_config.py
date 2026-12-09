@@ -51,6 +51,7 @@ DEFAULT_POLICY = {
         "max_auth_tries": 4,      # SSH 单连接最大认证尝试次数(2~10)
         "idle_interval": 300,     # SSH 空闲探测间隔(秒, ClientAliveInterval, 60~3600)
         "idle_count_max": 0,      # SSH 空闲探测最大次数(ClientAliveCountMax, 0~10; 0=超时即断)
+        "max_sessions": 4,        # SSH 单连接最大会话数(1~10; 0.1.1-11 起参数化)
     },
     "backup": {
         "keep_days": 30,          # 配置备份保留天数
@@ -140,6 +141,9 @@ POLICY_ITEM_BINDING = {
     "ssh.idle_count_max": {
         "id": 243, "name": "SSH_IDLE_TIMEOUT", "desc": "SSH 空闲探测最大次数(ClientAliveCountMax)",
         "unit": "次", "min": 0, "max": 10, "type": "int"},
+    "ssh.max_sessions": {
+        "id": 242, "name": "SSH_MAX_SESSIONS", "desc": "SSH 单连接最大会话数",
+        "unit": "个", "min": 1, "max": 10, "type": "int"},
     "backup.keep_days": {
         "id": 0, "name": "BACKUP_TASK", "desc": "配置备份保留天数",
         "unit": "天", "min": 1, "max": 365, "type": "int"},
