@@ -24,13 +24,13 @@ BUILTIN_PLANS = {
     1: [{"file": "/etc/shadow", "action": "shell", "detail": "为空口令账户设置随机密码(chpasswd)"}],
     2: [{"file": "/etc/default/useradd", "action": "set_line", "detail": "INACTIVE 设为 0(新账户默认不过期)"}],
     3: [{"file": "/etc/passwd", "action": "shell", "detail": "删除 UID=0 的非 root 账户(userdel)"}],
-    4: [{"file": "/etc/login.defs", "action": "set_line", "detail": "PASS_MAX_DAYS=90, PASS_MIN_LEN=8, PASS_MIN_DAYS=1, PASS_WARN_AGE=7"}],
-    5: [{"file": "/etc/pam.d/system-auth", "action": "set_line", "detail": "配置密码复杂度(pam_pwquality.so minlen/dcredit/ucredit/lcredit/ocredit)"}],
-    6: [{"file": "/etc/pam.d/system-auth", "action": "set_line", "detail": "配置失败锁定(pam_faillock.so deny=5 unlock_time=600)"}],
-    7: [{"file": "/etc/profile", "action": "set_line", "detail": "umask 027(新文件默认 750)"}],
+    4: [{"file": "/etc/login.defs", "action": "set_line", "detail": "PASS_MAX_DAYS={password.max_days}, PASS_MIN_LEN={password.min_length}, PASS_MIN_DAYS={password.min_days}, PASS_WARN_AGE={password.warn_age}"}],
+    5: [{"file": "/etc/pam.d/system-auth", "action": "set_line", "detail": "配置密码复杂度(pam_pwquality.so difok={password.difok} + minclass={password.min_class} 类组合)"}],
+    6: [{"file": "/etc/pam.d/system-auth", "action": "set_line", "detail": "配置失败锁定(pam_faillock.so deny={login_lock.deny} unlock_time={login_lock.unlock_time})"}],
+    7: [{"file": "/etc/profile", "action": "set_line", "detail": "umask {session.umask}(新文件默认权限收紧)"}],
     8: [{"file": "/etc/passwd /etc/shadow /etc/group", "action": "chmod", "detail": "权限收紧(passwd 644, shadow 000, group 644)"}],
     9: [{"file": "/root", "action": "chmod", "detail": "权限设为 700(仅 root 可访问)"}],
-    10: [{"file": "/etc/profile", "action": "append_line", "detail": "export TMOUT=300(空闲 300s 断开)"}],
+    10: [{"file": "/etc/profile", "action": "append_line", "detail": "export TMOUT={session.tmout}(空闲 {session.tmout}s 断开)"}],
     11: [{"file": "/etc/rsyslog.conf", "action": "set_line", "detail": "配置本地日志分级(messages/cron/secure)"}],
     12: [{"file": "/etc/rsyslog.conf", "action": "append_line", "detail": "*.* @192.168.0.1(远程日志服务器)"}],
     13: [{"file": "/etc/sudoers", "action": "append_line", "detail": "创建 safe_account 并授权 sudo"}],
@@ -38,7 +38,7 @@ BUILTIN_PLANS = {
     # 网络与服务(21~28)
     21: [{"file": "/etc/xinetd.d/telnet", "action": "service", "detail": "禁用 telnet.socket, 安装 openssh"}],
     22: [{"file": "/etc/ssh/sshd_config", "action": "set_line", "detail": "PermitRootLogin no(禁 root SSH) + 重启 sshd"}],
-    23: [{"file": "/etc/ssh/sshd_config", "action": "set_line", "detail": "Port 22222(改 SSH 端口) + iptables 放行 + semanage 端口类型 + 重启 sshd"}],
+    23: [{"file": "/etc/ssh/sshd_config", "action": "set_line", "detail": "Port {ssh.port}(改 SSH 端口) + iptables 放行 + semanage 端口类型 + 重启 sshd"}],
     24: [{"file": "~/.netrc ~/.rhosts", "action": "delete_file", "detail": "删除明文凭据文件"}],
     25: [{"file": "/etc/sysctl.conf", "action": "set_line", "detail": "net.ipv4.icmp_echo_ignore_all = 1(禁 ping) + sysctl -p"}],
     26: [{"file": "/var/log/messages", "action": "remove_lines", "detail": "删除含敏感记录的日志行"}],
@@ -48,7 +48,7 @@ BUILTIN_PLANS = {
     220: [{"file": "/etc/sysctl.conf", "action": "set_line", "detail": "net.ipv4.ip_forward = 0(禁 IP 转发) + sysctl -p"}],
     222: [{"file": "/etc/sysctl.conf", "action": "set_line", "detail": "net.ipv4.tcp_syncookies = 1(SYN Cookies) + sysctl -p"}],
     240: [{"file": "/etc/ssh/sshd_config", "action": "set_line", "detail": "Protocol 2(强制 SSH v2)"}],
-    241: [{"file": "/etc/ssh/sshd_config", "action": "set_line", "detail": "MaxAuthTries 3(最大认证尝试)"}],
+    241: [{"file": "/etc/ssh/sshd_config", "action": "set_line", "detail": "MaxAuthTries {ssh.max_auth_tries}(最大认证尝试)"}],
     244: [{"file": "/etc/ssh/sshd_config", "action": "set_line", "detail": "PermitEmptyPasswords no(禁空密码登录)"}],
     246: [{"file": "/etc/ssh/sshd_config", "action": "set_line", "detail": "Ciphers 限定强加密算法(aes256-gcm/chacha20-poly1305)"}],
     # 扩展项(260~299)
@@ -75,5 +75,40 @@ BUILTIN_PLANS = {
 
 
 def get_builtin_plan(item_id):
-    """获取内置加固项的静态修改计划; 未定义返回 None(走 BaseFix 通用描述)。"""
-    return BUILTIN_PLANS.get(item_id)
+    """获取内置加固项的修改计划; 未定义返回 None(走 BaseFix 通用描述)。
+
+    参数化渲染(0.1.1-11): detail 中的 {policy键} 占位符在读取时替换为
+    policy 当前值(配置不一致时展示按配置执行的内容, 避免静态文案误导);
+    无占位符的项原样返回(零开销)。policy 读取失败时保留占位符原样。
+    """
+    plan = BUILTIN_PLANS.get(item_id)
+    if plan is None:
+        return None
+    # 检查是否有占位符(无则快速返回, 避免每次 import policy_config 的开销)
+    need_render = any("{" in (e.get("detail") or "") and "}" in (e.get("detail") or "")
+                      for e in plan)
+    if not need_render:
+        return plan
+    try:
+        from policy_config import get_policy
+    except ImportError:
+        return plan  # policy 模块不可用, 返回原样
+
+    def _render(text):
+        if not isinstance(text, str):
+            return text
+        import re
+        def _sub(m):
+            key = m.group(1)
+            val = get_policy(key, None)
+            return str(val) if val is not None else m.group(0)
+        return re.sub(r"\{([a-z_]+\.[a-z_]+)\}", _sub, text)
+
+    # 深拷贝后渲染 detail(不污染模块级 BUILTIN_PLANS)
+    rendered = []
+    for entry in plan:
+        e = dict(entry)
+        if "detail" in e:
+            e["detail"] = _render(e["detail"])
+        rendered.append(e)
+    return rendered
