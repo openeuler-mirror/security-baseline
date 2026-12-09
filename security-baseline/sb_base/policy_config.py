@@ -30,6 +30,8 @@ DEFAULT_POLICY = {
         "min_class": 4,           # 口令复杂度强制类别数(4=大小写/数字/特殊全要; 3=不强制特殊;
                                   #  2=再不强制数字; 1=仅大小写。默认 4 与原硬编码一致)
         "difok": 3,               # 新旧口令最少不同字符数(pam_pwquality difok, 1~10)
+        "fail_delay_us": 4000000, # 密码失败延迟(微秒, pam_faildelay delay, 1000000~10000000;
+                                  #  默认 4 秒=4000000us 与原硬编码一致)
     },
     "login_lock": {
         "deny": 5,                # 连续失败 N 次锁定
@@ -101,6 +103,9 @@ POLICY_ITEM_BINDING = {
     "password.difok": {
         "id": 5, "name": "SET_CRACK", "desc": "新旧口令最少不同字符数(pam_pwquality difok)",
         "unit": "字符", "min": 1, "max": 10, "type": "int"},
+    "password.fail_delay_us": {
+        "id": 202, "name": "PASSWORD_FAILEDDELAY", "desc": "密码失败延迟(pam_faildelay delay, 微秒; 4秒=4000000)",
+        "unit": "微秒", "min": 1000000, "max": 10000000, "type": "int"},
     "login_lock.deny": {
         "id": 6, "name": "LOGIN_LOCK", "desc": "连续失败 N 次锁定",
         "unit": "次", "min": 3, "max": 10, "type": "int"},

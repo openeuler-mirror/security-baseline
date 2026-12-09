@@ -135,25 +135,33 @@ class PASSWORD_FAILEDDELAY(BaseFix):  # 密码失败延迟(防暴力破解)
         super().__init__()
         self.id = 202
         self.path = "/etc/pam.d/system-auth"
-        self.description = "密码失败延迟(失败后延迟 4 秒)"
+        # 参数化(0.1.1-11): delay 微秒数从 policy password.fail_delay_us 读取(默认
+        # 4000000us=4秒), run/check/suggestion 统一用同一参数(配置不一致时按配置执行)
+        delay = _acct_int_policy("password.fail_delay_us", 4000000, 1000000, 10000000)
+        self.description = "密码失败延迟(失败后延迟 %.1f 秒)" % (delay / 1000000.0)
         self.severity = "medium"
-        self.suggestion = "配置 pam_faildelay.so delay=4000000, 失败后延迟 4 秒防暴力破解"
+        self.suggestion = "配置 pam_faildelay.so delay=%d, 失败后延迟 %.1f 秒防暴力破解" % (
+            delay, delay / 1000000.0)
 
     def run(self):
-        line = "auth optional pam_faildelay.so delay=4000000"
+        # run 时重读 policy(支持热更新)
+        delay = _acct_int_policy("password.fail_delay_us", 4000000, 1000000, 10000000)
+        line = "auth optional pam_faildelay.so delay=%d" % delay
         flags = grep_find("pam_faildelay.so", self.path)
         if not flags:
             append_line(line, self.path)
         else:
             for flag in flags:
-                if "delay=4000000" not in flag:
+                if ("delay=%d" % delay) not in flag:
                     sed_replace(flag, line, self.path)
 
     def recovery(self, backup_path=Initial_dir):
         remove_line("pam_faildelay.so", self.path)
 
     def check(self):
-        flags = grep_find("pam_faildelay.so.*delay=4000000", self.path)
+        # 参数化判定: 目标 delay 值从 policy 读取(与 run 同一参数), 配置不一致时按配置判定
+        delay = _acct_int_policy("password.fail_delay_us", 4000000, 1000000, 10000000)
+        flags = grep_find("pam_faildelay.so.*delay=%d" % delay, self.path)
         return flags != []
 
     def current_config(self):
