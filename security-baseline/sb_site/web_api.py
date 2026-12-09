@@ -2318,6 +2318,41 @@ def api_system_service_action(request):
         return _error("服务操作失败: %s" % e, 500)
 
 
+@route("POST", "/api/system/services/batch-action")
+def api_system_services_batch_action(request):
+    """批量服务操作(0.1.1-12 功能拓展, 高危操作记录审计日志)。
+
+    请求体 {"names": ["sshd", "rsyslog"], "action": "restart"}:
+    变更后批量重启多服务(如改完 PAM 重启相关服务), 逐个返回结果。
+    安全约束: 每个服务名白名单正则校验(任一非法整批拒绝), 批量上限 20,
+    action 限 start/stop/restart/reload, 危险服务保护(sshd/dbus 停不了)。
+    返回 {success, done, failed, results: [{name, success, message}], message}。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败")
+    names = body.get("names")
+    action = body.get("action")
+    if not names:
+        return _error("缺少必填参数 names(服务名列表)", 400)
+    if not action:
+        return _error("缺少必填参数 action(start/stop/restart/reload)", 400)
+    try:
+        import sysadmin
+        result = sysadmin.batch_service_action(names, action)
+        if result.get("error"):
+            return _error(result["error"], 400)
+        return _json(result)
+    except Exception as e:
+        return _error("批量服务操作失败: %s" % e, 500)
+        if success:
+            return _json({"success": True, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("服务操作失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/network")
 def api_system_network(request):
     """网络信息(接口/IP 地址/路由/DNS)。

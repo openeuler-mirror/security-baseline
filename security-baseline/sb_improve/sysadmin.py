@@ -388,6 +388,83 @@ def service_action(name, action):
     return success, msg
 
 
+def batch_service_action(names, action):
+    """批量服务操作(0.1.1-12 功能拓展, 高危操作记录审计日志)。
+
+    场景: 变更后需批量重启多服务(如改完 PAM 配置重启 sshd/rsyslog), 逐个
+    点太慢; 批量操作一次下发, 逐个返回结果。
+
+    安全约束(批量是高危批量动作, 复用单服务的全部保护):
+      - 每个服务名走 _valid_service_name 正则校验(防注入);
+      - 批量上限 20 个(防误操作大批量); action 白名单与单服务一致;
+      - 危险服务保护由 service_action 继承(sshd/dbus 等停不了);
+      - 每个服务独立容错(一个失败不阻断其余, 返回逐个结果);
+      - 记录审计日志(批量操作整体留痕)。
+
+    参数 names: 服务名列表(不带 .service 自动补); action: start/stop/restart/reload。
+    返回 {success, done, failed, results: [{name, success, message}], message}:
+      success=True 表示全部成功; done/failed 为成功/失败计数。
+    """
+    valid_actions = ("start", "stop", "restart", "reload")
+    if action not in valid_actions:
+        return {"success": False, "done": 0, "failed": 0, "results": [],
+                "error": "非法操作: %s(可选 %s)" % (action, "/".join(valid_actions))}
+    if not isinstance(names, list):
+        return {"success": False, "done": 0, "failed": 0, "results": [],
+                "error": "names 必须是服务名列表"}
+    # 批量上限(防误操作大批量; 0 也拒绝)
+    if not names or len(names) > 20:
+        return {"success": False, "done": 0, "failed": 0, "results": [],
+                "error": "批量服务数非法: %d(需 1~20 个)" % len(names)}
+    # 服务名预校验(任何一个非法整批拒绝——批量操作要宁缺毋滥, 不部分放行)
+    clean_names = []
+    for n in names:
+        if not isinstance(n, str) or not n.strip():
+            return {"success": False, "done": 0, "failed": 0, "results": [],
+                    "error": "服务名含空值或非字符串"}
+        n = n.strip()
+        if not _valid_service_name(n):
+            return {"success": False, "done": 0, "failed": 0, "results": [],
+                    "error": "非法服务名: %s(整批拒绝, 请修正后重试)" % n}
+        if not n.endswith(".service"):
+            n = n + ".service"
+        clean_names.append(n)
+    # 审计日志(批量高危操作整体留痕)
+    try:
+        import audit_log
+        audit_log.record("batch_service_%s" % action, 0, "pending",
+                         detail="批量服务操作: %d 个服务 [%s]" % (
+                             len(clean_names), ", ".join(clean_names[:10])))
+    except Exception:
+        pass
+    # 逐个执行(独立容错: 一个失败不阻断其余)
+    results = []
+    done = 0
+    failed = 0
+    for name in clean_names:
+        try:
+            ok, msg = service_action(name, action)
+        except Exception as e:
+            ok, msg = False, "%s %s 异常: %s" % (action, name, e)
+        results.append({"name": name, "success": ok, "message": msg})
+        if ok:
+            done += 1
+        else:
+            failed += 1
+    success = failed == 0
+    # 审计结果
+    try:
+        import audit_log
+        audit_log.record("batch_service_%s" % action, 0,
+                         "success" if success else "failed",
+                         detail="批量服务操作完成: %d 成功 %d 失败" % (done, failed))
+    except Exception:
+        pass
+    return {"success": success, "done": done, "failed": failed,
+            "results": results,
+            "message": "批量%s完成: %d 成功 %d 失败" % (action, done, failed)}
+
+
 # ---------------- 网络信息 ----------------
 
 def get_network_info():
