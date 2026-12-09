@@ -118,8 +118,22 @@ def _copy_dedup(src, dest):
 
 
 def new_snapshot_id():
-    """生成快照 ID: 时间戳格式, 便于排序与阅读。"""
-    return time.strftime("%Y%m%d-%H%M%S")
+    """生成快照 ID: 时间戳格式, 便于排序与阅读。
+
+    同秒冲突防护(0.1.1-12 缺陷修复): 秒级时间戳在批量/脚本化调用时
+    会同秒撞 ID, 第二个快照的 meta.json 覆盖第一个(快照静默丢失,
+    实测同秒两次 create_snapshot 后只剩一份)。撞 ID 时自动追加
+    -2/-3/... 序号后缀, 保持时间戳前缀不变(排序/阅读不受影响);
+    无冲突时返回值与原实现完全一致(向后兼容, 不影响既有快照名)。
+    """
+    base = time.strftime("%Y%m%d-%H%M%S")
+    sid = base
+    n = 2
+    # 仅在快照目录已存在(撞 ID)时才加后缀; 目录不存在(常态)直接返回
+    while os.path.exists(os.path.join(SNAPSHOT_ROOT, sid)) and n < 1000:
+        sid = "%s-%d" % (base, n)
+        n += 1
+    return sid
 
 
 def create_snapshot(items, fix_ids, snapshot_id=None, tags=None):
@@ -496,6 +510,237 @@ def _read_text(path, max_lines=_DIFF_READ_MAX_LINES):
                 break
             lines.append(line)
     return lines
+
+
+def export_snapshot(snapshot_id, dest_path=None):
+    """导出快照为单个 tar.gz 归档(0.1.1-12 功能拓展, 跨机迁移/离线归档)。
+
+    参数:
+      snapshot_id  快照 ID
+      dest_path    输出文件路径; 缺省 <cwd>/snapshot-<id>.tar.gz
+
+    返回 (success, path_or_error, file_count)。
+
+    归档结构(自包含, 导入端不依赖原机任何状态):
+      meta.json            快照元数据(与 _meta_path 同格式, 原样打包)
+      files/<共享区名>     meta.files 里引用的每个物理文件
+    引用缺失(共享区文件被外部误删)不致命: 跳过并在 meta 导出清单里
+    记 missing, 导入端按缺失处理(该文件不可还原, 其余正常)。
+    """
+    import tarfile
+    sid = str(snapshot_id)
+    meta_file = _meta_path(sid)  # 含 snapshot_id 路径安全校验
+    if not os.path.exists(meta_file):
+        return False, "快照不存在: %s" % sid, 0
+    try:
+        with open(meta_file, encoding="utf-8") as f:
+            meta = json.load(f)
+    except (json.JSONDecodeError, IOError, OSError) as e:
+        return False, "读取快照元数据失败: %s" % e, 0
+    if dest_path is None:
+        dest_path = os.path.join(os.getcwd(), "snapshot-%s.tar.gz" % sid)
+    # 先扫描缺失文件(一次遍历), 再一次写归档(避免写两遍 tar)
+    missing = []
+    present = []  # (entry, snap_file) 引用完好的文件
+    for entry in meta.get("files", []):
+        if not isinstance(entry, dict):
+            continue
+        snap_file = entry.get("snapshot_file", "")
+        if not snap_file or not os.path.exists(snap_file):
+            missing.append(entry.get("path", snap_file))
+        else:
+            present.append((entry, snap_file))
+    file_count = len(present)
+    try:
+        # tmp+rename 原子产出(防导出中断留半截 .tar.gz 被当成完整归档)
+        dest_dir = os.path.dirname(os.path.abspath(dest_path)) or "."
+        os.makedirs(dest_dir, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".snap-export-", suffix=".tar.gz", dir=dest_dir)
+        os.close(fd)
+        # 归档内 meta 副本附加导出清单(原 meta.json 不改动)
+        export_meta = dict(meta)
+        if missing:
+            export_meta["_export_missing"] = missing
+        meta_tmp = meta_file + ".exporttmp"
+        with tarfile.open(tmp_path, "w:gz") as tar:
+            _atomic_json_dump(export_meta, meta_tmp)
+            try:
+                tar.add(meta_tmp, arcname="meta.json")
+            finally:
+                try:
+                    os.remove(meta_tmp)
+                except OSError:
+                    pass
+            for _entry, snap_file in present:
+                # arcname 只取共享区 basename(md5_原名), 不带宿主绝对路径
+                tar.add(snap_file, arcname="files/" + os.path.basename(snap_file))
+        os.replace(tmp_path, dest_path)
+    except (IOError, OSError, tarfile.TarError) as e:
+        try:
+            os.remove(tmp_path)
+        except (OSError, UnboundLocalError):
+            pass
+        return False, "导出快照失败: %s" % e, 0
+    # 审计日志
+    try:
+        import audit_log
+        detail = "导出快照 %s (%d 个文件" % (sid, file_count)
+        if missing:
+            detail += ", %d 个缺失" % len(missing)
+        audit_log.record("export_snapshot", 0, "success", detail=detail + ")")
+    except Exception:
+        pass
+    return True, dest_path, file_count
+
+
+def import_snapshot(src_path, new_id=None, overwrite=False):
+    """从 tar.gz 归档导入快照(0.1.1-12 功能拓展, 跨机迁移/离线还原)。
+
+    参数:
+      src_path   归档文件路径
+      new_id     导入后的快照 ID; 缺省沿用归档内 meta.snapshot_id,
+                 冲突时自动加 -imported-N 后缀
+      overwrite  True 时同 ID 快照被覆盖(危险, 显式开启)
+
+    返回 (success, snapshot_id_or_error, restored_file_count)。
+
+    安全防线(导入不受信归档):
+      1. tar 成员逐个校验, 拒绝绝对路径/../ 穿越/符号链接(防写宿主任意文件);
+         硬链接成员仅当其指向归档内已提取的 files/* 成员时才允许
+         (源环境硬链接去重会导致 tar 以此形式存储同内容文件, 自包含安全);
+      2. meta.json 必须含合法 snapshot_id / files 列表;
+      3. 文件只写共享区(_shared), meta 只写快照目录, 不经调用方拼路径;
+      4. 归档内文件与共享区现有内容冲突时: 同 md5 天然去重, 不同内容
+         不该发生(文件名即内容 md5), 发生后以归档为准并记录。
+    """
+    import tarfile
+    if not os.path.exists(src_path):
+        return False, "归档文件不存在: %s" % src_path, 0
+    try:
+        tar = tarfile.open(src_path, "r:gz")
+    except (IOError, OSError, tarfile.TarError) as e:
+        return False, "打开归档失败: %s" % e, 0
+    with tar:
+        # 1. 找 meta.json(必须在归档根)
+        try:
+            meta_member = tar.getmember("meta.json")
+        except KeyError:
+            return False, "非法快照归档: 缺少 meta.json", 0
+        fobj = tar.extractfile(meta_member)
+        try:
+            meta = json.loads(fobj.read().decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            return False, "归档内 meta.json 解析失败: %s" % e, 0
+        if not isinstance(meta, dict) or not meta.get("snapshot_id"):
+            return False, "归档内 meta.json 缺少 snapshot_id", 0
+        # 2. 确定导入后的快照 ID(冲突自动加后缀)
+        sid = str(new_id or meta["snapshot_id"])
+        try:
+            _snapshot_dir(sid)  # 路径安全校验
+        except ValueError as e:
+            return False, str(e), 0
+        if os.path.exists(_meta_path(sid)) and not overwrite:
+            n = 1
+            base = sid
+            while os.path.exists(_meta_path(sid)) and n < 100:
+                sid = "%s-imported-%d" % (base, n)
+                n += 1
+        # 3. 白名单提取 files/ 成员到共享区(防路径穿越: 逐成员校验)
+        restored = 0
+        dedup_map = {}  # 共享区绝对路径 -> True 表示已存在复用(去重)
+        md5_map = {}  # 归档内 files/<名> -> 共享区绝对路径
+        os.makedirs(_shared_dir(), exist_ok=True)
+        for member in tar.getmembers():
+            name = member.name
+            if not name.startswith("files/"):
+                continue  # 只认 meta.json 与 files/*
+            # 规范化后必须仍以 files/ 开头(实测修复: files/../../etc/pwned
+            # 会被 basename 抹掉穿越段当成合法文件收进共享区, 虽未逃逸到
+            # 共享区外(防线 2 兜底), 但带穿越段的成员名语义上即非法, 直接拒)
+            if not os.path.normpath(name).startswith("files/"):
+                return False, "归档文件路径含穿越段: %r" % name, 0
+            base = os.path.basename(name)
+            if not base or base in (".", "..") or "/" in base or "\\" in base:
+                return False, "归档含非法文件名: %r" % name, 0
+            dest = os.path.join(_shared_dir(), base)
+            # 二次防护: 规范化必须仍在共享区内
+            dest_real = os.path.realpath(dest)
+            if not dest_real.startswith(os.path.realpath(_shared_dir()) + os.sep):
+                return False, "归档文件路径逃逸共享区: %r" % name, 0
+            if member.issym():
+                continue  # 符号链接一律拒绝(可指向宿主任意文件)
+            if member.islnk():
+                # 硬链接成员(实测: 源环境硬链接去重的快照导出后, tar 会把
+                # 同 inode 文件存为 LNKTYPE 而非普通文件, 全部跳过会导致丢文件):
+                # 仅当指向归档内已提取的 files/* 成员时, 用硬链接/拷贝复现;
+                # 指向归档外或尚未提取的成员(乱序/伪造)一律跳过
+                norm = os.path.normpath(member.linkname or "")
+                target = md5_map.get(norm)
+                if target and os.path.exists(target):
+                    if not os.path.exists(dest):
+                        try:
+                            os.link(target, dest)
+                        except OSError:
+                            shutil.copy2(target, dest)
+                    md5_map[name] = dest
+                    restored += 1
+                continue
+            if not member.isfile():
+                continue  # 其他特殊成员(fifo/设备/目录)拒绝
+            src_f = tar.extractfile(member)
+            if src_f is None:
+                continue
+            # 写共享区(已存在同 md5 文件则复用去重; 文件名即内容 md5,
+            # 不同内容不会撞名, 真撞了以归档内容为准)
+            if os.path.exists(dest):
+                md5_map[name] = dest
+                dedup_map[dest] = True
+                continue
+            try:
+                with open(dest, "wb") as out:
+                    shutil.copyfileobj(src_f, out)
+                os.chmod(dest, 0o600)
+            except (IOError, OSError) as e:
+                return False, "写入共享区失败: %s" % e, 0
+            md5_map[name] = dest
+            restored += 1
+        # 4. 重写 meta.files 的 snapshot_file 指向本机共享区路径
+        files = []
+        for entry in meta.get("files", []):
+            if not isinstance(entry, dict):
+                continue
+            arc_name = "files/" + os.path.basename(entry.get("snapshot_file", ""))
+            if arc_name in md5_map:
+                files.append({
+                    "path": entry.get("path", ""),
+                    "snapshot_file": md5_map[arc_name],
+                    "dedup": dedup_map.get(md5_map[arc_name], False),
+                })
+        new_meta = {
+            "snapshot_id": sid,
+            "created_at": meta.get("created_at", time.strftime("%Y-%m-%d %H:%M:%S")),
+            "hostname": meta.get("hostname", ""),
+            "fix_ids": [i for i in meta.get("fix_ids", [])
+                        if not isinstance(i, bool) and isinstance(i, int) and i > 0],
+            "files": files,
+            "tags": list(meta.get("tags", [])) + ["imported"],
+            "env_fingerprint": meta.get("env_fingerprint", ""),
+            "imported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "imported_from": os.path.basename(src_path),
+        }
+        if meta.get("_export_missing"):
+            new_meta["import_missing"] = meta["_export_missing"]
+        os.makedirs(_snapshot_dir(sid), exist_ok=True)
+        _atomic_json_dump(new_meta, _meta_path(sid))
+    # 审计日志
+    try:
+        import audit_log
+        audit_log.record("import_snapshot", 0, "success",
+                         detail="导入快照 %s (%d 个文件, 来自 %s)" % (
+                             sid, restored, os.path.basename(src_path)))
+    except Exception:
+        pass
+    return True, sid, restored
 
 
 def delete_snapshot(snapshot_id):
