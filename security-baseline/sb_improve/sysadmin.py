@@ -3372,13 +3372,66 @@ def check_and_alert_integrity():
                 "message": "检测文件完整性失败: %s" % e}
 
 
-def check_and_alert_cert_expiry(warn_days=30):
+def _alert_threshold(key, default, lo, hi):
+    """读取告警阈值(policy alert.*, 类型守卫 + 范围钳制 + 默认兜底)。
+    供 disk_full/cert_expiring 阈值参数化(0.1.1-11 功能优化):
+    告警检查与前端配置共用同一阈值源。"""
+    try:
+        from policy_config import get_policy
+        val = get_policy("alert.%s" % key, default)
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return default
+        return max(lo, min(int(val), hi))
+    except Exception:
+        return default  # policy 读取失败回退默认(保证告警可用)
+
+
+def check_and_alert_disk_full(percent=None):
+    """检测磁盘使用率并按规则触发告警(disk_full 规则, 0.1.1-11 功能优化补齐)。
+
+    参数 percent: 告警阈值(%, 缺省从 policy alert.disk_percent 读取, 默认 90)。
+    返回 {over, alerted, sent, threshold}: over 为超阈值挂载点数,
+    alerted=True 表示已触发告警。
+    """
+    if percent is None:
+        percent = _alert_threshold("disk_percent", 90, 50, 99)
+    try:
+        disk_info = _get_disk_info()
+        disks = disk_info if isinstance(disk_info, list) else disk_info.get("disks", [])
+        over = [d for d in disks if d.get("usage_percent", 0) >= percent]
+        if not over:
+            return {"over": 0, "alerted": False, "sent": 0, "threshold": percent,
+                    "message": "磁盘使用率均低于 %d%%" % percent}
+        title = "磁盘使用率告警(超 %d%%)" % percent
+        message = "检测到 %d 个挂载点磁盘使用率超 %d%%:\n" % (len(over), percent)
+        for d in over[:5]:
+            message += "- %s: %.1f%%(总 %dMB, 可用 %dMB)\n" % (
+                d.get("mount", "?"), d.get("usage_percent", 0),
+                d.get("total_mb", 0), d.get("available_mb", 0))
+        alert_result = trigger_alert("disk_full", title, message, source="disk")
+        return {
+            "over": len(over),
+            "alerted": alert_result["triggered"],
+            "sent": alert_result["sent"],
+            "channels": alert_result.get("channels", []),
+            "threshold": percent,
+            "message": alert_result["message"],
+        }
+    except Exception as e:
+        return {"over": 0, "alerted": False, "sent": 0, "threshold": percent,
+                "message": "检测磁盘使用率失败: %s" % e}
+
+
+def check_and_alert_cert_expiry(warn_days=None):
     """检测证书即将到期并按规则触发告警(cert_expiring 规则)。
 
+    参数 warn_days: 到期提醒天数(缺省从 policy alert.cert_days 读取, 默认 30)。
     返回 {expiring, expired, alerted, sent}: expiring/expired 为到期证书数,
     alerted=True 表示已触发告警(有即将到期或已过期证书时)。
     供 daemon/定时任务定期调用(如每日检测一次)。
     """
+    if warn_days is None:
+        warn_days = _alert_threshold("cert_days", 30, 1, 365)
     try:
         result = check_certificates_expiry(warn_days=warn_days)
         expiring = result.get("expiring", [])
@@ -3508,6 +3561,7 @@ def run_all_alert_checks():
         ("cert", check_and_alert_cert_expiry),
         ("update", check_and_alert_security_update),
         ("service", check_and_alert_service_failed),
+        ("disk", check_and_alert_disk_full),  # 0.1.1-11 功能优化: 补齐 disk_full 规则实现
     )
     results = {}
     for name, check_fn in checks:
