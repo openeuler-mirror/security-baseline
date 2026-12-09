@@ -3381,6 +3381,61 @@ def api_system_perf_history(request):
         return _error("获取性能历史失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/perf/history/export")
+def api_system_perf_history_export(request):
+    """性能历史 CSV 导出(0.1.1-12 功能拓展, 容量规划/复盘留存, 审计日志)。
+
+    查询参数 hours(缺省 24, 上限 720) & limit(缺省 2000, 上限 5000):
+    返回 text/csv + Content-Disposition 附件下载, UTF-8 BOM 兼容 Excel 中文。
+    列: 时间/CPU%/内存%/负载 1m/磁盘读 MB/s/磁盘写 MB/s。
+    看板只能看不能存, 导出供容量规划趋势分析与故障复盘数据支撑。
+    """
+    try:
+        import sysadmin
+        hours = 24
+        limit = 2000
+        if hasattr(request, "query_get"):
+            raw = request.query_get("hours")
+            if raw and str(raw).isdigit():
+                hours = max(1, min(int(raw), 720))
+            raw = request.query_get("limit")
+            if raw and str(raw).isdigit():
+                limit = max(1, min(int(raw), 5000))
+        result = sysadmin.get_perf_history(hours=hours, limit=limit)
+        samples = result.get("samples", [])
+        import csv as _csv
+        import io
+        buf = io.StringIO()
+        writer = _csv.writer(buf)
+        writer.writerow(["时间", "CPU 使用率%", "内存使用率%", "负载 1m",
+                         "磁盘读 MB/s", "磁盘写 MB/s"])
+        for s in samples:
+            writer.writerow([
+                s.get("ts", ""),
+                s.get("cpu_percent", ""),
+                s.get("mem_percent", ""),
+                s.get("load_1m", ""),
+                s.get("disk_read_mb_s", ""),
+                s.get("disk_write_mb_s", ""),
+            ])
+        content = "\ufeff" + buf.getvalue()  # UTF-8 BOM 兼容 Excel 中文
+        import time as _time
+        filename = "perf-history-%dh-%s.csv" % (hours, _time.strftime("%Y%m%d-%H%M%S"))
+        # 审计(数据导出敏感操作, 失败不阻断)
+        try:
+            import audit_log
+            audit_log.record("export_perf_history", 0, "success",
+                             detail="导出性能历史 %d 条(最近 %d 小时)" % (len(samples), hours))
+        except Exception:
+            pass
+        from web_server import Response
+        resp = Response(200, content, "text/csv; charset=utf-8")
+        resp.headers["Content-Disposition"] = 'attachment; filename="%s"' % filename
+        return resp
+    except Exception as e:
+        return _error("导出性能历史失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/perf/summary")
 def api_system_perf_summary(request):
     """性能历史统计摘要(最近 N 小时的平均/峰值, 运维趋势分析)。
