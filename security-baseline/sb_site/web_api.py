@@ -3342,6 +3342,62 @@ def api_system_alerts_history(request):
         return _error("获取告警历史失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/alerts/history/export")
+def api_system_alerts_history_export(request):
+    """告警历史 CSV 导出(运维汇报/留存, 0.1.1-12 功能拓展)。
+
+    查询参数 ?limit=N(缺省 500 最大 5000, 导出上限高于展示) & ?level=...(过滤, 同历史接口):
+    返回 text/csv + Content-Disposition 附件下载, UTF-8 BOM 头兼容 Excel 中文。
+    列: 时间/级别/标题/消息/来源/已发送/渠道/详情。
+    """
+    try:
+        import sysadmin
+        limit = 500
+        level = None
+        if hasattr(request, "query_get"):
+            raw = request.query_get("limit")
+            if raw and str(raw).isdigit():
+                limit = min(int(raw), 5000)
+            level = request.query_get("level")
+            if level and level not in ("critical", "high", "medium", "low"):
+                return _error("非法 level 值: %s(支持 critical/high/medium/low)" % level, 400)
+        result = sysadmin.get_alert_history(limit=limit, level=level)
+        rows = result.get("history", [])
+        # CSV 组装(标准库 csv + StringIO, 自动转义逗号/引号/换行)
+        import csv as _csv
+        import io
+        buf = io.StringIO()
+        writer = _csv.writer(buf)
+        writer.writerow(["时间", "级别", "标题", "消息", "来源", "已发送", "渠道", "详情"])
+        for r in rows:
+            writer.writerow([
+                r.get("ts", ""),
+                r.get("level", ""),
+                r.get("title", ""),
+                r.get("message", ""),
+                r.get("source", ""),
+                "是" if r.get("sent") else "否",
+                "|".join(r.get("channels", []) or []),
+                r.get("detail", ""),
+            ])
+        content = "\ufeff" + buf.getvalue()  # UTF-8 BOM 兼容 Excel 中文识别
+        import time as _time
+        filename = "alert-history-%s.csv" % _time.strftime("%Y%m%d-%H%M%S")
+        # 审计(数据导出敏感操作, 记录条数与过滤, 失败不阻断)
+        try:
+            import audit_log
+            audit_log.record("export_alert_history", 0, "success",
+                             detail="导出 %d 条(level=%s)" % (len(rows), level or "全部"))
+        except Exception:
+            pass
+        from web_server import Response
+        resp = Response(200, content, "text/csv; charset=utf-8")
+        resp.headers["Content-Disposition"] = 'attachment; filename="%s"' % filename
+        return resp
+    except Exception as e:
+        return _error("导出告警历史失败: %s" % e, 500)
+
+
 @route("POST", "/api/system/alerts/test")
 def api_system_alerts_test(request):
     """发送测试告警(验证通知渠道配置是否正常, 高危操作记录审计日志)。
