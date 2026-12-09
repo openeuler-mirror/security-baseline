@@ -335,23 +335,36 @@ class LOGIN_FAIL_LOCK(BaseFix):  # 等保 8.1.4.1 c) 登录失败锁定
         super().__init__()
         self.id = 346
         self.path = FAILLOCK_CONF
-        self.description = "等保2.0: 连续失败5次锁定账户10分钟"
+        # 参数化(0.1.1-11): deny/unlock_time 复用 policy login_lock.* 键(与
+        # LOGIN_USER_FALSE #6/ACCOUNT_LOCK_TIME #204 同源, 三处锁定阈值一致),
+        # run/check/suggestion 统一用同一参数
+        deny = _djb_int_policy("login_lock.deny", 5, 3, 10)
+        unlock = _djb_int_policy("login_lock.unlock_time", 600, 60, 3600)
+        self.description = "等保2.0: 连续失败%d次锁定账户%d秒" % (deny, unlock)
         self.severity = "high"
-        self.suggestion = "faillock deny=5 unlock_time=600, 防暴力破解"
+        self.suggestion = "faillock deny=%d unlock_time=%d, 防暴力破解" % (deny, unlock)
 
     def check(self):
+        # 参数化判定: 目标 deny/unlock_time 从 policy 读取(与 run 同一参数)
+        deny = _djb_int_policy("login_lock.deny", 5, 3, 10)
+        unlock = _djb_int_policy("login_lock.unlock_time", 600, 60, 3600)
         if _file_exists(FAILLOCK_CONF):
-            return bool(grep_find("^deny", FAILLOCK_CONF))
+            # 校验 deny 与 unlock_time 均达目标值(原 check 只查 ^deny 存在, 判定不完整)
+            return bool(grep_find("^deny = %d" % deny, FAILLOCK_CONF)) and \
+                bool(grep_find("^unlock_time = %d" % unlock, FAILLOCK_CONF))
         return bool(grep_find("pam_faillock", PAM_PASSWD)) or \
             bool(grep_find("pam_tally", PAM_PASSWD))
 
     def run(self):
+        # run 时重读 policy(支持热更新), deny/unlock_time 从 policy login_lock.* 读取
+        deny = _djb_int_policy("login_lock.deny", 5, 3, 10)
+        unlock = _djb_int_policy("login_lock.unlock_time", 600, 60, 3600)
         if _file_exists(FAILLOCK_CONF):
-            _set_kv(FAILLOCK_CONF, "deny", "5", sep=" = ")
-            _set_kv(FAILLOCK_CONF, "unlock_time", "600", sep=" = ")
+            _set_kv(FAILLOCK_CONF, "deny", str(deny), sep=" = ")
+            _set_kv(FAILLOCK_CONF, "unlock_time", str(unlock), sep=" = ")
         else:
             _pam_append(PAM_PASSWD,
-                        "auth required pam_faillock.so deny=5 unlock_time=600")
+                        "auth required pam_faillock.so deny=%d unlock_time=%d" % (deny, unlock))
 
     def recovery(self, backup_path=Initial_dir):
         if _file_exists(FAILLOCK_CONF):
@@ -600,23 +613,31 @@ class SESSION_TIMEOUT(BaseFix):  # 等保 8.1.4.1 会话超时
         super().__init__()
         self.id = 355
         self.path = PROFILE
-        self.description = "等保2.0: 交互式会话空闲超时自动退出(300秒)"
+        # 参数化(0.1.1-11): 超时秒数从 policy session.tmout 读取(默认 300,
+        # 与内置 LOGIN_TMOUT #10 同源, 两处会话超时一致), run/check/suggestion 统一
+        tmout = _djb_int_policy("session.tmout", 300, 60, 3600)
+        self.description = "等保2.0: 交互式会话空闲超时自动退出(%d秒)" % tmout
         self.severity = "medium"
-        self.suggestion = "export TMOUT=300 readonly, 空闲会话自动断开"
+        self.suggestion = "export TMOUT=%d readonly, 空闲会话自动断开" % tmout
 
     def check(self):
         if not _file_exists(PROFILE):
             return False
+        # 参数化判定: 阈值从 policy 读取(与 run 同一参数); 语义保持"≤目标值即通过"
+        # (比目标更严格也算过, 如目标 300 时 TMOUT=120 也算满足)
+        tmout = _djb_int_policy("session.tmout", 300, 60, 3600)
         flags = grep_find("TMOUT", PROFILE)
         for flag in flags:
             if "=" in flag:
                 val = flag.split("=")[-1].strip().strip(";").split()[0].rstrip(";")
-                if val.isdigit() and 0 < int(val) <= 300:
+                if val.isdigit() and 0 < int(val) <= tmout:
                     return True
         return False
 
     def run(self):
-        _pam_append(PROFILE, "TMOUT=300; readonly TMOUT; export TMOUT")
+        # run 时重读 policy(支持热更新)
+        tmout = _djb_int_policy("session.tmout", 300, 60, 3600)
+        _pam_append(PROFILE, "TMOUT=%d; readonly TMOUT; export TMOUT" % tmout)
 
     def recovery(self, backup_path=Initial_dir):
         _pam_remove(PROFILE, "TMOUT")
