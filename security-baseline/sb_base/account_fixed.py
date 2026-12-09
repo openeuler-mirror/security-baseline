@@ -212,33 +212,41 @@ class REBUILD_FILE(
         self.path = "/etc/login.defs"
         self.description = "用户密码长度和有效期相关设定"
         self.severity = "medium"
-        self.suggestion = "设置密码有效期 90 天/最小长度 8/最短修改间隔 1 天/提前 7 天提醒"
+        # 参数化(0.1.1-11): 密码 4 参数从 policy password.* 读取(代码默认值兜底),
+        # run/check/suggestion 统一用同一组参数(配置不一致时按配置执行与判定)
+        p = self._passwd_policy()
+        self.suggestion = ("设置密码有效期 %d 天/最小长度 %d/最短修改间隔 %d 天/提前 %d 天提醒"
+                           % (p["max_days"], p["min_length"], p["min_days"], p["warn_age"]))
+
+    @staticmethod
+    def _passwd_policy():
+        """读取密码策略 4 参数(policy password.*, 类型守卫 + 范围钳制 + 默认兜底)。
+        返回 {max_days, min_length, min_days, warn_age}。"""
+        defaults = {"max_days": 90, "min_length": 8, "min_days": 1, "warn_age": 7}
+        ranges = {"max_days": (30, 365), "min_length": (6, 32),
+                  "min_days": (0, 30), "warn_age": (1, 30)}
+        result = dict(defaults)
+        try:
+            from policy_config import get_policy
+            for key in result:
+                val = get_policy("password.%s" % key, defaults[key])
+                if isinstance(val, bool) or not isinstance(val, (int, float)):
+                    continue  # 非法类型用默认
+                lo, hi = ranges[key]
+                result[key] = max(lo, min(int(val), hi))
+        except Exception:
+            pass  # policy 读取失败全用默认(保证加固可用)
+        return result
 
     def run(self):
-        if grep_find("^PASS_MAX_DAYS", self.path) != []:
-            sed_replace(
-                grep_find("^PASS_MAX_DAYS", self.path)[0], "PASS_MAX_DAYS	90", self.path
-            )
-        else:
-            append_line("PASS_MAX_DAYS	90", self.path)
-        if grep_find("^PASS_MIN_LEN", self.path) != []:
-            sed_replace(
-                grep_find("^PASS_MIN_LEN", self.path)[0], "PASS_MIN_LEN	   8", self.path
-            )
-        else:
-            append_line("PASS_MIN_LEN	   8", self.path)
-        if grep_find("^PASS_MIN_DAYS", self.path) != []:
-            sed_replace(
-                grep_find("^PASS_MIN_DAYS", self.path)[0], "PASS_MIN_DAYS	1", self.path
-            )
-        else:
-            append_line("PASS_MIN_DAYS	1", self.path)
-        if grep_find("^PASS_WARN_AGE", self.path) != []:
-            sed_replace(
-                grep_find("^PASS_WARN_AGE", self.path)[0], "PASS_WARN_AGE	7", self.path
-            )
-        else:
-            append_line("PASS_WARN_AGE	7", self.path)
+        p = self._passwd_policy()
+        for key, val in (("PASS_MAX_DAYS", p["max_days"]), ("PASS_MIN_LEN", p["min_length"]),
+                         ("PASS_MIN_DAYS", p["min_days"]), ("PASS_WARN_AGE", p["warn_age"])):
+            new_line = "%s\t%s" % (key, val)
+            if grep_find("^" + key, self.path) != []:
+                sed_replace(grep_find("^" + key, self.path)[0], new_line, self.path)
+            else:
+                append_line(new_line, self.path)
 
     def recovery(self, backup_path=Initial_dir):
         if grep_find("^PASS_MAX_DAYS", self.path) != []:
@@ -269,41 +277,38 @@ class REBUILD_FILE(
             append_line("PASS_WARN_AGE	7", self.path)
 
     def check(self):
-        flag = True
-        try:
-            PASS_MAX_DAYS = int(
-                grep_find("^PASS_MAX_DAYS", self.path)[0].split("\t")[1]
-            )
-        except (IndexError, ValueError):
-            PASS_MAX_DAYS = 99999
-        try:
-            PASS_MIN_LEN = int(grep_find("^PASS_MIN_LEN", self.path)[0].split("\t")[1])
-        except (IndexError, ValueError):
-            PASS_MIN_LEN = 1
-        try:
-            PASS_MIN_DAYS = int(
-                grep_find("^PASS_MIN_DAYS", self.path)[0].split("\t")[1]
-            )
-        except (IndexError, ValueError):
-            PASS_MIN_DAYS = 0
-        try:
-            PASS_WARN_AGE = int(
-                grep_find("^PASS_WARN_AGE", self.path)[0].split("\t")[1]
-            )
-        except (IndexError, ValueError):
-            PASS_WARN_AGE = 7
-        safe_print("密码有效期：", PASS_MAX_DAYS)
-        safe_print("密码最短长度：", PASS_MIN_LEN)
-        safe_print("密码最短修改频率：", PASS_MIN_DAYS)
-        safe_print("密码过期提醒天数：", PASS_WARN_AGE)
+        # 参数化(0.1.1-11): 判定阈值从 policy password.* 读取(与 run() 同一组参数),
+        # 系统当前值达到目标基线即通过; 配置不一致时按配置判定
+        p = self._passwd_policy()
+
+        def _get(key, default):
+            """解析 login.defs 某键的数值(tab/空格分隔均兼容, 解析失败用 default)。"""
+            try:
+                line = grep_find("^" + key, self.path)[0]
+                # split() 无参自动按任意空白分(tab/空格/多个), 取最后一个字段
+                return int(line.split()[-1])
+            except (IndexError, ValueError):
+                return default
+
+        cur_max = _get("PASS_MAX_DAYS", 99999)
+        cur_len = _get("PASS_MIN_LEN", 1)
+        cur_min = _get("PASS_MIN_DAYS", 0)
+        cur_warn = _get("PASS_WARN_AGE", 7)
+        safe_print("密码有效期：", cur_max, "(目标≤%d)" % p["max_days"])
+        safe_print("密码最短长度：", cur_len, "(目标≥%d)" % p["min_length"])
+        safe_print("密码最短修改频率：", cur_min, "(目标≥%d)" % p["min_days"])
+        safe_print("密码过期提醒天数：", cur_warn, "(目标≥%d)" % p["warn_age"])
+        # 判定: max_days 越小越严(当前>目标不通过); 其余越大越严(当前<目标不通过)
+        # 修正原 check 缺陷: 原 min_days>1 判不通过方向反(min_days 越大越严格,
+        # 正确应为 min_days<目标 不通过, 如 min_days=0 不限制才不安全)
         if (
-            PASS_MAX_DAYS > 90
-            or PASS_MIN_LEN < 8
-            or PASS_MIN_DAYS > 1
-            or PASS_WARN_AGE < 7
+            cur_max > p["max_days"]
+            or cur_len < p["min_length"]
+            or cur_min < p["min_days"]
+            or cur_warn < p["warn_age"]
         ):
-            flag = False
-        return flag
+            return False
+        return True
 
     def current_config(self):
         def _get(key, default):
