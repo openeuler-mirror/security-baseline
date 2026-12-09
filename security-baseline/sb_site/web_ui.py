@@ -15,7 +15,14 @@ Authors:
 #   自动刷新: 每 30s 拉取 /api/status 更新统计
 from web_server import route, Response
 
-_HTML = """<!DOCTYPE html>
+# raw 前缀(0.1.1-12 缺陷修复): 整个 _HTML 是嵌入 JS/CSS 的页面模板,
+# 大量含 JS 转义(\' 引号拼接、\\ 反斜杠正则、\n 换行、\ufeff BOM)。
+# 非 raw 三引号会被 Python 先吃一层转义: 源码 \\' → 渲染 \(正则/字符串
+# 非法, node 实测 SyntaxError), 导致整个 <script> 块浏览器解析失败。
+# raw 字符串让 153 处 JS 转义按字面透传给浏览器(无需逐个加倍源码)。
+# 前置审计确认: \n x45/\u x1/\\ x11/\' x102 全是为 JS 写的转义,
+# 无 HTML/Python 端依赖转义的内容, raw 安全。
+_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -1552,7 +1559,7 @@ function confirmFixItem(id) {
     });
     html += '</ul>' +
       '<div style="margin-top:12px;padding:10px;background:#eff6fd;border-left:4px solid #3498db;border-radius:4px;font-size:13px">' +
-      '<label style="font-weight:normal"><input type="checkbox" id="tempFix" onchange="document.getElementById('tempDuration').disabled=!this.checked"> [临时] 临时加固(到期自动回滚)</label> ' +
+      '<label style="font-weight:normal"><input type="checkbox" id="tempFix" onchange="document.getElementById(\'tempDuration\').disabled=!this.checked"> [临时] 临时加固(到期自动回滚)</label> ' +
       '<select id="tempDuration" disabled style="padding:4px;margin-left:6px">' +
       '<option value="600">10 分钟</option>' +
       '<option value="1800" selected>30 分钟</option>' +
@@ -1562,7 +1569,7 @@ function confirmFixItem(id) {
       '</select></div>' +
       '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:15px">' +
       '<button class="btn" onclick="hideModal()">取消</button>' +
-      '<button class="btn btn-success" onclick="doFixItem('' + id + '')">确认加固</button></div>';
+      '<button class="btn btn-success" onclick="doFixItem(\'' + id + '\')">确认加固</button></div>';
     showModal('加固确认', html);
   });
 }
@@ -1626,7 +1633,7 @@ function showRestoreCommand(snapshotId, itemId) {
     'security-baseline --mode restore-fix --opt ' + itemId + '</div>' +
     '<div style="display:flex;gap:10px;justify-content:flex-end">' +
     '<button class="btn" onclick="hideModal()">关闭</button>' +
-    '<button class="btn btn-warning" onclick="restoreSnapshot('' + snapshotId + '')">立即还原</button><button class="btn btn-primary" onclick="restoreFixItem('' + itemId + '')">执行还原命令</button></div>';
+    '<button class="btn btn-warning" onclick="restoreSnapshot(\'' + snapshotId + '\')">立即还原</button><button class="btn btn-primary" onclick="restoreFixItem(\'' + itemId + '\')">执行还原命令</button></div>';
   showModal('加固完成', html);
 }
 function recoverItem(id) {
@@ -1683,7 +1690,7 @@ function loadSnapshots() {
       ? d.snapshots.filter(s => (s.tags || []).indexOf(tagFilter) >= 0)
       : d.snapshots;
     if (tagFilter && filteredSnapshots.length === 0) {
-      html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6;padding:2em">(无标签为 \' + esc(tagFilter) + '\' 的快照)</td></tr>';
+      html += '<tr><td colspan="6" style="text-align:center;color:#95a5a6;padding:2em">(无标签为 ' + esc(tagFilter) + ' 的快照)</td></tr>';
     }
     filteredSnapshots.forEach(s => {
       // 基线标签状态(0.1.1-11 功能优化): 决定按钮文案与样式
@@ -1694,16 +1701,17 @@ function loadSnapshots() {
           : '<span style="font-size:11px;color:#7f8c8d">' + esc(t) + '</span>').join(' ')
         : '-';
       const baselineBtn = isBaseline
-        ? '<button class="btn btn-sm" onclick="toggleBaseline('' + s.snapshot_id + ''', true)" title="取消基线标签(恢复参与轮转)">🔓 取消基线</button> '
-        : '<button class="btn btn-success btn-sm" onclick="toggleBaseline('' + s.snapshot_id + ''', false)" title="标记为基线快照(轮转时保留不删, 供历史对比)">🔒 打基线</button> ';
+        ? '<button class="btn btn-sm" onclick="toggleBaseline(\'' + s.snapshot_id + '\', true)" title="取消基线标签(恢复参与轮转)">🔓 取消基线</button> '
+        : '<button class="btn btn-success btn-sm" onclick="toggleBaseline(\'' + s.snapshot_id + '\', false)" title="标记为基线快照(轮转时保留不删, 供历史对比)">🔒 打基线</button> ';
       html += '<tr><td>' + esc(s.snapshot_id) + '</td><td>' + esc(s.created_at) + '</td>' +
         '<td>' + s.fix_ids.join(',') + '</td><td>' + s.file_count + '</td>' +
         '<td>' + tagsDisplay + '</td>' +
         '<td>' +
-        '<button class="btn btn-primary btn-sm" onclick="viewSnapshot('' + s.snapshot_id + ''')">详情</button> ' +
-        '<button class="btn btn-warning btn-sm" onclick="restoreSnap('' + s.snapshot_id + ''')">还原</button> ' +
+        '<button class="btn btn-primary btn-sm" onclick="viewSnapshot(\'' + s.snapshot_id + '\')">详情</button> ' +
+        '<button class="btn btn-warning btn-sm" onclick="restoreSnap(\'' + s.snapshot_id + '\')">还原</button> ' +
+        '<button class="btn btn-sm" onclick="exportSnapshot(\'' + s.snapshot_id + '\')" title="导出为 tar.gz(跨机迁移/离线归档)">📤 导出</button> ' +
         baselineBtn +
-        '<button class="btn btn-danger btn-sm" onclick="deleteSnap('' + s.snapshot_id + ''')">删除</button>' +
+        '<button class="btn btn-danger btn-sm" onclick="deleteSnap(\'' + s.snapshot_id + '\')">删除</button>' +
         '</td></tr>';
     });
     html += '</tbody></table>';
@@ -1887,7 +1895,7 @@ function loadSchedule() {
         '<td>' + dt + '</td><td>' + (j.item_ids.join(',') || '全部') + '</td>' +
         '<td>' + j.status + '</td>' +
         '<td>' + (j.status === 'pending' ?
-          '<button class="btn btn-danger btn-sm" onclick="cancelJob(\' + j.job_id + '\')">取消</button>' : '-') +
+          '<button class="btn btn-danger btn-sm" onclick="cancelJob(' + j.job_id + ')">取消</button>' : '-') +
         '</td></tr>';
     });
     html += '</tbody></table>';
@@ -2201,12 +2209,9 @@ function execInSandbox() {
     body: JSON.stringify({sandbox_id: sid, command: cmd})}).then(d => {
     const result = document.getElementById('execResult');
     result.style.display = 'block';
-    result.textContent = '$ ' + cmd + '
-' +
-      (d.stdout || '') + (d.stderr ? '
-[stderr] ' + d.stderr : '') +
-      '
-[exit: ' + d.exit_code + ']';
+    result.textContent = '$ ' + cmd + '\n' +
+      (d.stdout || '') + (d.stderr ? '\n[stderr] ' + d.stderr : '') +
+      '\n[exit: ' + d.exit_code + ']';
     showToast('执行完成(exit: ' + d.exit_code + ')', d.exit_code === 0 ? 'success' : 'error');
   });
 }
