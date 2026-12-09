@@ -2869,7 +2869,8 @@ function exportSystemReport() {
     api('/api/status'),
     api('/api/system/info'),
     api('/api/system/sysctl/security'),
-  ]).then(([status, sysinfo, sysctlSec]) => {
+    api('/api/system/alerts/history?limit=500').catch(() => null),  // 告警摘要(0.1.1-12, 失败不阻断报告)
+  ]).then(([status, sysinfo, sysctlSec, alertHist]) => {
     const now = new Date().toLocaleString('zh-CN');
     const healthScore = _computeHealthScore(status);
     const sev = status.by_severity || {};
@@ -2877,6 +2878,10 @@ function exportSystemReport() {
     const compliantCount = (sysctlSec && sysctlSec.compliant_count) || 0;
     const nonCompliantCount = (sysctlSec && sysctlSec.non_compliant_count) || 0;
     const total = (sysctlSec && sysctlSec.total) || 0;
+    // 告警摘要数据(0.1.1-12 功能拓展): 级别统计 + 最近 10 条明细
+    const alertHistory = (alertHist && alertHist.history) || [];
+    const alertLevelCount = (alertHist && alertHist.level_count) || {};
+    const levelNames = {critical: '严重', high: '高', medium: '中', low: '低'};
     // 生成自包含 HTML 报告(无外部依赖, 离线可开)
     let html = '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
       '<title>系统安全报告 - ' + now + '</title><style>' +
@@ -2907,6 +2912,23 @@ function exportSystemReport() {
         '<td>' + String(p.expected || '-').replace(/</g, '&lt;') + '</td>' +
         '<td class="' + (p.compliant ? 'ok' : 'fail') + '">' + (p.compliant ? '合规' : '不合规') + '</td></tr>').join('') +
       '</table>' +
+      // 告警摘要章节(0.1.1-12 功能拓展): 级别统计 + 最近 10 条告警明细
+      '<h2>近期告警摘要</h2>' +
+      (alertHistory.length === 0
+        ? '<p class="ok">✓ 近期无告警记录</p>'
+        : '<p>级别统计: ' + ['critical', 'high', 'medium', 'low'].map(k => {
+            const colors = {critical: '#c0392b', high: '#e67e22', medium: '#3498db', low: '#95a5a6'};
+            return '<span style="color:' + colors[k] + '">' + levelNames[k] + ' ' + (alertLevelCount[k] || 0) + '</span>';
+          }).join(' / ') + '(共 ' + alertHistory.length + ' 条, 显示最近 10 条)</p>' +
+          '<table><tr><th>时间</th><th>级别</th><th>标题</th><th>来源</th><th>发送</th></tr>' +
+          alertHistory.slice(0, 10).map(h => {
+            const lc = {critical: '#c0392b', high: '#e67e22', medium: '#3498db', low: '#95a5a6'};
+            return '<tr><td style="font-size:13px">' + String(h.ts || '-').replace(/</g, '&lt;') + '</td>' +
+              '<td style="color:' + (lc[h.level] || '#333') + '">' + (levelNames[h.level] || h.level || '-') + '</td>' +
+              '<td style="font-size:13px">' + String(h.title || '-').replace(/</g, '&lt;') + '</td>' +
+              '<td>' + String(h.source || '-').replace(/</g, '&lt;') + '</td>' +
+              '<td class="' + (h.sent ? 'ok' : '') + '">' + (h.sent ? '已发送' : '未发送') + '</td></tr>';
+          }).join('') + '</table>') +
       '<div class="meta" style="margin-top:2em;border-top:1px solid #ddd;padding-top:1em">' +
       '本报告由 security-baseline Web 面板生成, 供安全合规存档与工单使用。</div>' +
       '</body></html>';
