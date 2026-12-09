@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.6%2B-blue.svg)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-0.1.1--10-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.1--11-green.svg)](CHANGELOG.md)
 [![Tests](https://img.shields.io/badge/tests-294%20passed-brightgreen.svg)](tests/)
 
 #### 介绍

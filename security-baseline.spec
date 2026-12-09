@@ -5,7 +5,7 @@ Name:           security-baseline
 #   2. 本文件 %changelog 最新条目的版本号
 # 三方一致才能打出语义正确的 RPM 包。
 Version:        0.1.1
-Release:        10
+Release:        11
 License:        MulanPSL v2
 URL:            https://gitlab.ctyun.cn/org-ctyunos/security-baseline
 
@@ -216,6 +216,31 @@ install -m 644 %{_builddir}/%{name}/README.md \
   $RPM_BUILD_ROOT/usr/share/doc/security-baseline/
 
 %changelog
+* Mon Dec 08 2025 wuksh <wuksh@chinatelecom.com> - 0.1.1-11
+- alert system overhaul: per-rule silence (snooze with auto-expiry),
+  per-channel min_level routing, escalation for persistent alerts
+  (medium->high->critical after N consecutive fires), bounded network
+  retry for webhook/wecom sends, one-click resend of lost alerts,
+  single/batch rule dry-run, stats dashboard with time-range switcher
+  and top-source bars, pushable digest report, source filter for history
+  and CSV export, field-level config change history with CSV export,
+  persisted one-click check results, and high-risk operation alerts
+  (snapshot delete/restore, user deletion, terminal dangerous-command
+  block, rule toggle)
+- security: stop tracking repo-root security-baseline.cfg (contained live
+  WeCom webhook tokens) and exclude it from the source tarball
+- fixes: panel-wide JS syntax failure from Python-swallowed escapes in
+  _HTML (entire <script> block failed to parse; added rendered-JS
+  regression tests), wecom send TypeError from masked URL placeholder
+  (channel never worked), critical-severity items vanishing from HTML
+  reports, web_host setting ignored (now wired with strict IPv4
+  validation), dead setup.py/MANIFEST.in references
+- structure: docs/ merged into doc/, systemd units moved to systemd/,
+  README/README.en.md/CHANGELOG synced to reality
+- tests: 290 -> 351 (rendered-JS syntax, alert advanced features, infra
+  modules conf_loader/notify/fix_history/report_sign, sysadmin
+  collection, report module)
+
 * Sun Dec 06 2025 wuksh <wuksh@chinatelecom.com> - 0.1.1-10
 - split monolithic package into 4 sub-packages: base(core CLI + ~22 builtin
   items), extra(DJB2.0/extension items), improve(snapshot/schedule/alert/
