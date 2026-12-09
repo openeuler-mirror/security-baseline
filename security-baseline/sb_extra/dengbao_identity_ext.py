@@ -643,29 +643,77 @@ class SESSION_TIMEOUT(BaseFix):  # 等保 8.1.4.1 会话超时
         _pam_remove(PROFILE, "TMOUT")
 
 
+def _djb_umask_policy():
+    """读取 umask 值(policy session.umask, 默认 027)。
+    格式校验: 3~4 位八进制数字字符串(如 022/027/077/0027), 非法回退 027。
+    供 DEFAULT_UMASK_027 参数化(0.1.1-11): run/check/suggestion 统一用同一参数。
+    与内置 REBUILD_UMASK #7 同源(session.umask 键复用)。"""
+    try:
+        val = get_policy("session.umask", "027")
+        s = str(val).strip()
+        if s and all(c in "01234567" for c in s) and 3 <= len(s) <= 4:
+            return s
+        return "027"
+    except Exception:
+        return "027"  # policy 读取失败回退默认(保证加固可用)
+
+
+def _umask_strict_enough(cur, target):
+    """判断当前 umask 是否足够严格(每位权限掩码均 >= 目标位, 即更收紧)。
+    例: target=027 时 cur=077 更严格(其他用户全禁)算通过; cur=022 更宽松不通过。
+    逐位比较八进制数字(cur[i] >= target[i] 对所有位成立才算更严格)。"""
+    try:
+        cur_s = str(cur).strip()
+        tgt_s = str(target).strip()
+        if not cur_s or not tgt_s:
+            return False
+        if not all(c in "01234567" for c in cur_s + tgt_s):
+            return False
+        # 补齐到同长度(右侧对齐, 左侧补 0)
+        n = max(len(cur_s), len(tgt_s))
+        cur_s = cur_s.zfill(n)
+        tgt_s = tgt_s.zfill(n)
+        return all(int(cur_s[i]) >= int(tgt_s[i]) for i in range(n))
+    except (ValueError, IndexError):
+        return False
+
+
 class DEFAULT_UMASK_027(BaseFix):  # 等保 8.1.4.3 默认权限
     def __init__(self):
         super().__init__()
         self.id = 356
         self.path = PROFILE
-        self.description = "等保2.0: 默认文件权限掩码027(其他用户无权限)"
+        # 参数化(0.1.1-11): umask 值从 policy session.umask 读取(默认 027,
+        # 与内置 REBUILD_UMASK #7 同源), run/check/suggestion 统一用同一参数
+        um = _djb_umask_policy()
+        self.description = "等保2.0: 默认文件权限掩码%s(收紧其他用户权限)" % um
         self.severity = "medium"
-        self.suggestion = "umask 027, 新建文件默认其他用户无任何权限"
+        self.suggestion = "umask %s, 新建文件默认其他用户无任何权限" % um
 
     def check(self):
         if not _file_exists(PROFILE):
             return False
+        # 参数化判定: 阈值从 policy 读取(与 run 同一参数); 语义保持"≥目标严格度即通过"
+        # (比目标更严格也算过, 如目标 027 时 077 也算满足)
+        target = _djb_umask_policy()
         flags = grep_find("umask", PROFILE)
         for flag in flags:
-            if "027" in flag or "077" in flag:
-                return True
+            # 提取 umask 后的数值(如 "umask 027" / "umask 077")
+            parts = flag.replace("=", " ").split()
+            for p in parts:
+                if p.startswith("umask"):
+                    continue
+                if p and all(c in "01234567" for c in p) and _umask_strict_enough(p, target):
+                    return True
         return False
 
     def run(self):
-        _pam_append(PROFILE, "umask 027")
+        # run 时重读 policy(支持热更新)
+        _pam_append(PROFILE, "umask %s" % _djb_umask_policy())
 
     def recovery(self, backup_path=Initial_dir):
-        _pam_remove(PROFILE, "umask 027")
+        # 恢复: 按当前 policy 值删除(与 run 同一参数源, 保证清理目标一致)
+        _pam_remove(PROFILE, "umask %s" % _djb_umask_policy())
 
 
 class SUDO_USE_PTY(BaseFix):  # 等保 8.1.4.4 sudo 审计强化
