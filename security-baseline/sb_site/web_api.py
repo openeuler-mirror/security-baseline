@@ -2850,6 +2850,91 @@ def api_system_sysctl_security(request):
         return _error("获取安全内核参数失败: %s" % e, 500)
 
 
+@route("GET", "/api/system/auditd/config")
+def api_system_auditd_config(request):
+    """读取 auditd 审计策略配置(0.1.1-11 功能扩充 B)。
+
+    返回 {config: {key: value}, file_exists, service_active, conf_path,
+          editable: {key: {type, range, desc, current}}}:
+    editable 含各可编辑键的类型/范围/说明/当前值, 供前端渲染策略配置表单。
+    """
+    try:
+        import sysadmin
+        return _json(sysadmin.get_auditd_config())
+    except Exception as e:
+        return _error("获取 auditd 配置失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/auditd/config")
+def api_system_auditd_config_set(request):
+    """修改 auditd 审计策略配置项(白名单校验, 高危操作记录审计日志)。
+
+    请求体 {"key": "num_logs", "value": 180}:
+    key 必须在白名单(max_log_file/num_logs/space_left_action/flush 等),
+    value 按类型/范围校验(int 钳制, enum 枚举校验, bool 转 yes/no);
+    写入前自动备份 auditd.conf.bak, 写入后尝试重启 auditd 生效。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败", 400)
+    key = (body.get("key") or "").strip()
+    if not key:
+        return _error("缺少必填参数 key(auditd 配置键)", 400)
+    # key 格式校验(防路径注入/非法字符, auditd 键仅字母数字下划线)
+    import re
+    if not re.match(r'^[a-zA-Z0-9_]+$', key) or len(key) > 64:
+        return _error("非法 key 值: %s(仅允许字母数字下划线, 最长 64)" % key, 400)
+    if "value" not in body:
+        return _error("缺少必填参数 value", 400)
+    try:
+        import sysadmin
+        success, msg = sysadmin.set_auditd_config(key, body["value"])
+        if success:
+            return _json({"success": True, "key": key, "value": body["value"], "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("设置 auditd 配置失败: %s" % e, 500)
+
+
+@route("POST", "/api/system/sysctl/param")
+def api_system_sysctl_param_set(request):
+    """设置内核参数(0.1.1-11 功能扩充 C, 白名单校验, 高危操作记录审计日志)。
+
+    请求体 {"key": "net.ipv4.ip_forward", "value": 0, "persist": true}:
+    key 必须在安全基线白名单(ip_forward/tcp_syncookies/rp_filter/kexec_load_disabled 等);
+    persist=true 持久化到 /etc/sysctl.d/99-security-baseline.conf(重启保留),
+    persist=false 仅运行时生效(临时调整, 重启失效, 适合临时试用)。
+    """
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return _error("请求体 JSON 解析失败", 400)
+    key = (body.get("key") or "").strip()
+    if not key:
+        return _error("缺少必填参数 key(内核参数名)", 400)
+    # key 格式校验(防注入: 内核参数名仅字母数字点下划线)
+    import re
+    if not re.match(r'^[a-zA-Z0-9._]+$', key) or len(key) > 128:
+        return _error("非法 key 值: %s(仅允许字母数字点下划线)" % key, 400)
+    if "value" not in body:
+        return _error("缺少必填参数 value", 400)
+    persist = body.get("persist", True)
+    if isinstance(persist, str):
+        persist = persist.strip().lower() in ("1", "true", "yes")
+    else:
+        persist = bool(persist)
+    try:
+        import sysadmin
+        success, msg = sysadmin.set_sysctl_param(key, body["value"], persist=persist)
+        if success:
+            return _json({"success": True, "key": key, "value": body["value"],
+                          "persist": persist, "message": msg})
+        return _error(msg, 400)
+    except Exception as e:
+        return _error("设置内核参数失败: %s" % e, 500)
+
+
 @route("GET", "/api/system/perf/history")
 def api_system_perf_history(request):
     """性能监控历史(最近 N 小时的采样点, 供趋势图展示)。

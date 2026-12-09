@@ -3523,3 +3523,255 @@ def run_all_alert_checks():
     results["total_sent"] = total_sent
     results["ts"] = time.strftime("%Y-%m-%d %H:%M:%S")
     return results
+
+
+# ============ auditd 审计策略配置(0.1.1-11 功能扩充 B) ============
+
+_AUDITD_CONF = "/etc/audit/auditd.conf"
+
+# auditd 可配置项白名单(键 → (类型, 范围/枚举, 说明));
+# 只允许修改这些项, 防注入非法键破坏 auditd 启动
+_AUDITD_EDITABLE_KEYS = {
+    "max_log_file": ("int", (1, 1024), "单日志文件大小(MB)"),
+    "num_logs": ("int", (2, 1024), "日志保留份数"),
+    "max_log_file_action": ("enum", ("ignore", "syslog", "suspend", "rotate", "keep_logs"),
+                            "日志写满后的动作"),
+    "space_left": ("int", (1, 102400), "磁盘剩余空间告警阈值(MB)"),
+    "space_left_action": ("enum", ("ignore", "syslog", "rotate", "email", "exec",
+                                    "suspend", "single", "halt"),
+                          "磁盘不足时的动作"),
+    "admin_space_left": ("int", (1, 102400), "管理员级磁盘告警阈值(MB)"),
+    "admin_space_left_action": ("enum", ("ignore", "syslog", "rotate", "email",
+                                          "exec", "suspend", "single", "halt"),
+                                "管理员级磁盘不足动作"),
+    "disk_full_action": ("enum", ("ignore", "syslog", "rotate", "exec",
+                                   "suspend", "single", "halt"),
+                         "磁盘满时的动作"),
+    "disk_error_action": ("enum", ("ignore", "syslog", "exec", "suspend",
+                                    "single", "halt"),
+                          "磁盘错误时的动作"),
+    "flush": ("enum", ("none", "incremental", "incremental_async", "data",
+                        "sync", "none_async"),
+              "日志刷盘策略"),
+    "freq": ("int", (0, 1000), "刷盘频率(条, 0=每次)"),
+    "log_format": ("enum", ("raw", "enriched", "nolog"), "日志格式"),
+    "write_logs": ("bool", None, "是否写日志(yes/no)"),
+    "sync": ("enum", ("yes", "no"), "是否同步写"),
+    "priority_boost": ("int", (0, 20), "审计进程优先级提升"),
+    "name_format": ("enum", ("none", "hostname", "fqd", "numeric", "user"),
+                    "日志节点名格式"),
+    "tcp_listen_port": ("int", (1, 65535), "audispd 监听端口"),
+    "tcp_listen_queue": ("int", (1, 1024), "audispd 监听队列长度"),
+}
+
+
+def get_auditd_config():
+    """读取 auditd.conf 当前配置(返回可编辑项的当前值 + 是否启用)。
+
+    返回 {config: {key: value}, file_exists, editable: {key: {type, range, desc}},
+          service_active}: config 当前值(仅白名单键), editable 各键的可编辑元数据
+    (供前端渲染表单), service_active auditd 服务是否运行。
+    """
+    current = {}
+    file_exists = os.path.exists(_AUDITD_CONF)
+    if file_exists:
+        try:
+            with open(_AUDITD_CONF, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    key, _, val = line.partition("=")
+                    key = key.strip()
+                    val = val.strip()
+                    if key in _AUDITD_EDITABLE_KEYS:
+                        current[key] = val
+        except (IOError, OSError):
+            pass
+    # 服务状态
+    service_active = False
+    try:
+        rc, _ = _run("systemctl is-active auditd 2>/dev/null")
+        service_active = (rc == 0)
+    except Exception:
+        pass
+    editable = {}
+    for key, (typ, rng, desc) in _AUDITD_EDITABLE_KEYS.items():
+        editable[key] = {"type": typ, "range": rng, "desc": desc,
+                         "current": current.get(key, "")}
+    return {
+        "config": current,
+        "file_exists": file_exists,
+        "editable": editable,
+        "service_active": service_active,
+        "conf_path": _AUDITD_CONF,
+    }
+
+
+def set_auditd_config(key, value):
+    """修改 auditd.conf 指定配置项(白名单校验 + 原子写 + 备份 + 重启 auditd)。
+
+    参数:
+      key    配置键(必须在 _AUDITD_EDITABLE_KEYS 白名单)
+      value  新值(按类型/范围校验: int 钳制, enum 必须在枚举集, bool 转 yes/no)
+    返回 (success, message)。高危操作记录审计日志。
+    """
+    if key not in _AUDITD_EDITABLE_KEYS:
+        return False, "非法配置键: %s(允许: %s)" % (
+            key, ", ".join(sorted(_AUDITD_EDITABLE_KEYS.keys())[:6]) + "...")
+    typ, rng, desc = _AUDITD_EDITABLE_KEYS[key]
+    # 类型/范围校验与清洗
+    if typ == "int":
+        try:
+            iv = int(value)
+        except (TypeError, ValueError):
+            return False, "键 %s 需要整数, 收到: %r" % (key, value)
+        lo, hi = rng
+        value = str(max(lo, min(iv, hi)))
+    elif typ == "enum":
+        value = str(value).strip().lower()
+        if value not in rng:
+            return False, "键 %s 非法值: %r(允许: %s)" % (key, value, "/".join(rng))
+    elif typ == "bool":
+        sv = str(value).strip().lower()
+        if sv in ("true", "1", "yes"):
+            value = "yes"
+        elif sv in ("false", "0", "no"):
+            value = "no"
+        else:
+            return False, "键 %s 需要布尔(yes/no), 收到: %r" % (key, value)
+    if not os.path.exists(_AUDITD_CONF):
+        return False, "auditd 配置文件不存在: %s" % _AUDITD_CONF
+    try:
+        # 备份
+        from file_utils import atomic_write_text
+        import shutil
+        bak = _AUDITD_CONF + ".bak"
+        try:
+            shutil.copy2(_AUDITD_CONF, bak)
+        except OSError:
+            pass
+        # 读取并替换/追加目标键
+        with open(_AUDITD_CONF, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+        new_lines = []
+        replaced = False
+        for line in lines:
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#") and "=" in stripped:
+                k, _, _v = stripped.partition("=")
+                if k.strip() == key:
+                    new_lines.append("%s = %s\n" % (key, value))
+                    replaced = True
+                    continue
+            new_lines.append(line)
+        if not replaced:
+            if new_lines and not new_lines[-1].endswith("\n"):
+                new_lines[-1] += "\n"
+            new_lines.append("%s = %s\n" % (key, value))
+        atomic_write_text(_AUDITD_CONF, "".join(new_lines), preserve_mode=True)
+        # 重启 auditd 生效(失败不阻塞配置已写入, 提示手动重启)
+        restart_msg = "已重启 auditd 生效"
+        try:
+            _run("systemctl restart auditd >/dev/null 2>&1")
+        except Exception:
+            restart_msg = "配置已写入, 请手动重启 auditd 生效"
+        # 审计日志
+        try:
+            import audit_log
+            audit_log.record("set_auditd_config", 0, "success",
+                             detail="auditd %s=%s" % (key, value))
+        except Exception:
+            pass
+        return True, "auditd %s 已设为 %s, %s" % (key, value, restart_msg)
+    except (IOError, OSError) as e:
+        return False, "写入 auditd 配置失败: %s" % e
+
+
+# ============ 内核参数配置策略(0.1.1-11 功能扩充 C) ============
+
+# sysctl 可编辑内核参数白名单(键 → (类型, 范围, 说明, 是否需要 root 写));
+# 安全基线相关的关键内核参数, 防注入非法键导致内核不稳
+_SYSCTL_EDITABLE_KEYS = {
+    "net.ipv4.ip_forward": ("int", (0, 1), "IPv4 转发(0=禁/1=允许)"),
+    "net.ipv4.tcp_syncookies": ("int", (0, 1), "SYN Cookies(防 SYN 洪泛)"),
+    "net.ipv4.icmp_echo_ignore_all": ("int", (0, 1), "禁 ping(0=允许/1=禁)"),
+    "net.ipv4.conf.all.accept_redirects": ("int", (0, 1), "ICMP 重定向(0=拒)"),
+    "net.ipv4.conf.all.accept_source_route": ("int", (0, 1), "源路由(0=禁)"),
+    "net.ipv4.conf.all.rp_filter": ("int", (0, 2), "反向路径过滤(0关/1严/2松)"),
+    "net.ipv4.tcp_max_syn_backlog": ("int", (128, 65535), "SYN 半连接队列上限"),
+    "net.ipv4.tcp_syn_retries": ("int", (1, 10), "SYN 重试次数"),
+    "net.core.somaxconn": ("int", (128, 65535), "监听队列上限"),
+    "kernel.kexec_load_disabled": ("int", (0, 1), "禁 kexec 加载新内核"),
+    "kernel.randomize_va_space": ("int", (0, 2), "ASLR(0关/1半/2全)"),
+    "kernel.yama.ptrace_scope": ("int", (0, 3), "ptrace 限制(0~3)"),
+    "fs.suid_dumpable": ("int", (0, 2), "suid 程序 core dump(0=禁)"),
+    "vm.swappiness": ("int", (0, 100), "交换倾向(0~100)"),
+    "kernel.sysrq": ("int", (0, 1), "SysRq 魔术键(0=禁)"),
+}
+
+
+def set_sysctl_param(key, value, persist=True):
+    """设置内核参数(sysctl -w + 可选持久化到 /etc/sysctl.d/)。
+
+    参数:
+      key      内核参数名(必须在 _SYSCTL_EDITABLE_KEYS 白名单)
+      value    新值(int 类型, 范围钳制)
+      persist  是否持久化到 /etc/sysctl.d/99-security-baseline.conf(重启后保留);
+               False 仅运行时生效(临时调整, 重启失效, 适合临时试用)
+    返回 (success, message)。高危操作记录审计日志。
+    """
+    if key not in _SYSCTL_EDITABLE_KEYS:
+        return False, "非法内核参数: %s(白名单外不允许修改)" % key
+    typ, rng, desc = _SYSCTL_EDITABLE_KEYS[key]
+    try:
+        iv = int(value)
+    except (TypeError, ValueError):
+        return False, "参数 %s 需要整数, 收到: %r" % (key, value)
+    lo, hi = rng
+    iv = max(lo, min(iv, hi))
+    value = str(iv)
+    # 运行时生效
+    rc, out = _run("sysctl -w %s=%s 2>&1" % (key, value))
+    if rc != 0:
+        err = out[0] if out else "未知错误"
+        return False, "sysctl -w 失败: %s" % err
+    persist_msg = "仅运行时生效(重启失效)"
+    if persist:
+        # 持久化到 sysctl.d(覆盖式更新该文件的同名键)
+        try:
+            conf_dir = "/etc/sysctl.d"
+            conf_file = os.path.join(conf_dir, "99-security-baseline.conf")
+            os.makedirs(conf_dir, exist_ok=True)
+            lines = []
+            if os.path.exists(conf_file):
+                with open(conf_file, encoding="utf-8", errors="replace") as f:
+                    lines = f.readlines()
+            new_lines = []
+            replaced = False
+            for line in lines:
+                stripped = line.strip()
+                if stripped and not stripped.startswith("#") and "=" in stripped:
+                    k, _, _v = stripped.partition("=")
+                    if k.strip() == key:
+                        new_lines.append("%s = %s\n" % (key, value))
+                        replaced = True
+                        continue
+                new_lines.append(line)
+            if not replaced:
+                if new_lines and not new_lines[-1].endswith("\n"):
+                    new_lines[-1] += "\n"
+                new_lines.append("%s = %s\n" % (key, value))
+            from file_utils import atomic_write_text
+            atomic_write_text(conf_file, "".join(new_lines), preserve_mode=True)
+            persist_msg = "已持久化到 %s(重启保留)" % conf_file
+        except (IOError, OSError) as e:
+            persist_msg = "持久化失败(%s), 仅运行时生效" % e
+    # 审计日志
+    try:
+        import audit_log
+        audit_log.record("set_sysctl_param", 0, "success",
+                         detail="sysctl %s=%s (%s)" % (key, value, persist_msg))
+    except Exception:
+        pass
+    return True, "内核参数 %s 已设为 %s(%s): %s" % (key, value, desc, persist_msg)
