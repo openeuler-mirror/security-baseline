@@ -2905,6 +2905,7 @@ function loadAuditLogStats() {
 // 审计事件类型统计柱状图(纯 SVG, 无第三方图表库)
 function renderAuditLogChart(d) {
   const el = document.getElementById('auditLogChart');
+  window._auditLogLastData = d;  // 缓存供类型下钻时重绘(0.1.1-11 功能优化)
   if (!d.file_exists) {
     el.innerHTML = '<div class="hint" style="color:#95a5a6;padding:2em;text-align:center">(' + esc(d.note || 'auditd 未启用') + ')</div>';
     return;
@@ -2936,16 +2937,41 @@ function renderAuditLogChart(d) {
     const y = 10 + i * (barH + gap);
     const w = Math.max(2, (s.count / maxCount) * barMaxW);
     const color = barColor(s.count);
-    svg += '<text x="' + (labelW - 8) + '" y="' + (y + barH / 2 + 4) + '" font-size="12" fill="#555" text-anchor="end">' +
+    // 点击柱状图下钻过滤该类型(0.1.1-11 功能优化): 表格只显示该类型事件
+    svg += '<g onclick="filterAuditLogByType(\'' + esc(s.type) + '\')" style="cursor:pointer">' +
+      '<text x="' + (labelW - 8) + '" y="' + (y + barH / 2 + 4) + '" font-size="12" fill="#555" text-anchor="end" style="text-decoration:underline">' +
       esc(s.name) + '</text>' +
       '<rect x="' + labelW + '" y="' + y + '" width="' + w + '" height="' + barH + '" fill="' + color + '" rx="3">' +
-      '<title>' + esc(s.type) + ': ' + s.count + ' 条</title></rect>' +
-      '<text x="' + (labelW + w + 6) + '" y="' + (y + barH / 2 + 4) + '" font-size="12" fill="#2c3e50" font-weight="600">' + s.count + '</text>';
+      '<title>' + esc(s.type) + ': ' + s.count + ' 条(点击只看该类型)</title></rect>' +
+      '<text x="' + (labelW + w + 6) + '" y="' + (y + barH / 2 + 4) + '" font-size="12" fill="#2c3e50" font-weight="600">' + s.count + '</text>' +
+      '</g>';
   });
   svg += '</svg>';
+  // 类型过滤状态提示(0.1.1-11 功能优化): 下钻后显示清除入口
+  const typeFilterHint = window._auditLogTypeFilter
+    ? ' | <span style="color:#3498db">已过滤: ' + esc(window._auditLogTypeFilter) + '</span> <span onclick="filterAuditLogByType(\'\')" style="cursor:pointer;color:#e67e22;text-decoration:underline">[清除]</span>'
+    : '';
   const summary = '<div style="font-size:12px;color:#7f8c8d;margin-top:6px">最近 ' + (d.hours || 24) +
-    ' 小时共 ' + (d.total_parsed || 0) + ' 条审计事件, ' + stats.length + ' 种类型(取前 ' + top.length + ' 类展示)</div>';
+    ' 小时共 ' + (d.total_parsed || 0) + ' 条审计事件, ' + stats.length + ' 种类型(取前 ' + top.length + ' 类展示, 点击柱条下钻)' +
+    typeFilterHint + '</div>';
   el.innerHTML = svg + summary;
+}
+
+// 按类型下钻过滤审计日志(0.1.1-11 功能优化): 点击柱状图某类, 表格只显示该类型
+function filterAuditLogByType(type) {
+  window._auditLogTypeFilter = type || '';
+  // 用缓存的 recent 重新渲染表格(纯前端过滤, 不重新请求)
+  if (window._auditLogRecentCache !== undefined) {
+    renderAuditLogTable({file_exists: true, recent: window._auditLogRecentCache});
+  }
+  // 刷新图表的过滤状态提示
+  const chartEl = document.getElementById('auditLogChart');
+  if (chartEl && chartEl.innerHTML) {
+    // 重新拉一次数据渲染图表(带过滤提示); 避免重新请求时用缓存数据
+    if (window._auditLogLastData) {
+      renderAuditLogChart(window._auditLogLastData);
+    }
+  }
 }
 
 // 最近审计事件明细表
@@ -2981,10 +3007,15 @@ function renderAuditLogTable(d) {
       return haystack.indexOf(q) >= 0;
     });
   }
+  // 类型下钻过滤(0.1.1-11 功能优化): 点击柱状图某类后只显示该类型
+  if (window._auditLogTypeFilter) {
+    filtered = filtered.filter(r => r.type === window._auditLogTypeFilter);
+  }
   // 过滤计数显示
   const countEl = document.getElementById('auditLogCount');
   if (countEl) {
-    countEl.textContent = auditLogFilterState.search
+    const isFiltered = auditLogFilterState.search || window._auditLogTypeFilter;
+    countEl.textContent = isFiltered
       ? '显示 ' + filtered.length + '/' + recent.length + ' 条'
       : '共 ' + recent.length + ' 条';
   }
