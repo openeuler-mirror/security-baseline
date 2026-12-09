@@ -2712,6 +2712,35 @@ def run(items, config):
         else:
             print("已还原 %d 个文件, 跳过 %d 个" % (restored, skipped))
         print_line()
+    elif mode == "set-password":
+        # 设置/重置 Web 面板登录密码(0.1.1-12 功能拓展, 忘记密码的救命通道)。
+        # 用法: --mode set-password --opt admin  (交互输入新密码, 不回显)
+        #       --mode set-password --opt admin:NewPass123  (直接指定, 脚本用)
+        # 只能本机 root 执行(等效物理访问权限), 修改立即生效(用户文件即写即读)。
+        target = (getattr(config, "opt", None) or ["admin"])[0]
+        if ":" in target:
+            username, password = target.split(":", 1)
+        else:
+            username = target
+            import getpass
+            password = getpass.getpass("为 %s 设置新密码(至少 8 位): " % username)
+            password2 = getpass.getpass("再次输入确认: ")
+            if password != password2:
+                cprint("两次输入不一致", "red")
+                sys.exit(2)
+        try:
+            import auth
+            ok, msg = auth.set_password(username, password)
+            if ok:
+                cprint("✓ %s" % msg, "green")
+                cprint("登录方式: 浏览器打开面板 -> 用户名 %s -> 输入刚设置的密码" % username, "blue")
+            else:
+                cprint("✗ %s" % msg, "red")
+                sys.exit(1)
+        except ImportError:
+            cprint("错误: auth 模块不可用(需安装 security-baseline-site 包)", "red")
+            sys.exit(2)
+        return
     elif mode == "show":
         print("展示加固相关设置和内容")
         print_config(config)
@@ -2738,7 +2767,7 @@ if __name__ == "__main__":
         "--mode",
         dest="mode",
         type=str,
-        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "groups", "schedule", "fix-state", "verify-rollback", "export-items", "import-items", "fix-history-diff", "mark-baseline", "policy", "show"],
+        choices=["fix", "check", "recovery", "backup", "reset", "snapshot", "restore", "restore-fix", "templates", "template-save", "daemon-log", "daemon-status", "list", "diff", "item-templates", "item-validate", "item-run", "item-install", "item-uninstall", "item-modify", "item-list", "preview", "audit", "deps", "baseline-report", "env-check", "web", "groups", "schedule", "fix-state", "verify-rollback", "export-items", "import-items", "fix-history-diff", "mark-baseline", "policy", "set-password", "show"],
         help="设定工具运行模式: 执行系统加固(fix),加固状态检测(check),修复(recovery),加固文件备份(backup),还原操作文件(reset),快照列表(snapshot),快照还原(restore),模板列表(templates),守护日志(daemon-log),加固项列表(list),展示设置和内容(show)",
         default="check",
     )
