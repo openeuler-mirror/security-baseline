@@ -37,7 +37,9 @@ body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
           margin-bottom: 20px; }
 .header h1 { font-size: 24px; color: #2c3e50; }
 .header .meta { color: #7f8c8d; font-size: 13px; }
-.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px;
+/* 看板 5 卡片一行排开(0.1.1-12 美化: 原 4 列导致第 5 个健康评分卡换行,
+   第二行只有孤零零一个卡片显得太空; 改 5 列一行排满) */
+.stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 15px;
          margin-bottom: 20px; }
 .stat-card { background: #fff; border-radius: 8px; padding: 20px;
              box-shadow: 0 2px 4px rgba(0,0,0,0.06); text-align: center; }
@@ -47,8 +49,11 @@ body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
 .stat-card.passed .num { color: #27ae60; }
 .stat-card.failed .num { color: #e67e22; }
 .stat-card.high .num { color: #c0392b; }
-.panel { background: #fff; border-radius: 8px; padding: 20px;
-         box-shadow: 0 2px 4px rgba(0,0,0,0.06); margin-bottom: 20px; }
+/* 面板改 flex 行布局(0.1.1-12 美化: 左侧深色菜单 + 右侧内容区);
+   padding 移到 .tab-content, overflow:hidden 保证侧栏不越出圆角 */
+.panel { background: #fff; border-radius: 8px; padding: 0;
+         box-shadow: 0 2px 4px rgba(0,0,0,0.06); margin-bottom: 20px;
+         display: flex; overflow: hidden; }
 .panel h2 { font-size: 18px; margin-bottom: 15px; padding-bottom: 10px;
             border-bottom: 2px solid #ecf0f1; }
 .actions { display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap; }
@@ -80,13 +85,31 @@ tr:hover { background: #f8f9fa; }
 .toast.success { background: #27ae60; }
 .toast.error { background: #c0392b; }
 .toast.info { background: #3498db; }
-.tabs { display: flex; gap: 5px; margin-bottom: 15px; border-bottom: 2px solid #ecf0f1; }
-.tab { padding: 10px 20px; cursor: pointer; border: none; background: none;
-       font-size: 14px; color: #7f8c8d; border-bottom: 2px solid transparent;
-       margin-bottom: -2px; }
-.tab.active { color: #3498db; border-bottom-color: #3498db; }
-.tab-content { display: none; }
+/* 左侧深色竖排菜单(0.1.1-12 美化: 原顶部横排 tab 改侧栏, 更正式;
+   data-tab/ID 不变, JS 切换逻辑零改动) */
+.tabs { display: flex; flex-direction: column; gap: 2px; margin-bottom: 0;
+        width: 176px; min-width: 176px; background: #2c3e50; padding: 14px 0;
+        border-bottom: none; }
+.tab { padding: 11px 18px; cursor: pointer; border: none; background: none;
+       font-size: 13px; color: #aeb9c5; text-align: left;
+       border-bottom: none; border-left: 3px solid transparent; margin-bottom: 0;
+       transition: background 0.15s, color 0.15s; }
+.tab:hover { color: #fff; background: rgba(255,255,255,0.07); }
+.tab.active { color: #fff; background: #3498db; border-left-color: #2980b9;
+              border-bottom-color: transparent; font-weight: 600; }
+/* 内容区占满剩余宽度(隐藏的 tab-content 被 flex 忽略, active 的成为 flex 项) */
+.tab-content { display: none; flex: 1; min-width: 0; padding: 20px; }
 .tab-content.active { display: block; }
+/* 小屏回退为顶部横排(避免侧栏挤压内容) */
+@media (max-width: 900px) {
+  .panel { flex-direction: column; }
+  .tabs { flex-direction: row; flex-wrap: wrap; width: 100%; min-width: 0;
+          padding: 8px; background: #2c3e50; }
+  .tab { border-left: none; border-bottom: 2px solid transparent; padding: 8px 12px; }
+  .tab.active { border-left-color: transparent; border-bottom-color: #2980b9;
+                background: transparent; color: #fff; }
+  .stats { grid-template-columns: repeat(2, 1fr); }
+}
 .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
          background: rgba(0,0,0,0.5); z-index: 999; }
 .modal.show { display: flex; justify-content: center; align-items: center; }
