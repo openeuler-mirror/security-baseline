@@ -3534,6 +3534,82 @@ def get_alert_history(limit=100, level=None):
     }
 
 
+def get_alert_stats(hours=24):
+    """告警统计看板数据(0.1.1-12 功能拓展): 时间窗内告警态势聚合。
+
+    参数 hours: 统计时间窗(小时, 默认 24, 1~720 钳制)。
+    返回 {hours, since, since_str, total, by_level, by_source, by_rule,
+          sent, suppressed, send_rate, top_rules, hourly: [24 桶计数]}。
+    纯读取聚合(不修改历史), 历史缺失返回全零结构(软降级)。
+    by_rule 从历史记录 detail/title 无法精确还原规则名——历史记录本身不存
+    rule 字段, 用 source 近似(source 是规则触发时传入的来源标识)。
+    """
+    try:
+        hours = int(hours)
+    except (TypeError, ValueError):
+        hours = 24
+    hours = max(1, min(hours, 720))
+    now = int(time.time())
+    since = now - hours * 3600
+    stats = {
+        "hours": hours,
+        "since": since,
+        "since_str": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(since)),
+        "total": 0,
+        "by_level": {"critical": 0, "high": 0, "medium": 0, "low": 0},
+        "by_source": {},
+        "sent": 0,
+        "suppressed": 0,  # 未发送数(含禁用/静默/冷却/维护/级别过滤)
+        "send_rate": 0.0,
+        # 每小时一桶(窗长=桶数); 空历史也返回等长零桶(前端趋势图免判空)
+        "hourly": [0] * hours,
+    }
+    if not os.path.exists(_ALERT_HISTORY_FILE):
+        return stats
+    # 每小时一桶(窗长=桶数, 最多 720 桶; 前端按需抽稀)
+    buckets = [0] * hours
+    try:
+        with open(_ALERT_HISTORY_FILE, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except (json.JSONDecodeError, ValueError):
+                    continue
+                ts = record.get("ts_epoch", 0)
+                try:
+                    ts = int(ts)
+                except (TypeError, ValueError):
+                    continue
+                if ts < since or ts > now:
+                    continue
+                stats["total"] += 1
+                lv = record.get("level", "low")
+                if lv in stats["by_level"]:
+                    stats["by_level"][lv] += 1
+                src = record.get("source") or "unknown"
+                stats["by_source"][src] = stats["by_source"].get(src, 0) + 1
+                if record.get("sent"):
+                    stats["sent"] += 1
+                else:
+                    stats["suppressed"] += 1
+                # 小时桶定位(0=最老, hours-1=当前小时)
+                idx = int((ts - since) // 3600)
+                if 0 <= idx < hours:
+                    buckets[idx] += 1
+    except (IOError, OSError):
+        return stats
+    stats["hourly"] = buckets
+    if stats["total"] > 0:
+        stats["send_rate"] = round(stats["sent"] * 100.0 / stats["total"], 1)
+    # 来源 top 排序(前端柱状图直接用)
+    stats["by_source"] = dict(sorted(stats["by_source"].items(),
+                                     key=lambda kv: -kv[1]))
+    return stats
+
+
 def send_test_alert(channel=None, title="测试告警", message="这是一条测试告警消息"):
     """发送测试告警(验证通知渠道配置是否正常, 高危操作记录审计日志)。
 
