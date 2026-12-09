@@ -586,7 +586,8 @@ tr:hover { background: #f8f9fa; }
             <option value="72">最近 3 天</option>
             <option value="168">最近 7 天</option>
           </select>
-          <span style="font-size:12px;color:#7f8c8d;margin-left:8px">按事件类型统计 + 最近事件明细</span>
+          <input type="search" id="auditLogSearch" placeholder="搜索类型/命令/路径..." oninput="onAuditLogFilterChange()" style="flex:1;max-width:220px;margin-left:8px">
+          <span id="auditLogCount" style="font-size:12px;color:#7f8c8d;margin-left:8px"></span>
         </div>
         <div id="auditLogChart"></div>
         <div id="auditLogTable" style="margin-top:12px"><div class="loading">加载中...</div></div>
@@ -2718,25 +2719,59 @@ function renderAuditLogChart(d) {
 }
 
 // 最近审计事件明细表
+// 审计日志过滤状态(0.1.1-11 功能优化): 搜索关键词过滤
+let auditLogFilterState = { search: '' };
+let _auditLogFilterTimer = null;
+
+function onAuditLogFilterChange() {
+  clearTimeout(_auditLogFilterTimer);
+  _auditLogFilterTimer = setTimeout(() => {
+    auditLogFilterState.search = (document.getElementById('auditLogSearch').value || '').toLowerCase();
+    // 用缓存的 recent 重新渲染(不重新请求后端, 过滤是纯前端操作)
+    if (window._auditLogRecentCache !== undefined) {
+      renderAuditLogTable({file_exists: true, recent: window._auditLogRecentCache});
+    }
+  }, 250);
+}
+
 function renderAuditLogTable(d) {
   const el = document.getElementById('auditLogTable');
   if (!d.file_exists) { el.innerHTML = ''; return; }
   const recent = d.recent || [];
-  // 缓存供详情弹窗用(0.1.1-11 功能优化)
-  window._auditLogRecentCache = recent;
-  if (recent.length === 0) {
-    el.innerHTML = '<div class="hint" style="color:#95a5a6;padding:1.5em;text-align:center">(无最近事件)</div>';
+  // 缓存供详情弹窗与过滤用(0.1.1-11 功能优化)
+  if (window._auditLogRecentCache === undefined || (d.recent && d.recent.length >= 0)) {
+    window._auditLogRecentCache = recent;
+  }
+  // 搜索过滤(0.1.1-11 功能优化): 匹配类型/命令/路径/摘要/时间
+  let filtered = recent;
+  if (auditLogFilterState.search) {
+    const q = auditLogFilterState.search;
+    filtered = recent.filter(r => {
+      const haystack = ((r.type || '') + ' ' + (r.name || '') + ' ' + (r.summary || '') + ' ' + (r.ts || '')).toLowerCase();
+      return haystack.indexOf(q) >= 0;
+    });
+  }
+  // 过滤计数显示
+  const countEl = document.getElementById('auditLogCount');
+  if (countEl) {
+    countEl.textContent = auditLogFilterState.search
+      ? '显示 ' + filtered.length + '/' + recent.length + ' 条'
+      : '共 ' + recent.length + ' 条';
+  }
+  if (filtered.length === 0) {
+    el.innerHTML = '<div class="hint" style="color:#95a5a6;padding:1.5em;text-align:center">' +
+      (recent.length === 0 ? '(无最近事件)' : '(无匹配事件, 试试调整搜索词)') + '</div>';
     return;
   }
   let html = '<table><thead><tr><th>时间</th><th>类型</th><th>摘要</th><th>操作</th></tr></thead><tbody>';
-  recent.slice(0, 50).forEach((r, idx) => {
+  filtered.slice(0, 50).forEach((r, idx) => {
     html += '<tr><td style="font-size:12px;white-space:nowrap">' + esc(r.ts) + '</td>' +
       '<td><span class="badge" style="background:#3498db;color:#fff;padding:2px 6px;border-radius:3px;font-size:11px">' + esc(r.name) + '</span></td>' +
       '<td style="font-size:12px;word-break:break-all;max-width:420px">' + esc(r.summary) + '</td>' +
       '<td><button class="btn btn-primary btn-sm" onclick="showAuditLogDetail(' + idx + ')" title="查看完整字段">详情</button></td></tr>';
   });
   html += '</tbody></table>';
-  if (recent.length > 50) html += '<div class="hint" style="color:#7f8c8d;font-size:12px;padding:6px">仅显示前 50 条, 共 ' + recent.length + ' 条</div>';
+  if (filtered.length > 50) html += '<div class="hint" style="color:#7f8c8d;font-size:12px;padding:6px">仅显示前 50 条, 共 ' + filtered.length + ' 条</div>';
   el.innerHTML = html;
 }
 
