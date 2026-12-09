@@ -1695,11 +1695,28 @@ function viewSnapshot(sid) {
       '<p><b>环境指纹:</b> ' + esc(d.env_fingerprint || '-') + '</p>' +
       '<h4>备份文件 (' + d.files.length + ' 个):</h4><ul>';
     d.files.forEach(f => {
+      // 查看内容按钮(0.1.1-11 功能优化): 读取快照中该文件的备份内容
       html += '<li><code>' + esc(f.path) + '</code> ' +
-        (f.dedup ? '<span class="badge low">去重</span>' : '<span class="badge medium">新备份</span>') + '</li>';
+        (f.dedup ? '<span class="badge low">去重</span>' : '<span class="badge medium">新备份</span>') +
+        ' <button class="btn btn-primary btn-sm" onclick="viewSnapshotFile(\'' + esc(d.snapshot_id) + '\',\'' + esc(f.path) + '\')" style="margin-left:8px" title="查看快照中该文件的备份内容">查看内容</button></li>';
     });
     html += '</ul>';
     showModal('快照详情', html);
+  });
+}
+
+// 查看快照中单个文件的备份内容(0.1.1-11 功能优化)
+function viewSnapshotFile(sid, path) {
+  api('/api/snapshots/file-content?snapshot=' + encodeURIComponent(sid) + '&path=' + encodeURIComponent(path)).then(d => {
+    if (d.error) { showToast(d.error, 'error'); return; }
+    let html = '<h3 style="font-size:15px">' + esc(path) + '</h3>' +
+      '<p style="font-size:12px;color:#7f8c8d">快照: ' + esc(d.snapshot) + ' | 大小: ' + d.size + ' 字节' +
+      (d.truncated ? ' <span style="color:#e67e22">(已截断, 仅显示前 ' + d.returned_bytes + ' 字节)</span>' : '') + '</p>' +
+      '<pre style="background:#2c3e50;color:#ecf0f1;padding:14px;border-radius:5px;font-size:12px;max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-all">' +
+      esc(d.content) + '</pre>' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end">' +
+      '<button class="btn" onclick="hideModal()">关闭</button></div>';
+    showModal('快照文件内容', html);
   });
 }
 

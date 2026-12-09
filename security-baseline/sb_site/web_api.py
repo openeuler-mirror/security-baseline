@@ -770,6 +770,70 @@ def api_snapshot_delete(request):
         return _error("删除快照失败: %s" % e, 500)
 
 
+@route("GET", "/api/snapshots/file-content")
+def api_snapshot_file_content(request):
+    """读取快照中单个文件的备份内容(0.1.1-11 功能优化)。
+
+    查询参数:
+      snapshot  快照 ID(必填)
+      path      原始文件路径(必填, 如 /etc/ssh/sshd_config)
+      max_size  最大返回字节数(缺省 65536, 范围 1024~1048576, 防大文件撑爆响应)
+    返回 {content, path, snapshot_file, truncated, size}:
+    content 为文件文本内容(UTF-8 解码, 非法字节替换);
+    truncated=True 表示文件超 max_size 被截断(仅返回前 max_size 字节)。
+    安全: path 必须在快照的 files 列表内(防任意文件读取),
+    snapshot_file 必须在快照共享区内(防路径穿越)。
+    """
+    snap_id = request.query_get("snapshot")
+    path = request.query_get("path")
+    if not snap_id or not path:
+        return _error("缺少必填参数 snapshot(快照ID)与 path(文件路径)", 400)
+    max_size = 65536
+    raw_size = request.query_get("max_size")
+    if raw_size and str(raw_size).isdigit():
+        max_size = max(1024, min(int(raw_size), 1048576))
+    try:
+        from snapshot import get_snapshot
+        meta = get_snapshot(snap_id)
+        if meta is None:
+            return _error("快照 '%s' 不存在" % snap_id, 404)
+        # path 必须在快照的 files 列表内(防任意文件读取)
+        files = meta.get("files", [])
+        target = None
+        for f in files:
+            if f.get("path") == path:
+                target = f
+                break
+        if target is None:
+            return _error("文件 '%s' 不在快照 '%s' 的备份列表内" % (path, snap_id), 404)
+        snap_file = target.get("snapshot_file")
+        if not snap_file or not os.path.exists(snap_file):
+            return _error("快照备份文件不存在(可能已被清理): %s" % snap_file, 404)
+        # 路径穿越防护: snapshot_file 必须在快照共享区内
+        from snapshot import _shared_dir
+        shared_root = os.path.realpath(_shared_dir())
+        real_file = os.path.realpath(snap_file)
+        if not real_file.startswith(shared_root + os.sep):
+            return _error("非法快照文件路径(不在共享区内)", 403)
+        # 读取内容(大小限制, 防大文件撑爆响应)
+        size = os.path.getsize(real_file)
+        truncated = size > max_size
+        with open(real_file, "rb") as f:
+            raw = f.read(max_size)
+        content = raw.decode("utf-8", errors="replace")
+        return _json({
+            "content": content,
+            "path": path,
+            "snapshot": snap_id,
+            "snapshot_file": snap_file,
+            "size": size,
+            "truncated": truncated,
+            "returned_bytes": len(raw),
+        })
+    except Exception as e:
+        return _error("读取快照文件内容失败: %s" % e, 500)
+
+
 @route("GET", "/api/snapshots-diff")
 def api_snapshots_diff(request):
     """两个快照间 diff 对比。"""
