@@ -2408,7 +2408,9 @@ function renderGroups(groups) {
       '<td>' + g.item_count + '</td><td>' + esc(g.parent || '-') + '</td>' +
       '<td>' + (g.builtin ? '<span class="badge medium">内置</span>' : '<span class="badge low">自定义</span>') + '</td>' +
       '<td>' +
-      '<button class="btn btn-primary btn-sm" onclick="editGroup(\'' + escJs(g.name) + '\')">编辑</button> ' +
+      (g.builtin
+        ? '<button class="btn btn-primary btn-sm" onclick="viewGroup(\'' + escJs(g.name) + '\')" title="查看内置分组成员(内置分组成员由代码定义, 只能看不能改)">查看</button> '
+        : '<button class="btn btn-primary btn-sm" onclick="editGroup(\'' + escJs(g.name) + '\')" title="编辑自定义分组(可改成员与描述)">编辑</button> ') +
       (g.builtin ? '' : '<button class="btn btn-danger btn-sm" onclick="deleteGroup(\'' + escJs(g.name) + '\')">删除</button>') +
       '</td></tr>';
   });
@@ -2427,9 +2429,46 @@ function showGroupModal() {
   nameSpan.innerHTML = '<input id="newGroupName" placeholder="分组名" style="width:200px">';
 }
 
+// 查看内置分组(0.1.1-12 功能拓展): 内置分组成员由代码定义, 只读展示不可修改
+function viewGroup(name) {
+  api('/api/groups/' + encodeURIComponent(name)).then(g => {
+    if (g.error) { showToast(g.error, 'error'); return; }
+    const items = g.items || [];
+    let html = '<h3>内置分组: ' + esc(name) + '</h3>' +
+      '<p style="color:#7f8c8d;font-size:13px;margin-bottom:10px">' + esc(g.description || '') +
+      ' <span class="badge medium">内置</span> <span style="color:#95a5a6">(' + items.length + ' 项)</span></p>' +
+      '<div style="background:#fff3cd;border-left:4px solid #f39c12;padding:10px 14px;border-radius:4px;font-size:13px;color:#856404;margin-bottom:12px">' +
+      '内置分组的成员由代码定义, <b>只能查看不能修改</b>。如需自定义成员组合, 请点"➕ 创建分组"新建自定义分组。</div>';
+    if (items.length === 0) {
+      html += '<p style="color:#95a5a6">(空分组)</p>';
+    } else {
+      html += '<div style="max-height:380px;overflow-y:auto;border:1px solid #ecf0f1;border-radius:6px;padding:8px">';
+      // 成员列表(只读展示, 复选框禁用; 带描述供参考)
+      const itemMap = {};
+      (allItemsForGroup || []).forEach(it => { itemMap[it.id] = it; });
+      items.forEach(id => {
+        const it = itemMap[id];
+        const desc = it ? it.description : '(未知项)';
+        html += '<div style="padding:4px 6px;border-bottom:1px solid #f8f9fa;font-size:13px">' +
+          '<code style="color:#8e44ad">[' + id + ']</code> ' + esc(desc) + '</div>';
+      });
+      html += '</div>';
+    }
+    html += '<div style="display:flex;justify-content:flex-end;margin-top:10px">' +
+      '<button class="btn" onclick="hideModal()">关闭</button></div>';
+    showModal('查看内置分组: ' + name, html);
+  });
+}
+
 function editGroup(name) {
   api('/api/groups/' + encodeURIComponent(name)).then(g => {
     if (g.error) { showToast(g.error, 'error'); return; }
+    // 内置分组拦截(0.1.1-12 功能拓展): 内置分组成员由代码定义, 后端也拒绝改成员,
+    // 前端直接转只读查看(防用户以为能改成员, 保存时被拒才困惑)
+    if (g.builtin) {
+      viewGroup(name);
+      return;
+    }
     editingGroup = name;
     document.getElementById('editGroupName').textContent = name;
     document.getElementById('editGroupDesc').value = g.description;
