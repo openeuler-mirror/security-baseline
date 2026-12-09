@@ -43,7 +43,10 @@ DEFAULT_POLICY = {
         "tmout": 300,             # 交互式会话空闲超时(秒)
         "login_grace_time": 30,   # SSH 登录宽限期(秒; 默认 30 与 SSH_LOGIN_GRACE_TIME 硬编码对齐,
                                   #  比 OpenSSH 默认 120 更严格, 防未授权连接长时间占用)
-        "max_auth_tries": 4,      # SSH 单连接最大认证尝试
+        # max_auth_tries 已移除(0.1.1-11 审计): 是孤儿键, 无消费者;
+        # #241 SSH_MAX_AUTH_TRIES 消费的是 ssh.max_auth_tries(ssh 段)。
+        # 兼容: 旧 policy.json 里残留的 session.max_auth_tries 会被深合并进来但无人读取,
+        # 不影响功能; 建议用户迁移到 ssh.max_auth_tries。
         "umask": "027",           # 默认文件权限掩码
     },
     "audit": {
@@ -84,16 +87,16 @@ _POLICY_CACHE = None
 # 前端策略配置页据此展示"编号+名称", 并对数值做范围校验提示。
 POLICY_ITEM_BINDING = {
     "password.min_length": {
-        "id": 4, "name": "PASSWD_COMPLEXITY", "desc": "口令最小长度",
+        "id": 4, "name": "REBUILD_FILE", "desc": "口令最小长度(PASS_MIN_LEN)",
         "unit": "字符", "min": 6, "max": 32, "type": "int"},
     "password.max_days": {
-        "id": 4, "name": "PASS_MAX_DAYS_SET", "desc": "口令最长使用期限",
+        "id": 4, "name": "REBUILD_FILE", "desc": "口令最长使用期限(PASS_MAX_DAYS)",
         "unit": "天", "min": 30, "max": 365, "type": "int"},
     "password.min_days": {
-        "id": 4, "name": "PASS_MAX_DAYS_SET", "desc": "口令最短使用期限",
+        "id": 4, "name": "REBUILD_FILE", "desc": "口令最短使用期限(PASS_MIN_DAYS)",
         "unit": "天", "min": 0, "max": 30, "type": "int"},
     "password.warn_age": {
-        "id": 4, "name": "PASS_MAX_DAYS_SET", "desc": "到期前提醒天数",
+        "id": 4, "name": "REBUILD_FILE", "desc": "到期前提醒天数(PASS_WARN_AGE)",
         "unit": "天", "min": 1, "max": 30, "type": "int"},
     "password.history": {
         "id": 201, "name": "PASSWORD_HISTORY", "desc": "禁止使用最近 N 次旧口令",
@@ -125,11 +128,8 @@ POLICY_ITEM_BINDING = {
     "session.login_grace_time": {
         "id": 248, "name": "SSH_LOGIN_GRACE_TIME", "desc": "SSH 登录宽限期(LoginGraceTime)",
         "unit": "秒", "min": 10, "max": 120, "type": "int"},
-    "session.max_auth_tries": {
-        "id": 22, "name": "SSH_CONFIG", "desc": "SSH 单连接最大认证尝试",
-        "unit": "次", "min": 2, "max": 10, "type": "int"},
     "session.umask": {
-        "id": 8, "name": "UMASK_SET", "desc": "默认文件权限掩码",
+        "id": 7, "name": "REBUILD_UMASK", "desc": "默认文件权限掩码(/etc/profile umask)",
         "unit": "", "min": None, "max": None, "type": "str"},
     "audit.log_keep_months": {
         "id": 291, "name": "AUDIT_LOG_ROTATE", "desc": "审计日志保留月数",
