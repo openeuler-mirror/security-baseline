@@ -1542,9 +1542,18 @@ def api_login(request):
         if not ok:
             return _error(msg, 401)
         token = auth.create_session(username)
+        # 同时签发 30 天长期 token(0.1.1-12 浏览器授权): 密码登录也享"后续免登录";
+        # 前端存 localStorage, 后续请求带 Authorization: Bearer, 不再依赖 8h session;
+        # 长期 token 签发失败不影响本次登录(8h session 仍可用, 软降级)
+        long_token = None
+        try:
+            long_token = auth.create_long_token(username)
+        except Exception:
+            pass
         resp = Response(200, json.dumps({
             "success": True,
             "token": token,
+            "long_token": long_token,
             "username": username,
             "must_change_password": must_change,
             "message": msg,
@@ -1575,6 +1584,10 @@ def api_logout(request):
         token = request.get_token()
         if token:
             auth.revoke_session(token)
+            # 同时吊销长期 token(0.1.1-12 浏览器授权): 登出必须让免登录凭证失效,
+            # 否则吊销了 8h session 但 30 天长期 token 仍可用(违背登出语义)
+            if hasattr(auth, "revoke_long_token"):
+                auth.revoke_long_token(token)
         resp = Response(200, json.dumps({"success": True, "message": "已登出"},
                         ensure_ascii=False), "application/json; charset=utf-8")
         resp.delete_cookie("sb_token")
@@ -1654,6 +1667,10 @@ def api_users_change_password(request):
         import auth
         ok, msg = auth.change_password(username, old_password, new_password)
         if ok:
+            # 吊销该用户全部长期 token(0.1.1-12 浏览器授权): 改密码后旧免登录凭证
+            # 必须全失效强制重新登录, 否则旧密码对应的长期 token 仍可用(安全漏洞)
+            if hasattr(auth, "revoke_user_long_tokens"):
+                auth.revoke_user_long_tokens(username)
             return _json({"success": True, "message": msg + "(请重新登录)"})
         return _error(msg, 400)
     except Exception as e:
@@ -1674,6 +1691,10 @@ def api_users_delete(request):
         import auth
         ok, msg = auth.delete_user(username)
         if ok:
+            # 吊销该用户全部长期 token(0.1.1-12 浏览器授权): 删除用户后其免登录
+            # 凭证必须全失效, 否则被删用户的长期 token 仍能调用 API(安全漏洞)
+            if hasattr(auth, "revoke_user_long_tokens"):
+                auth.revoke_user_long_tokens(username)
             # 高危操作告警(0.1.1-12 功能拓展): 用户被删除(移除系统访问账户)立即通知运维;
             # 告警失败不阻断删除结果(删除已完成); 软依赖 sysadmin 缺失时不告警
             try:

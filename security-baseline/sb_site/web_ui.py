@@ -940,6 +940,28 @@ function showToast(msg, type) {
   setTimeout(() => t.style.display = 'none', 3000);
 }
 
+// ============ 长期 token 存储与注入(0.1.1-12 浏览器授权) ============
+// 长期 token 存 localStorage(30 天滑动续期, 重启浏览器不失效);
+// api() 优先带 Authorization: ***(长期 token), 回退同源 Cookie(8h 会话)。
+const _AUTH_TOKEN_KEY = 'sb_long_token';
+const _AUTH_USER_KEY = 'sb_auth_user';
+
+function _getLongToken() {
+  try { return localStorage.getItem(_AUTH_TOKEN_KEY) || ''; } catch (e) { return ''; }
+}
+
+function _setLongToken(token, username) {
+  try {
+    if (token) {
+      localStorage.setItem(_AUTH_TOKEN_KEY, token);
+      if (username) localStorage.setItem(_AUTH_USER_KEY, username);
+    } else {
+      localStorage.removeItem(_AUTH_TOKEN_KEY);
+      localStorage.removeItem(_AUTH_USER_KEY);
+    }
+  } catch (e) { /* localStorage 满/禁用时静默降级(只用 Cookie 会话) */ }
+}
+
 function api(path, opts) {
   opts = opts || {};
   // 统一带凭证(同源 Cookie sb_token 登录会话)
@@ -947,11 +969,19 @@ function api(path, opts) {
   // CSRF 防护头(服务端校验写操作必须带): 跨站请求无法附加自定义头
   opts.headers = opts.headers || {};
   opts.headers['X-Requested-With'] = 'XMLHttpRequest';
+  // 长期 token 优先(0.1.1-12 浏览器授权): 有则带 Authorization header,
+  // 服务端 _check_auth 先查 _SESSIONS 再查 _LONG_TOKENS(回退兼容)
+  const longToken = _getLongToken();
+  if (longToken && !opts.headers['Authorization']) {
+    opts.headers['Authorization'] = 'Bearer ' + longToken;
+  }
   return fetch(path, opts).then(r => {
     // 401 未登录: 显示登录覆盖层, 登录成功后重试当前请求
     if (r.status === 401) {
       return r.json().then(d => {
         if (d.need_login) {
+          // 长期 token 失效(被吊销/过期): 清除本地存储, 避免带着坏 token 反复 401
+          if (longToken) _setLongToken('');
           showLoginOverlay();
           return Promise.reject({need_login: true});
         }
@@ -1019,13 +1049,16 @@ function doLogin() {
       // 登录成功: 隐藏覆盖层, 记录当前用户, 刷新主页数据
       document.getElementById('loginOverlay').style.display = 'none';
       currentUser = d.username;
+      // 存 30 天长期 token(0.1.1-12 浏览器授权): 密码登录也享"后续免登录",
+      // localStorage 持久化, 重启浏览器不失效; 后续 api() 自动带 Authorization
+      if (d.long_token) _setLongToken(d.long_token, d.username);
       updateUserBadge();
       if (d.must_change_password) {
         showChangePasswordModal(d.username);
       }
       loadStatus();
       loadItems();
-      showToast('登录成功, 欢迎 ' + d.username, 'success');
+      showToast('登录成功, 欢迎 ' + d.username + (d.long_token ? '(30 天免登录已启用)' : ''), 'success');
     } else {
       errEl.textContent = d.error || '用户名或密码错误';
       document.getElementById('loginPass').value = '';
@@ -1037,8 +1070,11 @@ function doLogin() {
 }
 
 function doLogout() {
-  if (!confirm('确定登出吗?')) return;
+  if (!confirm('确定登出吗?(将同时吊销 30 天免登录 token)')) return;
   fetch('/api/logout', {method: 'POST', credentials: 'same-origin'}).then(() => {
+    // 清除长期 token(0.1.1-12 浏览器授权): 登出必须同时吊销免登录凭证,
+    // 否则 localStorage 里的长期 token 仍能调用 API(违背登出语义)
+    _setLongToken('');
     currentUser = null;
     showLoginOverlay();
   });
@@ -6322,12 +6358,42 @@ document.querySelectorAll('.tab').forEach(tab => {
   });
 });
 
-// 初始化 + 自动刷新
-// 初始化 + 自动刷新: 先检查登录状态(未登录显示登录覆盖层, 登录后加载数据)
-checkLoginStatus();
-loadStatus();
-loadItems();
-setInterval(() => { loadStatus(); }, 30000);
+// ============ 浏览器授权码消费(0.1.1-12 功能拓展) ============
+// 页面加载时检测 URL 的 ?auth=<code>(CLI --authorize 生成的授权链接),
+// 调 /api/auth/authorize 换长期 token 并存 localStorage, 然后清掉 URL 参数
+// (防分享链接泄露授权码; 授权码一次性+5分钟过期, 即使泄露也只能用一次)。
+// 返回 Promise(授权流程完成/无授权码), 初始化链等它完成再检查登录状态。
+function _consumeAuthCode() {
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get('auth');
+  if (!code) return Promise.resolve(false);  // 无授权码, 走正常登录流程
+  return fetch('/api/auth/authorize?code=' + encodeURIComponent(code), {
+    credentials: 'same-origin'
+  }).then(r => r.json()).then(d => {
+    // 无论成败都清掉 URL 的 auth 参数(防泄露 + 防刷新重复消费)
+    const cleanUrl = window.location.pathname + window.location.hash;
+    window.history.replaceState({}, document.title, cleanUrl);
+    if (d.success && d.token) {
+      _setLongToken(d.token, d.username);
+      showToast('✓ ' + (d.message || '授权成功'), 'success');
+      return true;
+    }
+    showToast(d.error || '授权码无效/已过期', 'error');
+    return false;
+  }).catch(() => {
+    const cleanUrl = window.location.pathname + window.location.hash;
+    window.history.replaceState({}, document.title, cleanUrl);
+    return false;
+  });
+}
+
+// 初始化 + 自动刷新: 先消费授权码(如有), 再检查登录状态(未登录显示登录覆盖层)
+_consumeAuthCode().then(() => {
+  checkLoginStatus();
+  loadStatus();
+  loadItems();
+  setInterval(() => { loadStatus(); }, 30000);
+});
 </script>
 </body>
 </html>
