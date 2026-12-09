@@ -1679,6 +1679,7 @@ function startProgressWatch() {
 const originalRunFix = runFixSelected;
 function loadSnapshots() {
   api('/api/snapshots').then(d => {
+    window._snapshotsCache = d.snapshots || [];  // 缓存供备注编辑预填当前值(0.1.1-12)
     let html = '<div class="actions" style="margin-bottom:10px">' +
       '<button class="btn btn-warning btn-sm" onclick="loadSnapshots()">🔄 刷新</button>' +
       '<button class="btn btn-primary btn-sm" onclick="showDiffModal()">🔍 对比快照</button>' +
@@ -1710,11 +1711,16 @@ function loadSnapshots() {
       const baselineBtn = isBaseline
         ? '<button class="btn btn-sm" onclick="toggleBaseline(\'' + s.snapshot_id + '\', true)" title="取消基线标签(恢复参与轮转)">🔓 取消基线</button> '
         : '<button class="btn btn-success btn-sm" onclick="toggleBaseline(\'' + s.snapshot_id + '\', false)" title="标记为基线快照(轮转时保留不删, 供历史对比)">🔒 打基线</button> ';
+      // 备注显示(0.1.1-12 功能拓展): 有备注的快照在标签列下方显示备注文本
+      const noteDisplay = s.note
+        ? '<div style="font-size:11px;color:#555;margin-top:4px;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(s.note) + '">📝 ' + esc(s.note.substring(0, 40)) + '</div>'
+        : '';
       html += '<tr><td>' + esc(s.snapshot_id) + '</td><td>' + esc(s.created_at) + '</td>' +
         '<td>' + s.fix_ids.join(',') + '</td><td>' + s.file_count + '</td>' +
-        '<td>' + tagsDisplay + '</td>' +
+        '<td>' + tagsDisplay + noteDisplay + '</td>' +
         '<td>' +
         '<button class="btn btn-primary btn-sm" onclick="viewSnapshot(\'' + s.snapshot_id + '\')">详情</button> ' +
+        '<button class="btn btn-sm" onclick="showSnapshotNoteModal(\'' + s.snapshot_id + '\')" title="编辑快照标签与备注(标注用途, 如: 加固前/上线前回滚点)">✏️ 备注</button> ' +
         '<button class="btn btn-warning btn-sm" onclick="restoreSnap(\'' + s.snapshot_id + '\')">还原</button> ' +
         '<button class="btn btn-sm" onclick="exportSnapshot(\'' + s.snapshot_id + '\')" title="导出为 tar.gz(跨机迁移/离线归档)">📤 导出</button> ' +
         baselineBtn +
@@ -1768,6 +1774,39 @@ function viewSnapshotFile(sid, path) {
       '<div style="display:flex;gap:10px;justify-content:flex-end">' +
       '<button class="btn" onclick="hideModal()">关闭</button></div>';
     showModal('快照文件内容', html);
+  });
+}
+
+// 快照备注编辑弹窗(0.1.1-12 功能拓展): 标注快照用途(哪个是加固前/上线前)
+function showSnapshotNoteModal(sid) {
+  const snap = (window._snapshotsCache || []).find(s => s.snapshot_id === sid) || {};
+  const curTags = (snap.tags || []).join(', ');
+  const curNote = snap.note || '';
+  const html = '<h3>编辑快照标签与备注</h3>' +
+    '<p style="margin-bottom:4px"><code style="font-size:12px;background:#f0f0f0;padding:2px 8px;border-radius:3px">' + esc(sid) + '</code></p>' +
+    '<p style="color:#7f8c8d;font-size:12px;margin-bottom:12px">快照多了分不清用途时标注(如: 加固前/上线前回滚点/实验)。标签影响轮转保留(baseline 标签快照不被自动删除)。只改元数据, 不动备份文件。</p>' +
+    '<div class="form-group"><label>标签(逗号分隔, 每个 ≤64 字符, 最多 20 个)</label>' +
+    '<input id="snapNoteTags" value="' + esc(curTags) + '" placeholder="pre-fix, baseline, 上线前" style="width:100%"></div>' +
+    '<div class="form-group"><label>备注(最多 500 字符, 空为清除)</label>' +
+    '<textarea id="snapNoteText" rows="3" style="width:100%;font-size:12px" placeholder="例: v1.0 上线前回滚点, 含 SSH/PAM 配置">' + esc(curNote) + '</textarea></div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">' +
+    '<button class="btn" onclick="hideModal()">取消</button>' +
+    '<button class="btn btn-primary" onclick="saveSnapshotNote(\'' + sid + '\')">保存</button></div>';
+  showModal('编辑快照备注', html);
+}
+
+function saveSnapshotNote(sid) {
+  const tagsText = document.getElementById('snapNoteTags').value.trim();
+  const note = document.getElementById('snapNoteText').value;
+  // 标签解析(逗号分隔, 去空白/空项, 后端再校验)
+  const tags = tagsText ? tagsText.split(',').map(t => t.trim()).filter(t => t) : [];
+  api('/api/snapshots/meta', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({snapshot_id: sid, tags: tags, note: note})}).then(d => {
+    showToast(d.message || d.error, d.error ? 'error' : 'success');
+    if (!d.error) {
+      hideModal();
+      loadSnapshots();  // 刷新列表显示新备注/标签
+    }
   });
 }
 
