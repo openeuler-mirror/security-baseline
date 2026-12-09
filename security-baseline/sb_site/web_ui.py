@@ -568,6 +568,20 @@ tr:hover { background: #f8f9fa; }
         <div id="auditdConfigTable"><div class="loading">加载中...</div></div>
       </div>
       <div class="sysadmin-section">
+        <h3>📈 审计日志统计 <button class="btn btn-sm btn-warning" onclick="loadAuditLogStats()" style="margin-left:10px">🔄</button></h3>
+        <div class="actions" style="margin-bottom:10px">
+          <select id="auditLogHours" onchange="loadAuditLogStats()" style="padding:6px">
+            <option value="6">最近 6 小时</option>
+            <option value="24" selected>最近 24 小时</option>
+            <option value="72">最近 3 天</option>
+            <option value="168">最近 7 天</option>
+          </select>
+          <span style="font-size:12px;color:#7f8c8d;margin-left:8px">按事件类型统计 + 最近事件明细</span>
+        </div>
+        <div id="auditLogChart"></div>
+        <div id="auditLogTable" style="margin-top:12px"><div class="loading">加载中...</div></div>
+      </div>
+      <div class="sysadmin-section">
         <h3>📋 文件完整性 <button class="btn btn-sm btn-warning" onclick="loadIntegrity()" style="margin-left:10px">🔄</button></h3>
         <div class="actions" style="margin-bottom:10px">
           <button class="btn btn-primary" onclick="buildIntegrityBaseline()">📸 建立基线</button>
@@ -2381,6 +2395,86 @@ function saveAuditdValue(key) {
   });
 }
 
+// ============ 0.1.1-11 功能扩充 D: 审计日志统计图表 ============
+function loadAuditLogStats() {
+  const hours = document.getElementById('auditLogHours').value;
+  api('/api/system/auditd/log?hours=' + hours + '&limit=200').then(d => {
+    if (d.error) {
+      document.getElementById('auditLogChart').innerHTML = '<div class="error">' + esc(d.error) + '</div>';
+      document.getElementById('auditLogTable').innerHTML = '';
+      return;
+    }
+    renderAuditLogChart(d);
+    renderAuditLogTable(d);
+  });
+}
+
+// 审计事件类型统计柱状图(纯 SVG, 无第三方图表库)
+function renderAuditLogChart(d) {
+  const el = document.getElementById('auditLogChart');
+  if (!d.file_exists) {
+    el.innerHTML = '<div class="hint" style="color:#95a5a6;padding:2em;text-align:center">(' + esc(d.note || 'auditd 未启用') + ')</div>';
+    return;
+  }
+  const stats = d.type_stats || [];
+  if (stats.length === 0) {
+    el.innerHTML = '<div class="hint" style="color:#95a5a6;padding:2em;text-align:center">(最近 ' + (d.hours || 24) + ' 小时无审计事件)</div>';
+    return;
+  }
+  const maxCount = Math.max(...stats.map(s => s.count), 1);
+  // 取前 10 类展示(其余归为其他)
+  const top = stats.slice(0, 10);
+  const barH = 26;
+  const gap = 8;
+  const labelW = 160;
+  const chartW = 800;
+  const valueW = 60;
+  const barMaxW = chartW - labelW - valueW - 20;
+  const height = top.length * (barH + gap) + 30;
+  // 颜色按数量梯度(多=红, 中=蓝, 少=灰)
+  function barColor(count) {
+    const ratio = count / maxCount;
+    if (ratio > 0.6) return '#e74c3c';
+    if (ratio > 0.3) return '#3498db';
+    return '#95a5a6';
+  }
+  let svg = '<svg width="' + chartW + '" height="' + height + '" style="background:#fff;border-radius:6px">';
+  top.forEach((s, i) => {
+    const y = 10 + i * (barH + gap);
+    const w = Math.max(2, (s.count / maxCount) * barMaxW);
+    const color = barColor(s.count);
+    svg += '<text x="' + (labelW - 8) + '" y="' + (y + barH / 2 + 4) + '" font-size="12" fill="#555" text-anchor="end">' +
+      esc(s.name) + '</text>' +
+      '<rect x="' + labelW + '" y="' + y + '" width="' + w + '" height="' + barH + '" fill="' + color + '" rx="3">' +
+      '<title>' + esc(s.type) + ': ' + s.count + ' 条</title></rect>' +
+      '<text x="' + (labelW + w + 6) + '" y="' + (y + barH / 2 + 4) + '" font-size="12" fill="#2c3e50" font-weight="600">' + s.count + '</text>';
+  });
+  svg += '</svg>';
+  const summary = '<div style="font-size:12px;color:#7f8c8d;margin-top:6px">最近 ' + (d.hours || 24) +
+    ' 小时共 ' + (d.total_parsed || 0) + ' 条审计事件, ' + stats.length + ' 种类型(取前 ' + top.length + ' 类展示)</div>';
+  el.innerHTML = svg + summary;
+}
+
+// 最近审计事件明细表
+function renderAuditLogTable(d) {
+  const el = document.getElementById('auditLogTable');
+  if (!d.file_exists) { el.innerHTML = ''; return; }
+  const recent = d.recent || [];
+  if (recent.length === 0) {
+    el.innerHTML = '<div class="hint" style="color:#95a5a6;padding:1.5em;text-align:center">(无最近事件)</div>';
+    return;
+  }
+  let html = '<table><thead><tr><th>时间</th><th>类型</th><th>摘要</th></tr></thead><tbody>';
+  recent.slice(0, 50).forEach(r => {
+    html += '<tr><td style="font-size:12px;white-space:nowrap">' + esc(r.ts) + '</td>' +
+      '<td><span class="badge" style="background:#3498db;color:#fff;padding:2px 6px;border-radius:3px;font-size:11px">' + esc(r.name) + '</span></td>' +
+      '<td style="font-size:12px;word-break:break-all;max-width:420px">' + esc(r.summary) + '</td></tr>';
+  });
+  html += '</tbody></table>';
+  if (recent.length > 50) html += '<div class="hint" style="color:#7f8c8d;font-size:12px;padding:6px">仅显示前 50 条, 共 ' + recent.length + ' 条</div>';
+  el.innerHTML = html;
+}
+
 // ============ 0.1.1-11 功能扩充 C: 内核参数可编辑表格 ============
 function loadSysctlEditable() {
   const el = document.getElementById('sysctlEditableTable');
@@ -4090,6 +4184,7 @@ document.querySelectorAll('.tab').forEach(tab => {
       loadDiskIO();
       loadSysctl();
       loadAuditdConfig();  // 0.1.1-11 功能扩充 B: auditd 审计策略
+      loadAuditLogStats();  // 0.1.1-11 功能扩充 D: 审计日志统计图表
       loadPerfHistory();
       loadAuditLogs();
       loadAlertConfig();
